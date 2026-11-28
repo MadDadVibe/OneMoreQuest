@@ -261,7 +261,9 @@ function AH.Evaluate()
                 prices[e.key] = p
             end
         end
-        e.skipped = skip[e.itemID] and true or false
+        -- fix 774 (MadDadVibe): an "unsold" mark of an earlier piece of the same item (another suffix, a flip that went
+        -- to the vendor) never holds back a flip bought again - flips have their own repost rules (decisions 728, 761)
+        e.skipped = (skip[e.itemID] and not (e.flip and skip[e.itemID] == "unsold")) and true or false
         if e.out then e.state = e.out
         elseif not p or (now() - p.at > AH.PRICE_TTL and not e.posted) then e.state = "price"
         elseif not p.price then e.state = "noprice"
@@ -1006,6 +1008,42 @@ function AH.WheelNext()                                  -- fix 769: never confi
     if pendingConfirm then return false end
     return AH.PostNext()
 end
+-- fix 773 (MadDadVibe): the mouse wheel down anywhere on the screen (not only over the button) posts the next item in
+-- the fast mode or buys the next flip on the flip helper's Buy tab: an override binding of MOUSEWHEELDOWN on a hidden
+-- button while one of the two shows. A frame that scrolls itself (a list under the mouse) still takes the wheel first.
+AH.WHEEL_KEY = "MOUSEWHEELDOWN"
+local wheelBtn, wheelOn = nil, false
+function AH.WheelTarget()
+    if not (AH.open and panel and panel:IsShown()) then return nil end
+    if AH.view == "fbuy" and AH.helper == "flip" then return "flip" end
+    if AH.view == "sell" and AH.Mode() == "fast" then return "post" end
+    return nil
+end
+function AH.WheelClick()
+    local t = AH.WheelTarget()
+    if t == "post" then return AH.WheelNext()
+    elseif t == "flip" and OMQ.Flip and OMQ.Flip.BuyNext then
+        local ok, err = pcall(function() OMQ.Flip.BuyNext(); if OMQ.Flip.Paint then OMQ.Flip.Paint() end end)
+        if not ok then OMQ:Error("item flips", err) end
+    end
+end
+function AH.UpdateWheel()
+    local want = AH.WheelTarget() ~= nil
+    if want == wheelOn then return end
+    if InCombatLockdown and InCombatLockdown() then return end          -- bindings can not change in combat
+    if not wheelBtn then
+        wheelBtn = CreateFrame("Button", "OneMoreQuestWheelNext", UIParent)
+        wheelBtn:Hide()
+        wheelBtn:SetScript("OnClick", function() AH.WheelClick() end)
+    end
+    if want and SetOverrideBindingClick then SetOverrideBindingClick(wheelBtn, true, AH.WHEEL_KEY, "OneMoreQuestWheelNext")
+    elseif ClearOverrideBindings then ClearOverrideBindings(wheelBtn) end
+    wheelOn = want
+end
+AH._WheelOn = function() return wheelOn end
+local wheelEv = CreateFrame("Frame")                    -- the auction house closed in combat: the binding goes after it
+pcall(wheelEv.RegisterEvent, wheelEv, "PLAYER_REGEN_ENABLED")
+wheelEv:SetScript("OnEvent", function() pcall(AH.UpdateWheel) end)
 function AH.PostNext()
     local L = AH.Lists()
     if pendingConfirm then return AH.Post(pendingConfirm.entry) end
@@ -1204,7 +1242,7 @@ local function build()
     post:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     fastUI.post = post
     fastUI.hint = fs(fastUI, "GameFontDisableSmall"); fastUI.hint:SetPoint("TOPLEFT", 16, -158); fastUI.hint:SetWidth(348)
-    fastUI.hint:SetText("Left click or mouse wheel down: post (8 hours, current price) - right click: skip")
+    fastUI.hint:SetText("|cfff2d27aMouse wheel down anywhere: post next|r - right click: skip")
     fastUI.total = fs(fastUI, "GameFontHighlightSmall", 0.79, 0.8, 0.84); fastUI.total:SetWidth(348)
     fastUI.done = fs(fastUI, "GameFontNormalLarge", 0.95, 0.82, 0.48); fastUI.done:SetPoint("TOPLEFT", 16, -8); fastUI.done:SetWidth(348)
 
@@ -1347,6 +1385,7 @@ function AH.SetView(v, auto)
 end
 
 function AH.Refresh()
+    AH.UpdateWheel()                                    -- fix 773
     if not panel or not panel:IsShown() then return end
     paintScan()
     local L = AH.Lists()
@@ -1661,6 +1700,7 @@ function AH.Close()
     AH.open = false
     pendingConfirm, asking = nil, nil
     if panel then panel:Hide() end
+    AH.UpdateWheel()                                    -- fix 773: the wheel zooms the camera again
 end
 
 local ev = CreateFrame("Frame")

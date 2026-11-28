@@ -2009,7 +2009,7 @@ local function build(parent)
     local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetWidth(348)
     hint:SetJustifyH("LEFT")
-    hint:SetText("Left click: buy - Shift + left click: show in the auction house - right click: dismiss for good")
+    hint:SetText("|cfff2d27aMouse wheel down anywhere: Buy next.|r Left click: buy, Shift + left click: show in the AH, right click: dismiss for good")
     f.hint = hint
     f:SetScript("OnHide", function() if run then F.Cancel() end; if frame.drop then frame.drop:Hide() end end)
 end
