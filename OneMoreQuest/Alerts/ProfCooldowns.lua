@@ -23,6 +23,10 @@ PCD.MIN_CD = 20 * 3600            -- a cooldown this long counts as a day cooldo
 PCD.DRIFT = 120                   -- ready times closer than this are the same (no new card key)
 PCD.GUESS = 24 * 3600             -- after a craft, until the window tells the real time
 PCD.SALT = 15846                  -- Salt Shaker
+PCD.SALT_MAX = 4 * 86400          -- the Salt Shaker's cooldown is 3 days: more left than this is a wrong reading
+-- GetItemCooldown counts its start in milliseconds since the computer started, in 32 bits: a cooldown begun
+-- before the computer started (3 days, a restart in between) comes back about 49.7 days later than it is
+PCD.WRAP = 2 ^ 32 / 1000
 -- known day cooldown recipes (spell IDs): transmutes and Mooncloth
 PCD.KNOWN = { [11479] = true, [11480] = true, [17187] = true, [17559] = true, [17560] = true, [17561] = true,
               [17562] = true, [17563] = true, [17564] = true, [17565] = true, [17566] = true, [25146] = true,
@@ -170,7 +174,14 @@ function PCD.ReadSalt()
     local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
     local start, dur = call(f, PCD.SALT)
     start, dur = num(start), num(dur)
-    local left = (start and dur and start > 0 and dur > 0) and (start + dur - GetTime()) or 0
+    local left = 0
+    if start and dur and start > 0 and dur > 0 then
+        local t = GetTime()
+        if start > t + 1 then start = start - PCD.WRAP end   -- begun before the computer started (fix 785)
+        left = start + dur - t
+        -- still impossible (more left than the whole cooldown): keep what is known
+        if left > dur + 60 or left > PCD.SALT_MAX then return cds and cds[key] or nil end
+    end
     local name = str(call(C_Item and C_Item.GetItemNameByID or nil, PCD.SALT))
         or str(GetItemInfo and (call(GetItemInfo, PCD.SALT))) or "Salt Shaker"
     local icon = (C_Item and C_Item.GetItemIconByID and call(C_Item.GetItemIconByID, PCD.SALT)) or "Interface\\Icons\\INV_Egg_05"
@@ -185,10 +196,23 @@ function PCD.Label(name)
     return name:match("^(.-):%s") or name
 end
 
+-- Salt Shaker times written before fix 785 can be ~49.7 days too late (see PCD.WRAP): taken back, also for
+-- other characters; one that is still impossible is dropped (read again on that character's next login)
+function PCD.FixWrapped(cds, t)
+    t = t or now()
+    local key = "i" .. PCD.SALT
+    local e = type(cds) == "table" and cds[key]
+    local r = type(e) == "table" and tonumber(e.r)
+    if not r or r <= t + PCD.SALT_MAX then return end
+    r = math.floor(r - PCD.WRAP + 0.5)
+    if r <= t + PCD.SALT_MAX then e.r = r else cds[key] = nil end
+end
+
 -- the groups of a character's cooldowns, sorted by name: { label, r = ready time, ready, icon, prof, item, names }
 function PCD.Groups(cds, t)
     t = t or now()
     local by, out = {}, {}
+    PCD.FixWrapped(cds, t)
     for key, e in pairs(cds or {}) do
         if type(e) == "table" and e.n then
             local label = PCD.Label(e.n)

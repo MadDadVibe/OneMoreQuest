@@ -47,7 +47,8 @@ F.METHODS = {
                   only = { c = 4, s = 4 } },
     -- decision 746 (MadDadVibe): always the 2nd cheapest (>= 2x the cheapest; only the cheapest is bought); a single
     -- offer is bought when it costs at most twice the vendor price ("the perfect flip"); six level brackets
-    b10 = { nth = 2, ratio = 2, single = true, label = "lvl 10-19", minLevel = 10, maxLevel = 19 },
+    -- fix 786 (MadDadVibe): levels 10-19 may cost up to 20 silver flat (no vendor-price limit)
+    b10 = { nth = 2, ratio = 2, single = true, label = "lvl 10-19", minLevel = 10, maxLevel = 19, flat = 2000 },
     b20 = { nth = 2, ratio = 2, single = true, label = "lvl 20-29", minLevel = 20, maxLevel = 29 },
     b30 = { nth = 2, ratio = 2, single = true, label = "lvl 30-39", minLevel = 30, maxLevel = 39 },
     b40 = { nth = 2, ratio = 2, single = true, label = "lvl 40-49", minLevel = 40, maxLevel = 49 },
@@ -159,6 +160,7 @@ end
 -- the highest price an offer may have with this method
 function F.BuyLimit(m, vendor, level)
     if m and m.snack then return F.SnackLimit(vendor) or -1 end
+    if m and m.flat then return m.flat end                 -- fix 786: a flat limit (levels 10-19: 20 silver)
     local l = F.MaxBuy(level)                              -- fix 724, 733: 1.50 gold from level 40
     if vendor and F.VENDOR_FACTOR then l = math.min(l, math.floor(vendor * F.VENDOR_FACTOR)) end   -- fixes 744, 747
     return l
@@ -293,7 +295,7 @@ function F.Judge(offers, method, level, vendor)
     elseif m.few then
         kind, maxBuy = "few", F.CHEAP - 1
     elseif m.single and n == 1 and vendor then             -- decision 746: the only offer, at most 2x the vendor price
-        kind, maxBuy = "single", m.snack and (F.SnackLimit(vendor) or -1) or math.floor(vendor * (F.VENDOR_FACTOR or 1.25))   -- fixes 747, 748, 755
+        kind, maxBuy = "single", m.snack and (F.SnackLimit(vendor) or -1) or m.flat or math.floor(vendor * (F.VENDOR_FACTOR or 1.25))   -- fixes 747, 748, 755, 786
     else
         return nil
     end
