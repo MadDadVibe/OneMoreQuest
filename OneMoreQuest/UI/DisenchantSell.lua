@@ -309,14 +309,19 @@ function DS.Card()
         for _, x in ipairs(list) do if not x.locked then e = x; break end end
         if not e then return nil end
         local rest = #list - 1
+        local F = OMQ.Flip                                 -- decision 768: a former flip says why it is disenchanted now
+        local why, short
+        if F and F.DoneReason then why, short = F.DoneReason(e.itemID) end
+        local tips = { string.format("Disenchant value ~%s; vendor / auction house %s.", money(e.value), money(e.other or 0)) }
+        if why then tips[#tips + 1] = why end
         return {
             key = DS.KEY_SELF, tag = "DISENCHANT", icon = e.icon or ICON, color = PURPLE,
             title = spell .. ": " .. e.name,
             text = spell .. ": " .. e.name,
-            sub = "~" .. money(e.value) .. " - left click: " .. spell .. (rest > 0 and string.format(" (%d more)", rest) or ""),
+            sub = "~" .. money(e.value) .. (short and (" - " .. short) or "") .. " - left click: " .. spell .. (rest > 0 and string.format(" (%d more)", rest) or ""),
             macro = "/cast " .. spell .. "\n/use " .. e.bag .. " " .. e.slot,
             tipLink = e.link or false,
-            tipLines = { string.format("Disenchant value ~%s; vendor / auction house %s.", money(e.value), money(e.other or 0)) },
+            tipLines = tips,
         }
     end
     if DS.mailOpen then return nil end
@@ -330,10 +335,21 @@ function DS.Card()
         title = string.format("Send %d item%s to %s", #list, #list == 1 and "" or "s", tw.name),
         text = string.format("Send %d item%s to %s", #list, #list == 1 and "" or "s", tw.name),
         sub = string.format("~%s to disenchant - open the mailbox", money(total(list))),
-        tipLines = { tw.name .. " has Enchanting: these items are worth more disenchanted than at the vendor or the auction house.",
-                     "At the open mailbox a window lists them." },
+        tipLines = DS.MailTips(tw, list),
         open = function() return "keep" end,
     }
+end
+
+-- decision 768: the mail card names the former flips among the items and why they go
+function DS.MailTips(tw, list)
+    local t = { tw.name .. " has Enchanting: these items are worth more disenchanted than at the vendor or the auction house.",
+                "At the open mailbox a window lists them." }
+    local F = OMQ.Flip
+    for _, e in ipairs(list) do
+        local why = F and F.DoneReason and F.DoneReason(e.itemID)
+        if why then t[#t + 1] = (e.link or e.name or ("item " .. e.itemID)) .. ": " .. why end
+    end
+    return t
 end
 
 function DS.Check()
