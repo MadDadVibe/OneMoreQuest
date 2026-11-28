@@ -284,6 +284,9 @@ function AH.Evaluate()
             e.margin = margin
             local worth = net >= vend * margin and net > vend and net - vend >= AH.MIN_GAIN
             e.lowGain = net >= vend * margin and net - vend < AH.MIN_GAIN or nil
+            -- decision 780 (MadDadVibe): a bought flip has its own rules (never under cost, +20 % after a return, the sell
+            -- limit) - the margin over the vendor price does not hold it back; only when the vendor pays more it stays
+            if e.flip then worth, e.lowGain = net > vend, nil end
             if not e.keep then db().worth[e.itemID] = worth end   -- kept until the next scan (decision 292)
             if e.flipWait then e.state = "flipwait"           -- came back: waits for +20 % on its price (decision 728)
             elseif worth then
@@ -297,6 +300,7 @@ function AH.Evaluate()
                 elseif e.quality == 1 then db().lowDay[e.itemID] = AH.Today() end   -- white items: today only (decision 276)
             end
         end
+        if e.flip then AH.FlipVerdict(e) end                  -- decision 780: the flip's last decision, kept
     end
     table.sort(entries, function(a, b)
         if (a.gain or -1) ~= (b.gain or -1) then return (a.gain or -1) > (b.gain or -1) end
@@ -314,6 +318,32 @@ function AH.FlipWhy(e)
     local left = F and F.Left and F.Left(e.itemID)
     local exp = left and string.format(", expires in %dh", math.ceil(left / 3600)) or ""   -- decision 745
     return string.format("|cffff9a6aflip back %dx: +20%% needs %s|r, now %s%s", back, need and money(need) or "?", money(e.price or 0), exp)
+end
+
+-- decision 780 (MadDadVibe): why a flip in the bags is posted or not, with its numbers - kept on the flip (F.Verdict)
+function AH.FlipVerdictText(e)
+    local st = e.state
+    if st == "ok" then
+        if e.skipped then return "skipped", "not posted: skipped by hand (" .. money(e.price or 0) .. ")" end
+        return "ready", "ready to post at " .. money(e.price or 0) .. (e.flipFloor and " (raised to its cost)" or "")
+    elseif st == "flipwait" then
+        local F = OMQ.Flip
+        local paid = F and F.PaidAny and F.PaidAny(e.itemID)
+        local need = paid and math.ceil(paid * (F.REPOST_GAIN or 1.2) / (1 - (F.CUT or 0.05))) or nil
+        return "wait", string.format("not posted: came back %dx, %s is under +%d%% (needs %s)", (OMQDB.flip.owned[e.itemID] or {}).unsold or 0,
+            money(e.price or 0), math.floor(((F.REPOST_GAIN or 1.2) - 1) * 100 + 0.5), need and money(need) or "?")
+    elseif st == "low" then
+        return "low", string.format("not posted: %s after the cut, the vendor pays %s", money(math.floor((e.price or 0) * (1 - AH.CUT))), money(e.vendor or 0))
+    elseif st == "noprice" then
+        return "noprice", "not posted: no price (no offer of its suffix and no buy-in known)"
+    end
+    return nil
+end
+function AH.FlipVerdict(e)
+    local F = OMQ.Flip
+    if not (F and F.Verdict) then return end
+    local code, text = AH.FlipVerdictText(e)
+    if code then F.Verdict(e.itemID, code, text) end
 end
 
 -- the lists the panel shows
@@ -938,7 +968,7 @@ end
 AH._PostCheck = postCheck
 local function startPosting(e)
     e.posted = true
-    if e.flip and OMQ.Flip and OMQ.Flip.Posted then OMQ.Flip.Posted(e.itemID, e.deposit) end   -- decision 728, 732: with its deposit
+    if e.flip and OMQ.Flip and OMQ.Flip.Posted then OMQ.Flip.Posted(e.itemID, e.deposit, e.price) end   -- decision 728, 732: with its deposit (780: its price)
     counted(e)
     posting = { entry = e, key = e.key, itemID = e.itemID, before = itemCount(e.itemID), at = now() }
     if C_Timer and C_Timer.After then
@@ -1295,6 +1325,10 @@ local function outText(L)
         local e = L.out[i]
         local low = e.lowGain and "under 3s more" or string.format("under +%d%%", math.floor(((e.margin or AH.MARGIN) - 1) * 100 + 0.5))
         local why = ({ low = low, noprice = "no price yet", upgrade = "upgrade for you", disenchant = "worth more disenchanted", needed = "a dad needs it", flipwait = "flip waits for +20%", flipdone = "flip done: vendor or disenchant" })[e.state] or e.state
+        if e.flip and (e.state == "low" or e.state == "noprice") then   -- decision 780: a flip's own reason with its numbers
+            local _, t = AH.FlipVerdictText(e)
+            if t then why = (t:gsub("^not posted: ", "flip: ")) end
+        end
         names[#names + 1] = e.name .. " (" .. why .. ")"
     end
     local more = #L.out > 3 and (" and " .. (#L.out - 3) .. " more") or ""
@@ -1538,6 +1572,7 @@ function AH.Refresh()
                 if e.keep then each = "|cff7fc8ffyour consumable|r - |cff9fdc8akeep " .. e.keep .. "|r" .. (each ~= "" and (" - " .. each) or "")
                 elseif e.useful then each = "|cff7fc8ffyour consumable|r - |cffff9a6asell all|r" .. (each ~= "" and (" - " .. each) or "") end
                 if e.state == "flipwait" then each = AH.FlipWhy(e) end   -- fix 738: why the flip rules hold it back
+                if e.flip and e.skipped then each = "|cff9d9d9d" .. (select(2, AH.FlipVerdictText(e)) or "skipped") .. "|r" end   -- decision 780
                 r.prices:SetText(each)
                 if pendingConfirm and pendingConfirm.entry == e then r.right:SetText("Click: confirm"); r.right:SetTextColor(0.95, 0.82, 0.48)
                 elseif e.state == "flipwait" then r.right:SetText("Flip waits"); r.right:SetTextColor(0.54, 0.56, 0.61)
