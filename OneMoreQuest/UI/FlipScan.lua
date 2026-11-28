@@ -2009,7 +2009,7 @@ local function build(parent)
     local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetWidth(348)
     hint:SetJustifyH("LEFT")
-    hint:SetText("Left click: buy - Shift + left click: show in the auction house - right click: dismiss for good")
+    hint:SetText("|cfff2d27aMouse wheel down anywhere: Buy next.|r Left click: buy, Shift + left click: show in the AH, right click: dismiss for good")
     f.hint = hint
     f:SetScript("OnHide", function() if run then F.Cancel() end; if frame.drop then frame.drop:Hide() end end)
 end
@@ -2286,7 +2286,7 @@ function F.ApplyCfg()
     for _, s in ipairs(F.SUFFIXES) do if not F.SuffixOn(s.key) then F.OFF[s.key] = true end end
 end
 
--- decision 768 (MadDadVibe): why a former flip goes to the vendor / the enchanter, and where a flip stands
+-- decision 775 (MadDadVibe): why a former flip goes to the vendor / the enchanter, and where a flip stands
 local function hoursOf(x)
     return math.floor((x.ahHours or (x.unsold or 0) * 2) + 0.5)
 end
@@ -2347,7 +2347,7 @@ function F.VendorCard()
     local lines = {}
     for i, e in ipairs(list) do
         if i > 10 then lines[#lines + 1] = string.format("... and %d more", #list - 10); break end
-        local _, why = F.DoneReason(e.id)              -- decision 768
+        local _, why = F.DoneReason(e.id)              -- decision 775
         lines[#lines + 1] = (e.link or e.name or ("item " .. e.id)) .. "  " .. money(e.value) .. (why and ("  (" .. why .. ")") or "")
     end
     lines[#lines + 1] = "Done flips (unsold too long or not posted again in time) - worth more at the vendor."

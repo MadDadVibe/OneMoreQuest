@@ -309,7 +309,7 @@ function DS.Card()
         for _, x in ipairs(list) do if not x.locked then e = x; break end end
         if not e then return nil end
         local rest = #list - 1
-        local F = OMQ.Flip                                 -- decision 768: a former flip says why it is disenchanted now
+        local F = OMQ.Flip                                 -- decision 775: a former flip says why it is disenchanted now
         local why, short
         if F and F.DoneReason then why, short = F.DoneReason(e.itemID) end
         local tips = { string.format("Disenchant value ~%s; vendor / auction house %s.", money(e.value), money(e.other or 0)) }
@@ -340,7 +340,7 @@ function DS.Card()
     }
 end
 
--- decision 768: the mail card names the former flips among the items and why they go
+-- decision 775: the mail card names the former flips among the items and why they go
 function DS.MailTips(tw, list)
     local t = { tw.name .. " has Enchanting: these items are worth more disenchanted than at the vendor or the auction house.",
                 "At the open mailbox a window lists them." }

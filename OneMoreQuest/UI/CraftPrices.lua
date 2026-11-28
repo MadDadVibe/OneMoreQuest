@@ -965,7 +965,7 @@ function P.TooltipLines(id, count, shift)
     end
     local F = OMQ.Flip                                      -- fix 742: what a flip of mine cost ("buy in")
     local paidIn = F and F.Owns and F.Owns(id) and F.PaidAny and F.PaidAny(id) or nil
-    local flipNow = F and F.StatusText and F.StatusText(id) or nil   -- decision 768: where the flip stands
+    local flipNow = F and F.StatusText and F.StatusText(id) or nil   -- decision 775: where the flip stands
     if not a and not sell and not deText and not vendor and not paidIn and not flipNow then return nil end
     local head = "OMQ"
     if a then

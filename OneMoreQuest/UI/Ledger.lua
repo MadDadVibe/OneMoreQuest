@@ -547,6 +547,8 @@ function U:Flex(id)
     local me = OMQ:GetSelf()
     if not me then return false end
     local fid = tostring(time()) .. tostring(math.random(100, 999))
+    -- the journey card carries the short form of the level 60 report (decision 771)
+    if id == "journey" and OMQ.JourneyReport then OMQ.JourneyReport:SendShort() end
     if not OMQ:Send("LF", me.guid, me.name, id, rec.n or 1, fid) then return false end
     local flex = { fid = fid, id = id, saw = {} }
     if lastFlex and lastFlex.wait then self:EndToast(lastFlex.wait) end
@@ -601,6 +603,15 @@ function U:FlexResult(flex)
     return item
 end
 
+-- a shown journey card (level 60) with the dad's short report: a click reads it instead of a counter (decision 771)
+function U.JourneyShared(item)
+    local R = OMQ.JourneyReport
+    return item and item.card and item.card.id == "journey" and R and R.shared[item.guid] and true or false
+end
+function U.OpenJourney(item)
+    if OMQ.JourneyReportUI and OMQ.JourneyReportUI:ShowShared(item.guid) and U._FlexBack then U._FlexBack() end
+end
+
 local function buildFlex()
     flexCard = newCard(UIParent, 200, 290)
     flexCard:SetFrameStrata("HIGH")
@@ -616,10 +627,16 @@ local function buildFlex()
     flexCard:SetScript("OnEnter", function(self)
         self.hover = true
         local own = L:Owned(self.card.id)
-        tooltip(self, self.card, own and ("Left-click: counter " .. tostring(flexItem and flexItem.name)) or nil, flexItem and flexItem.name)
+        local hint = own and ("Left-click: counter " .. tostring(flexItem and flexItem.name)) or nil
+        if U.JourneyShared(flexItem) then hint = "Left-click: read the journey of " .. tostring(flexItem.name) end
+        tooltip(self, self.card, hint, flexItem and flexItem.name)
     end)
     flexCard:SetScript("OnLeave", function(self) self.hover = false; if GameTooltip then GameTooltip:Hide() end end)
-    flexCard:SetScript("OnClick", function(_, mouse) if mouse == "LeftButton" then U:Counter() end end)
+    flexCard:SetScript("OnClick", function(_, mouse)
+        if mouse ~= "LeftButton" then return end
+        if U.JourneyShared(flexItem) then U.OpenJourney(flexItem); return end
+        U:Counter()
+    end)
     flexCard:Hide()
 end
 
@@ -644,7 +661,9 @@ local function showFlex(item)
     local own = L:Owned(item.card.id)
     paint(flexCard, item.card, "own", nil, own and { n = item.tier, t = own.t, l = own.l, g = own.g } or { n = item.tier }, res and res[item.card.id] and res[item.card.id].v)
     flexCard.footL:SetText(""); flexCard.footR:SetText(""); flexCard.extra:SetText("")
-    if own then
+    if U.JourneyShared(item) then
+        flexCard.note:SetText(item.name .. " reached level 60\nLeft-click to read the journey"); flexCard.note:SetTextColor(.55, .3, .02)
+    elseif own then
         flexCard.note:SetText("You own this card\nLeft-click to counter " .. item.name); flexCard.note:SetTextColor(.08, .45, .05)
     else
         flexCard.note:SetText("You miss this card\nYou got flexed by " .. item.name); flexCard.note:SetTextColor(.55, .08, .05)
@@ -827,6 +846,11 @@ local function build()
     f.summary:SetPoint("TOPLEFT", PAD + CW + 2 * GAP, -(64 + 18))
     f.summary:SetWidth(W - 2 * PAD - CW - 2 * GAP)
     f.summary:SetJustifyH("LEFT"); f.summary:SetJustifyV("TOP")
+    -- the level 60 report (decision 771)
+    f.report = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+    f.report:SetSize(170, 24); f.report:SetPoint("TOPLEFT", f.summary, "BOTTOMLEFT", 0, -14)
+    f.report:SetText("Read your journey")
+    f.report:SetScript("OnClick", function() if OMQ.JourneyReportUI then OMQ.JourneyReportUI:Show() end end)
 
     local pagerY = 64 + 14 + ROWS * CH + (ROWS - 1) * GAP + 8
     f.prev = CreateFrame("Button", nil, f)
@@ -922,7 +946,7 @@ function U:Refresh()
             cw:Hide()
         end
     end
-    if self.tab == "summary" then f.summary:SetText(summaryText()); f.summary:Show() else f.summary:Hide() end
+    if self.tab == "summary" then f.summary:SetText(summaryText()); f.summary:Show(); f.report:Show() else f.summary:Hide(); f.report:Hide() end
     f.pageText:SetText("Page " .. self.page .. " of " .. pages)
     if pages > 1 then f.prev:Show(); f.next:Show(); f.pageText:Show() else f.prev:Hide(); f.next:Hide(); f.pageText:Hide() end
     for _, b in ipairs(f.tabs) do
