@@ -1150,7 +1150,10 @@ F.Signed = signed
 -- the numbers on top of the Stats tab (and of /omq flip in the chat)
 function F.Rows()
     local t = F.Totals()
+    local w = F.Worth()                                   -- decision 782
     return {
+        { "Current worth by vendor", money(w.vendor), "vendor" },
+        { "Current worth by AH", money(w.ah), "ah" },
         { "Bought", string.format("%d for %s", t.b, money(t.spent)) },
         { "Sold", string.format("%d for %s", t.s, money(t.got)) },
         { "Profit", signed(t.profit) .. " (paid " .. money(t.cost) .. ")" },   -- fix 758; fix 766: what the sold ones cost
@@ -1306,6 +1309,7 @@ end
 -- or armor type (bought, sold, back, vendor, gold). It replaces the history window of decision 732.
 ----------------------------------------------------------------------
 F.STATS_ROWS = 10
+F.HEAD_ROWS = 11          -- decision 782: two worth rows on top
 F.statsOffset = 0
 local stats
 local SGOLD = { 0.89, 0.71, 0.29 }
@@ -1314,16 +1318,29 @@ local function statsBuild(panel)
     stats = CreateFrame("Frame", "OneMoreQuestFlipStats", panel or UIParent)
     if panel and panel.box and stats.SetFrameLevel then stats:SetFrameLevel(panel.box:GetFrameLevel() + 2) end
     stats.head = {}
-    for i = 1, 9 do
+    for i = 1, F.HEAD_ROWS do
         local l = stats:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         l:SetPoint("TOPLEFT", 16, -4 - (i - 1) * 16); l:SetJustifyH("LEFT")
         l:SetTextColor(0.95, 0.82, 0.48)
         local v = stats:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         v:SetPoint("TOPLEFT", 176, -4 - (i - 1) * 16); v:SetWidth(188); v:SetJustifyH("LEFT")
         if v.SetWordWrap then v:SetWordWrap(false) end      -- fix 758: never into the next line
-        stats.head[i] = { l = l, v = v }
+        -- decision 782: the worth rows explain themselves on hover
+        local hot = CreateFrame("Frame", nil, stats)
+        hot:SetPoint("TOPLEFT", 14, -2 - (i - 1) * 16); hot:SetSize(352, 16)
+        hot:EnableMouse(true)
+        hot:SetScript("OnEnter", function(self)
+            if not (self.kind and GameTooltip) then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            for n, line in ipairs(F.WorthTip(self.kind)) do
+                if n == 1 then GameTooltip:AddLine(line) else GameTooltip:AddLine(line, 1, 1, 1) end
+            end
+            GameTooltip:Show()
+        end)
+        hot:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        stats.head[i] = { l = l, v = v, hot = hot }
     end
-    local y = 4 + 9 * 16 + 10
+    local y = 4 + F.HEAD_ROWS * 16 + 10
     stats.views = {}
     for i, vw in ipairs(F.STATS_VIEWS) do
         local b = F._button(stats, 66, 24, vw[2], function()   -- decision 762, fix 777: five buttons
@@ -1387,7 +1404,10 @@ local function statsBuild(panel)
 end
 function F.PaintStats()
     if not (stats and stats:IsShown()) then return 0 end
-    for i, h in ipairs(F.Rows()) do stats.head[i].l:SetText(h[1]); stats.head[i].v:SetText(h[2]) end
+    for i, h in ipairs(F.Rows()) do
+        local hd = stats.head[i]
+        if hd then hd.l:SetText(h[1]); hd.v:SetText(h[2]); hd.hot.kind = h[3] end
+    end
     for _, b in ipairs(stats.views) do
         local on = b.view == F.statsView
         if on then b.bg:SetColorTexture(SGOLD[1], SGOLD[2], SGOLD[3], 1) else b.bg:SetColorTexture(0.2, 0.21, 0.25, 1) end
@@ -2426,6 +2446,133 @@ function F.RegisterAlert()
     F.alertDone = true
     OMQ.Alerts:Register({ id = "flipvendor", name = "Flips: done flips to sell at the vendor", check = F.VendorCheck })
 end
+
+----------------------------------------------------------------------
+-- decision 782 (MadDadVibe): two worth values on top of the Stats tab
+--   by vendor: gold in the bags + money still arriving + the vendor price of every flip on the AH and in the bags
+--   by AH:     gold in the bags + money still arriving + the listing price of every flip on the AH
+--              + the minimum flip price (buy-in + REPOST_GAIN, 20 %) of every flip in the bags (done flips: vendor price)
+-- Arriving = the gold in the mailbox (seen at the last visit) + the auctions the AH shows as sold (their mail is on its
+-- way, after the cut; only while that list is newer than the mailbox and at most an hour old). Own auctions are read at
+-- the auction house (C_AuctionHouse.QueryOwnedAuctions), remembered per character.
+----------------------------------------------------------------------
+F.SOLD_TTL = 3600
+function F.SnapOwned()
+    local A = C_AuctionHouse
+    if not (A and A.GetNumOwnedAuctions and A.GetOwnedAuctionInfo) then return false end
+    local ok, n = pcall(A.GetNumOwnedAuctions)
+    if not ok or type(n) ~= "number" or isSecret(n) then return false end
+    local owned = db().owned
+    local sold, list = 0, {}
+    for i = 1, n do
+        local okA, a = pcall(A.GetOwnedAuctionInfo, i)
+        if okA and type(a) == "table" and type(a.itemKey) == "table" then
+            local id, b, q = a.itemKey.itemID, tonumber(a.buyoutAmount) or 0, tonumber(a.quantity) or 1
+            if not isSecret(id) and not isSecret(b) and not isSecret(q) then
+                if a.status == 1 then sold = sold + math.floor(b * q * (1 - F.CUT))   -- sold: the money comes by mail
+                elseif owned[id] then list[#list + 1] = { id = id, q = q, p = b * q } end
+            end
+        end
+    end
+    F.Char().ahSnap = { t = stamp(), sold = sold, list = list }
+    return true
+end
+function F.QueryOwned()
+    local A = C_AuctionHouse
+    if not (A and A.QueryOwnedAuctions) then return false end
+    if A.IsThrottledMessageSystemReady and not A.IsThrottledMessageSystemReady() then return false end
+    local P = Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0
+    return (pcall(A.QueryOwnedAuctions, { { sortOrder = P, reverseSort = false } }))
+end
+function F.SnapMail()
+    if not (GetInboxNumItems and GetInboxHeaderInfo) then return false end
+    local ok, n = pcall(GetInboxNumItems)
+    if not ok or type(n) ~= "number" then return false end
+    local gold = 0
+    for i = 1, n do
+        local okH, _, _, _, _, money_ = pcall(GetInboxHeaderInfo, i)
+        if okH and type(money_) == "number" and not isSecret(money_) then gold = gold + money_ end
+    end
+    F.Char().mailSnap = { t = stamp(), gold = gold }
+    return true
+end
+function F.Worth()
+    local c = F.Char()
+    local w = { gold = 0, mail = 0, sold = 0, ahN = 0, ahVendor = 0, ahList = 0, bagN = 0, bagVendor = 0, bagMin = 0 }
+    if GetMoney then
+        local ok, m = pcall(GetMoney)
+        if ok and type(m) == "number" and not isSecret(m) then w.gold = m end
+    end
+    local ms, as = c.mailSnap, c.ahSnap
+    w.mail, w.mailAt = ms and ms.gold or 0, ms and ms.t
+    if as then
+        w.ahAt = as.t
+        if (not ms or as.t > ms.t) and stamp() - as.t < F.SOLD_TTL then w.sold = as.sold or 0 end
+        for _, a in ipairs(as.list or {}) do
+            w.ahN = w.ahN + (a.q or 1)
+            w.ahVendor = w.ahVendor + (vendorOf(a.id) or 0) * (a.q or 1)
+            w.ahList = w.ahList + (a.p or 0)
+        end
+    end
+    local C = C_Container
+    if C and C.GetContainerNumSlots and C.GetContainerItemInfo then
+        local owned = db().owned
+        for bag = 0, (OMQ.LastBag and OMQ.LastBag()) or 4 do
+            for slot = 1, C.GetContainerNumSlots(bag) or 0 do
+                local it = C.GetContainerItemInfo(bag, slot)
+                local id = it and it.itemID
+                if id and not isSecret(id) and owned[id] then
+                    local q = tonumber(it.stackCount) or 1
+                    local v = (vendorOf(id) or 0) * q
+                    w.bagN = w.bagN + q
+                    w.bagVendor = w.bagVendor + v
+                    if F.Owns(id) then
+                        local paid = F.Paid(id, F.LinkSuffix(it.hyperlink)) or 0
+                        w.bagMin = w.bagMin + math.ceil(paid * F.REPOST_GAIN) * q
+                    else
+                        w.bagMin = w.bagMin + v                          -- a done flip goes to the vendor
+                    end
+                end
+            end
+        end
+    end
+    w.arriving = w.mail + w.sold
+    w.vendor = w.gold + w.arriving + w.ahVendor + w.bagVendor
+    w.ah = w.gold + w.arriving + w.ahList + w.bagMin
+    return w
+end
+local function clock(t)
+    if not t then return "never" end
+    local h, m = F.BerlinClock(t)
+    return string.format("%02d:%02d", h or 0, m or 0)
+end
+function F.WorthTip(kind)
+    local w = F.Worth()
+    local out = { kind == "ah" and "Current worth by AH" or "Current worth by vendor",
+                  "Gold in the bags: " .. money(w.gold),
+                  string.format("Arriving: %s (mailbox %s, seen %s; sold on the AH %s)", money(w.arriving), money(w.mail), clock(w.mailAt), money(w.sold)) }
+    if kind == "ah" then
+        out[#out + 1] = string.format("Flips on the AH (%d): %s listed (seen %s)", w.ahN, money(w.ahList), clock(w.ahAt))
+        out[#out + 1] = string.format("Flips in the bags (%d): %s at buy-in +%d%%", w.bagN, money(w.bagMin), math.floor((F.REPOST_GAIN - 1) * 100 + 0.5))
+    else
+        out[#out + 1] = string.format("Flips on the AH (%d): %s at the vendor (seen %s)", w.ahN, money(w.ahVendor), clock(w.ahAt))
+        out[#out + 1] = string.format("Flips in the bags (%d): %s at the vendor", w.bagN, money(w.bagVendor))
+    end
+    return out
+end
+local wev = CreateFrame("Frame")
+for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "OWNED_AUCTIONS_UPDATED", "AUCTION_HOUSE_AUCTION_CREATED", "MAIL_INBOX_UPDATE" }) do
+    pcall(wev.RegisterEvent, wev, e)
+end
+wev:SetScript("OnEvent", function(_, event)
+    local ok, err = pcall(function()
+        if event == "OWNED_AUCTIONS_UPDATED" then F.SnapOwned(); F.PaintStats()
+        elseif event == "MAIL_INBOX_UPDATE" then F.SnapMail()
+        elseif C_Timer and C_Timer.After then C_Timer.After(event == "AUCTION_HOUSE_SHOW" and 2 or 1, function() F.QueryOwned() end)
+        else F.QueryOwned() end
+    end)
+    if not ok and OMQ.Error then OMQ:Error("flip worth", err) end
+end)
 
 ----------------------------------------------------------------------
 -- Events
