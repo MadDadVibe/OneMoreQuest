@@ -330,9 +330,11 @@ function AH.FlipWhy(e)
     local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[e.itemID]
     local need = paid and math.ceil(paid * (F.REPOST_GAIN or 1.2) / (1 - (F.CUT or 0.05))) or nil
     local back = x and x.unsold or 0
-    local left = F and F.Left and F.Left(e.itemID)
-    local exp = left and string.format(", expires in %dh", math.ceil(left / 3600)) or ""   -- decision 745
-    return string.format("|cffff9a6aflip back %dx: +20%% needs %s|r, now %s%s", back, need and money(need) or "?", money(e.price or 0), exp)
+    -- fix 783 (MadDadVibe): "Return 5x | 1g10 von 1g20 (+10%)" - the price now, the price the +20 % rule needs, and what
+    -- the price now brings over the buy-in after the cut
+    local gain = paid and paid > 0 and math.floor(((e.price or 0) * (1 - (F.CUT or 0.05)) / paid - 1) * 100 + 0.5 + 1e-9) or nil
+    return string.format("|cffff9a6aReturn %dx|r | %s von %s%s", back, money(e.price or 0), need and money(need) or "?",
+        gain and string.format(" (%s%d%%)", gain >= 0 and "+" or "", gain) or "")
 end
 
 -- decision 780 (MadDadVibe): why a flip in the bags is posted or not, with its numbers - kept on the flip (F.Verdict)
