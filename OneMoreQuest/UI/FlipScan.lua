@@ -1674,6 +1674,12 @@ function F.LinkSuffix(link)
     end
     return nil
 end
+-- fix 784: the item name in a hyperlink ("|h[Name]|h"), suffix included
+function F.LinkName(link)
+    if type(link) ~= "string" or isSecret(link) then return nil end
+    local n = link:match("|h%[(.-)%]|h") or link:match("%[(.-)%]")
+    return (n and n ~= "") and n or nil
+end
 -- what I paid for a bought flip with this suffix (the highest of that item when the suffix is unknown)
 function F.Paid(id, sfx)
     if not F.Owns(id) then return nil end
@@ -1697,15 +1703,23 @@ function F.SellPrice(e, offers)
     local sfx = F.LinkSuffix(e.link)
     local paid = F.Paid(e.itemID, sfx)
     local name = e.name
+    local myName = F.LinkName(e.link) or (type(name) == "string" and not isSecret(name) and name) or nil   -- fix 784
     local nextP
     for _, o in ipairs(offers or {}) do
         local same
         local os = F.LinkSuffix(o.link)
         if sfx or os then same = os == sfx
         else
-            local f = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-            local ok, n = pcall(f, o.link or "")
-            same = not ok or n == nil or n == name
+            -- fix 784 (MadDadVibe): on Forever the links carry no suffix id, so the name decides - read from the link
+            -- itself ("[... des Banditen]"); an offer whose name is not known never counts (was: an item not in the
+            -- cache counted as the same suffix, so a cheaper "der Heilung" set the price of a "des Banditen")
+            local on = F.LinkName(o.link)
+            if not on then
+                local f = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+                local ok, n = pcall(f, o.link or "")
+                on = ok and type(n) == "string" and not isSecret(n) and n or nil
+            end
+            same = on ~= nil and myName ~= nil and on == myName
         end
         if same and o.unit and (not nextP or o.unit < nextP) then nextP = o.unit end
     end
