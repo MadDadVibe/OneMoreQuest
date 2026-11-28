@@ -45,6 +45,11 @@ end
 local function hours(secs)
     secs = tonumber(secs) or 0
     if secs < 3600 then return math.floor(secs / 60 + 0.5) .. " min" end
+    -- a day or more: days and hours like /played (decision 776)
+    if secs >= 86400 then
+        local h = math.floor(secs / 3600 + 0.5)
+        return math.floor(h / 24) .. "d " .. (h % 24) .. "h"
+    end
     local h = secs / 3600
     return (h < 10 and string.format("%.1f", h) or n0(h)) .. " h"
 end
@@ -111,6 +116,13 @@ function U.HighlightText(h)
     return v .. " " .. tostring(h.k)
 end
 
+-- the five most cast spells under the highlights, each with how often (decision 776)
+function U.TopSpells(p, s)
+    if not (s.spells and s.spells[1]) then return end
+    p.rows[#p.rows + 1] = { "Top spells", "casts", GOLD }
+    for i, sp in ipairs(s.spells) do p.rows[#p.rows + 1] = { i .. ". " .. spellName(sp.id), n0(sp.n) } end
+end
+
 ----------------------------------------------------------------------
 -- The pages (pure: a report in, a list of pages out; tests read them)
 -- page = { title, sub, rows = { { label, value, color } }, bar = { { n, r, g, b, label } }, chart = perLevel, big = {...} }
@@ -131,7 +143,7 @@ function U.Pages(s)
         p.line = "From level " .. tostring(s.fromLvl or 1) .. " to " .. (s.done and "60" or tostring(s.level or "?")) ..
                  " in " .. n0(s.realDays) .. " days" .. (s.fromT and (", since " .. day(s.fromT)) or "")
     end
-    p.big = { { hours(s.secs), "played" }, { n0(s.kills), "foes defeated" }, { n0(s.quests), "quests" },
+    p.big = { { hours(s.secs), "time played" }, { n0(s.kills), "foes defeated" }, { n0(s.quests), "quests" },
               { n0(s.deaths), "deaths" }, { n0(s.dungeons), "dungeon visits" } }
     if not s.short then
         table.insert(p.big, 2, { n0(s.days), "days played" })
@@ -145,6 +157,7 @@ function U.Pages(s)
     if s.short then
         local h = page("Highlights")
         for _, x in ipairs(s.highlights or {}) do row(h, U.HighlightText(x), "") end
+        U.TopSpells(h, s)
         return pages
     end
 
@@ -235,9 +248,6 @@ function U.Pages(s)
     -- quirks
     p = page("Quirks", "spells and habits")
     row(p, "Spells cast", n0(s.casts))
-    for i, sp in ipairs(s.spells or {}) do
-        row(p, i == 1 and "Favourite spell" or "Then", spellName(sp.id) .. " (" .. n0(sp.n) .. ")")
-    end
     if s.food then row(p, "Time with a food buff", s.food .. " %") end
     if s.xpQuest then row(p, "XP from quests / foes / discovery", s.xpQuest .. " / " .. s.xpKill .. " / " .. s.xpDisc .. " %") end
     if (s.fallDmg or 0) > 0 then row(p, "Fall damage taken", n0(s.fallDmg)) end
@@ -247,6 +257,7 @@ function U.Pages(s)
     -- highlights
     p = page("Highlights", s.done and "the long road" or "so far")
     for _, x in ipairs(s.highlights or {}) do row(p, U.HighlightText(x), "") end
+    U.TopSpells(p, s)
     p.final = s.done
     return pages
 end
