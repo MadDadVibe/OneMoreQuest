@@ -60,8 +60,12 @@ F.METHODS = {
     -- fix 755 (MadDadVibe): "Snacks" - the same rules, but only offers close to the vendor price (F.SnackLimit), no gold cap
     snackLow = { nth = 2, ratio = 2, single = true, snack = true, label = "Snacks Low Level", minLevel = 7, maxLevel = 30 },
     snackHigh = { nth = 2, ratio = 2, single = true, snack = true, label = "Snacks High Level", minLevel = 31, maxLevel = 55 },
+    -- decision 787 (MadDadVibe): "Blues - don't auto buy" - blue armor and weapons of level 10-60, no suffix, no price
+    -- limit; the 2nd cheapest (-1c, after the cut) brings at least 100 % on the cheapest, a single offer is always shown;
+    -- nothing is bought by a click, Shift + left click opens it in the game's window
+    blues = { nth = 2, ratio = 2, single = true, blue = true, noBuy = true, label = "Blues - don't auto buy", minLevel = 10, maxLevel = 60 },
 }
-F.BUTTONS = { "b10", "b20", "b30", "b40", "b50", "plate", "dual", "snackLow", "snackHigh" }   -- decision 746: the six buttons (the older methods stay for the tests)
+F.BUTTONS = { "b10", "b20", "b30", "b40", "b50", "plate", "dual", "snackLow", "snackHigh", "blues" }   -- decision 746: the six buttons (the older methods stay for the tests)
 F.CUT = 0.05              -- the auction house's cut of a sale
 -- the suffixes as the game names them, lower case ("Ä" stays as it is: string.lower leaves non-ASCII bytes alone)
 F.SUFFIXES = {
@@ -160,6 +164,7 @@ end
 -- the highest price an offer may have with this method
 function F.BuyLimit(m, vendor, level)
     if m and m.snack then return F.SnackLimit(vendor) or -1 end
+    if m and m.blue then return math.huge end              -- decision 787: no price limit for blues
     if m and m.flat then return m.flat end                 -- fix 786: a flat limit (levels 10-19: 20 silver)
     local l = F.MaxBuy(level)                              -- fix 724, 733: 1.50 gold from level 40
     if vendor and F.VENDOR_FACTOR then l = math.min(l, math.floor(vendor * F.VENDOR_FACTOR)) end   -- fixes 744, 747
@@ -224,7 +229,7 @@ end
 function F.Consider(e)
     if e.match ~= nil then return e.match end
     local m = F.METHODS[(run and run.method) or "flip"]
-    if (not m.snack and (e.price or 0) > F.MAX_BUY_HIGH) or not ((e.qty or 0) >= m.nth or (m.few and (e.price or 0) < F.CHEAP) or (m.single and (e.qty or 0) >= 1)) then e.match = false; return false end
+    if (not m.snack and not m.blue and (e.price or 0) > F.MAX_BUY_HIGH) or not ((e.qty or 0) >= m.nth or (m.few and (e.price or 0) < F.CHEAP) or (m.single and (e.qty or 0) >= 1)) then e.match = false; return false end
     local name, q = nameOf(e)
     if not name then
         if not e.askedAt then
@@ -241,6 +246,10 @@ function F.Consider(e)
     if (e.price or 0) > F.BuyLimit(m, e.vendor, e.level) then e.match = false; return false end   -- fixes 733, 744, 755
     e.suffix = F.SuffixOf(name)
     local c, sc = classOf(e.id)
+    if m.blue then                                         -- decision 787: any blue armor or weapon, suffix or not
+        e.match = (c == 2 or c == 4) and (q == nil or q == 3) and true or false
+        return e.match
+    end
     if m.only and not (c == m.only.c and sc == m.only.s) then e.match = false; return false end   -- decision 731
     if c == 2 and not F.WEAPONS then e.match = false; return false end   -- fix 737
     if F.NO_SLOTS and F.NO_SLOTS[select(4, ((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant)(e.id))] then e.match = false; return false end   -- fix 749
@@ -287,6 +296,24 @@ function F.Judge(offers, method, level, vendor)
     local n = #offers
     if n == 0 then return nil end
     local sell, maxBuy, kind
+    if m.blue then                                         -- decision 787: 100 % on the cheapest, or the only offer
+        if n == 1 then
+            local o = offers[1]
+            if o.mine then return nil end
+            return { kind = "single", n = 1, maxBuy = o.unit, buy = { o }, cost = o.buyout, noBuy = true }
+        end
+        local c1, cn = offers[1].unit, offers[m.nth].unit
+        local sell = cn - 1
+        local buy, cost, profit = {}, 0, 0
+        for _, o in ipairs(offers) do
+            local gain = math.floor(sell * (1 - F.CUT)) - o.unit
+            if not o.mine and o.qty == 1 and o.unit < sell and gain >= o.unit and (not F.MIN_PROFIT or gain >= F.MIN_PROFIT) then
+                buy[#buy + 1] = o; cost = cost + o.buyout; profit = profit + gain
+            end
+        end
+        if #buy == 0 or c1 <= 0 then return nil end
+        return { kind = "gap", n = n, sell = sell, maxBuy = buy[#buy].unit, buy = buy, cost = cost, profit = profit, noBuy = true }
+    end
     if n >= m.nth then
         local c1, cn = offers[1].unit, offers[m.nth].unit
         if cn < c1 * m.ratio then return nil end
@@ -346,6 +373,7 @@ function F.Take(e, offers, check)
         if check then OMQ:Print("item flips: " .. (r.name or ("item " .. r.itemID)) .. " is no flip any more") end
     else
         r.kind, r.n, r.sell, r.maxBuy, r.cost, r.profit = j.kind, j.n, j.sell, j.maxBuy, j.cost, j.profit
+        r.noBuy = j.noBuy                                  -- decision 787: blues are only shown
         r.offers = j.buy
         r.price = j.buy[1].buyout
         r.link = j.buy[1].link or r.link
@@ -386,6 +414,11 @@ F._rows = function() return rows end
 -- The searches
 ----------------------------------------------------------------------
 function F.Quality()
+    local m = F.METHODS[(run and run.method) or F.method or "flip"]
+    if m and m.blue then                                   -- decision 787: blue items
+        local R = Enum and Enum.AuctionHouseFilter and Enum.AuctionHouseFilter.RareQuality
+        return R and { R } or {}
+    end
     local Q = Enum and Enum.AuctionHouseFilter and Enum.AuctionHouseFilter.UncommonQuality
     return Q and { Q } or {}
 end
@@ -640,13 +673,14 @@ function F.Start(method)
     local queue = {}
     local om = F.METHODS[F.method].only
     if om then queue[1] = { c = om.c, s = om.s }                -- decision 731: one subcategory
+    elseif F.METHODS[F.method].blue then queue = { { c = 4 }, { c = 2 } }   -- decision 787: armor and weapons
     else for _, c in ipairs(F.CLASSES) do queue[#queue + 1] = { c = c } end end
     for k in pairs(lines) do lines[k] = nil end
     for k in pairs(rows) do rows[k] = nil end              -- a new search: every offer is new
     newRun(queue)
     F.Build()
     local m = F.METHODS[F.method]
-    status(string.format("searching the auction house for green gear of level %d-%d (%s)...", m.minLevel or F.MIN_LEVEL,
+    status(string.format("searching the auction house for %s gear of level %d-%d (%s)...", m.blue and "blue" or "green", m.minLevel or F.MIN_LEVEL,
         m.maxLevel or F.MAX_LEVEL, m.label))
     return true
 end
@@ -698,6 +732,11 @@ function F.Buy(r)
     local b, h = B(), H()
     if not (type(r) == "table" and h.open) then return false end
     if r.bought or b.Busy() then return false end
+    local mb = F.METHODS[F.method or ""]
+    if r.noBuy or (mb and mb.noBuy) then                   -- decision 787: shown only, bought by hand in the game's window
+        OMQ:Print("item flips: blues are not bought here - Shift + left click opens " .. (r.name or "it") .. " in the auction house window")
+        return false
+    end
     if F.MAX_HELD and F.Held(r.itemID, r.name) >= F.MAX_HELD then   -- fix 750: already 2 of it
         r.bought = true; F.Build()
         OMQ:Print("item flips: you already have " .. F.MAX_HELD .. "x " .. (r.name or "this item"))
@@ -964,7 +1003,7 @@ function F.BracketsOf(id)
     local c, sc = classOf(id)
     for _, key in ipairs(F.BUTTONS) do
         local m = F.METHODS[key]
-        if m and lvl >= (m.minLevel or 0) and lvl <= (m.maxLevel or 999)
+        if m and not m.noBuy and lvl >= (m.minLevel or 0) and lvl <= (m.maxLevel or 999)   -- decision 787: blues never bought here
            and (not m.only or (c == m.only.c and sc == m.only.s)) then out[#out + 1] = key end
     end
     return out
@@ -1183,7 +1222,9 @@ end
 function F.ProfileRows()
     F.CleanLoot()
     local out = {}
-    for _, key in ipairs(F.BUTTONS) do out[#out + 1] = detail(F.METHODS[key].label, F.BracketRec(key), key) end
+    for _, key in ipairs(F.BUTTONS) do
+        if not F.METHODS[key].noBuy then out[#out + 1] = detail(F.METHODS[key].label, F.BracketRec(key), key) end   -- decision 787
+    end
     return out
 end
 function F.SuffixRows()
@@ -2122,7 +2163,11 @@ function F.Paint()
         if on then mb.text:SetTextColor(0.07, 0.07, 0.08) else mb.text:SetTextColor(0.93, 0.93, 0.95) end
     end
     local nx = list[1]
-    if not nx then frame.all:SetText("Buy next: nothing to buy"); frame.all.price:SetText("")
+    local mNo = F.METHODS[F.method or ""] and F.METHODS[F.method].noBuy   -- decision 787
+    if mNo then
+        frame.all:SetText("Blues: Shift + left click, buy by hand"); frame.all.price:SetText("")
+        nx = nil
+    elseif not nx then frame.all:SetText("Buy next: nothing to buy"); frame.all.price:SetText("")
     else
         local st = rowState(nx)
         frame.all:SetText("Buy next" .. (st == "ready - click to buy" and "" or (st and " (searching)" or "")))
@@ -2137,7 +2182,8 @@ function F.Paint()
         r.omq = x
         if x then
             r.name:SetText(x.name or ("item " .. x.itemID))
-            if qc then r.name:SetTextColor(qc.r, qc.g, qc.b) else r.name:SetTextColor(0.12, 1, 0) end
+            local qx = (x.noBuy and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[3]) or qc   -- decision 787: blues in blue
+            if qx then r.name:SetTextColor(qx.r, qx.g, qx.b) else r.name:SetTextColor(0.12, 1, 0) end
             local st = rowState(x)
             if x.kind == "gap" then
                 r.sub:SetText(st or string.format("%d cheap, sell at %s", #x.offers, money(x.sell or 0)))
