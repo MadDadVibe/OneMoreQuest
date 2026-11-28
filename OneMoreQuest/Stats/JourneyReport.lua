@@ -263,7 +263,8 @@ function R.Build(b, extra)
     end
     table.sort(top, function(a, c) if a.n ~= c.n then return a.n > c.n end return a.id < c.id end)
     s.casts = total
-    s.spells = { top[1], top[2] }
+    s.spells = {}
+    for i = 1, math.min(5, #top) do s.spells[i] = top[i] end        -- the five most cast (decision 776)
     s.food = hist.onlineSeconds > 0 and math.floor(hist.foodSeconds / hist.onlineSeconds * 100 + 0.5) or nil
     if hist.xpGained > 0 then
         s.xpQuest = math.floor(hist.xpQuest / hist.xpGained * 100 + 0.5)
@@ -351,7 +352,8 @@ function R:Freeze()
 end
 
 ----------------------------------------------------------------------
--- The short form for the dads: J6|guid|name|class|days|secs|kills|quests|deaths|dungeons|h1|h2|h3
+-- The short form for the dads: J6|guid|name|class|days|minutes|kills|quests|deaths|dungeons|h1|h2|h3|spells
+-- (spells: the five most cast as id:count,id:count, decision 776)
 -- a highlight travels as key:value[:spell id], the text is made on the client that shows it
 ----------------------------------------------------------------------
 function R.Short(s)
@@ -360,7 +362,10 @@ function R.Short(s)
         local x = s.highlights and s.highlights[i]
         h[i] = x and (x.k .. ":" .. x.v .. (x.id and (":" .. x.id) or "")) or ""
     end
-    return s.realDays or 0, math.floor((s.secs or 0) / 60), s.kills or 0, s.quests or 0, s.deaths or 0, s.dungeons or 0, h[1], h[2], h[3]
+    local sp = {}
+    for _, x in ipairs(s.spells or {}) do sp[#sp + 1] = x.id .. ":" .. x.n end
+    return s.realDays or 0, math.floor((s.secs or 0) / 60), s.kills or 0, s.quests or 0, s.deaths or 0, s.dungeons or 0, h[1], h[2], h[3],
+           table.concat(sp, ",")
 end
 
 function R.FromShort(fields)
@@ -374,6 +379,8 @@ function R.FromShort(fields)
             if key then s.highlights[#s.highlights + 1] = { k = key, v = tonumber(v), id = tonumber(id) } end
         end
     end
+    s.spells = {}
+    for id, n in tostring(fields[13] or ""):gmatch("(%d+):(%d+)") do s.spells[#s.spells + 1] = { id = tonumber(id), n = tonumber(n) } end
     return s
 end
 
