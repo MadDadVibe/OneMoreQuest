@@ -240,8 +240,23 @@ function AH.Scan()
             end
         end
     end
+    -- decision 781 (MadDadVibe): green gear in the bags that is no flip yet - at the bottom of the select list,
+    -- a left click makes it a flip (like /omq flip mark, fix 752); only on a character with the flip helper on
+    local F = OMQ.Flip
+    AH.markList = (F and F.Enabled and F.Enabled() and F.Unmarked and F.Unmarked()) or {}
     AH.Evaluate()
     return entries
+end
+-- decision 781: a left click on a green at the bottom of the select list: all its pieces become flips
+function AH.MarkFlip(e)
+    local F = OMQ.Flip
+    if not (e and e.mark and F and F.Mark) then return 0 end
+    local n = F.Mark(e.mark)
+    if n > 0 then OMQ:Print(string.format("item flips: %s is a flip now (%d %s)", e.name or "the item", n, n == 1 and "piece" or "pieces")) end
+    AH.Scan()
+    AH.Refresh()
+    AH.Pump()
+    return n
 end
 
 -- price and verdict of every entry
@@ -371,6 +386,11 @@ function AH.Lists()
         if a.itemID ~= b.itemID then return a.itemID < b.itemID end
         return not a.keep and b.keep
     end)
+    -- decision 781: the greens that are no flip yet, at the very bottom
+    for _, u in ipairs(AH.markList or {}) do
+        select[#select + 1] = { mark = u, itemID = u.id, name = u.name, icon = u.icon, link = u.link, bag = u.bag, slot = u.slot,
+                                qty = u.n, quality = 2, key = "mark" .. u.id }
+    end
     -- the whole round of the fast mode: still to post plus already posted since the auction house opened
     local sp = AH.speed                                   -- fix 767: how long the sell list took (/omq ah speed)
     if sp then
@@ -1302,6 +1322,10 @@ local function build()
         r.right = fs(r, "GameFontNormal"); r.right:SetPoint("RIGHT", -6, 0); r.right:SetJustifyH("RIGHT")
         r:SetScript("OnClick", function(self, button)
             if not self.entry then return end
+            if self.entry.mark then                          -- decision 781: a green that is no flip yet
+                if button ~= "RightButton" then AH.MarkFlip(self.entry) end
+                return
+            end
             if button == "RightButton" then AH.Skip(self.entry) else AH.Post(self.entry, true) end
         end)
         r:SetScript("OnEnter", function(self) itemTip(self, self.entry) end)
@@ -1546,7 +1570,7 @@ function AH.Refresh()
         local list = L.select
         selUI.offset = math.min(selUI.offset, math.max(0, #list - AH.ROWS))
         local open = 0
-        for _, e in ipairs(list) do if not e.skipped and e.state ~= "flipwait" then open = open + 1 end end
+        for _, e in ipairs(list) do if not e.skipped and not e.mark and e.state ~= "flipwait" then open = open + 1 end end
         selUI.head:SetText(L.pending > 0 and string.format("Checking prices... %d of %d", L.count - L.pending, L.count)
             or string.format("%d to post - left click: post, right click: skip", open))
         local shown = 0
@@ -1556,8 +1580,10 @@ function AH.Refresh()
             r:SetShown(e ~= nil)
             if e then
                 shown = i
-                local first = (pendingConfirm and pendingConfirm.entry == e) or (not pendingConfirm and i + selUI.offset == 1 and not e.skipped)
-                if e.useful then                                 -- my own consumable: a blue row (decision 282)
+                local first = (pendingConfirm and pendingConfirm.entry == e) or (not pendingConfirm and i + selUI.offset == 1 and not e.skipped and not e.mark)
+                if e.mark then                                   -- decision 781: a green that is no flip yet, greenish
+                    r.bg:SetColorTexture(0.08, 0.14, 0.09, 0.9)
+                elseif e.useful then                                 -- my own consumable: a blue row (decision 282)
                     r.bg:SetColorTexture(0.07, 0.15, 0.22, e.skipped and 0.6 or 1)
                 else
                     r.bg:SetColorTexture(first and 0.165 or 0.11, first and 0.141 or 0.122, first and 0.086 or 0.153, e.skipped and 0.6 or 1)
@@ -1573,8 +1599,10 @@ function AH.Refresh()
                 elseif e.useful then each = "|cff7fc8ffyour consumable|r - |cffff9a6asell all|r" .. (each ~= "" and (" - " .. each) or "") end
                 if e.state == "flipwait" then each = AH.FlipWhy(e) end   -- fix 738: why the flip rules hold it back
                 if e.flip and e.skipped then each = "|cff9d9d9d" .. (select(2, AH.FlipVerdictText(e)) or "skipped") .. "|r" end   -- decision 780
+                if e.mark then each = "|cff9fdc8ano flip yet - left click: make it a flip|r" end   -- decision 781
                 r.prices:SetText(each)
-                if pendingConfirm and pendingConfirm.entry == e then r.right:SetText("Click: confirm"); r.right:SetTextColor(0.95, 0.82, 0.48)
+                if e.mark then r.right:SetText("To flip"); r.right:SetTextColor(0.62, 0.86, 0.54)
+                elseif pendingConfirm and pendingConfirm.entry == e then r.right:SetText("Click: confirm"); r.right:SetTextColor(0.95, 0.82, 0.48)
                 elseif e.state == "flipwait" then r.right:SetText("Flip waits"); r.right:SetTextColor(0.54, 0.56, 0.61)
                 elseif e.skipped then r.right:SetText(db().skip[e.itemID] == "unsold" and "Unsold" or "Skipped"); r.right:SetTextColor(0.54, 0.56, 0.61)
                 else r.right:SetText(money((e.price or 0) * (e.commodity and (e.qty or 1) or 1))); r.right:SetTextColor(0.95, 0.82, 0.48) end
