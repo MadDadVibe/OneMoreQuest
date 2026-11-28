@@ -966,7 +966,8 @@ function P.TooltipLines(id, count, shift)
     local F = OMQ.Flip                                      -- fix 742: what a flip of mine cost ("buy in")
     local paidIn = F and F.Owns and F.Owns(id) and F.PaidAny and F.PaidAny(id) or nil
     local flipNow = F and F.StatusText and F.StatusText(id) or nil   -- decision 775: where the flip stands
-    if not a and not sell and not deText and not vendor and not paidIn and not flipNow then return nil end
+    local flipLast = F and F.Owns and F.Owns(id) and F.VerdictText and F.VerdictText(id) or nil   -- decision 780: its last decision
+    if not a and not sell and not deText and not vendor and not paidIn and not flipNow and not flipLast then return nil end
     local head = "OMQ"
     if a then
         local live = store().items[id] and store().items[id].t
@@ -980,6 +981,7 @@ function P.TooltipLines(id, count, shift)
     if deText then rows[#rows + 1] = { "Disenchant:", deText, C.disenchant, deValue }; if D then D.last = id end end
     if paidIn then rows[#rows + 1] = { "Buy in:", money(paidIn), C.buy } end   -- fix 742: never the "best" one
     if flipNow then rows[#rows + 1] = { "Flip:", flipNow, C.buy } end
+    if flipLast then rows[#rows + 1] = { "Flip last:", flipLast, C.buy } end
     local best
     for _, r in ipairs(rows) do if r[4] and r[4] > 0 and (not best or r[4] > best[4]) then best = r end end
     if best then best[3] = C.best end

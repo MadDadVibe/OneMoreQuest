@@ -864,13 +864,31 @@ function F.Vendored(id, price)
     x.n = (x.n or 1) - 1
     if x.n <= 0 then db().owned[id] = nil end
 end
-function F.Posted(id, deposit)
+function F.Posted(id, deposit, price)
     local x = db().owned[id]
     if x then
         x.posts, x.t, x.dep = (x.posts or 0) + 1, stamp(), tonumber(deposit) or 0
         x.durs = x.durs or {}                               -- decision 761: how long each auction runs, oldest first
         x.durs[#x.durs + 1] = F.PostHours()
+        F.Verdict(id, "posted", string.format("posted%s for %d h", type(price) == "number" and (" at " .. money(price)) or "", x.durs[#x.durs]))
     end
+end
+-- decision 780 (MadDadVibe): every flip keeps its last decision of the auction helper - posted, or why it stays in the
+-- bags (with the numbers) - and its time; shown in the item tooltip ("Flip last:") and in the sell list
+function F.Verdict(id, code, text)
+    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
+    if not x or type(text) ~= "string" then return end
+    local w = x.why
+    if w and w.c == code and w.s == text then return end   -- the same decision again: its first time stays
+    x.why = { c = code, s = text, t = stamp() }
+end
+function F.VerdictText(id)
+    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
+    local w = x and x.why
+    if not (w and w.s) then return nil end
+    local h, m = F.BerlinClock(w.t)
+    if type(h) ~= "number" then return w.s end
+    return string.format("%s (%02d:%02d)", w.s, h, m or 0)
 end
 -- decision 761: once, the old records get hours for their unsold rounds (2 h each); released early ones come back
 function F.MigrateHours()
@@ -888,6 +906,8 @@ end
 function F.Waits(id, price)
     local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
     if not (x and (x.unsold or 0) >= 1 and x.paid and x.paid > 0) or type(price) ~= "number" then return false end
+    -- decision 780: at the sell limit (4.20g, + the ring / amulet surcharge) it is posted, it can never get more
+    if F.SELL_MAX_CAP and price >= F.SELL_MAX_CAP + F.JewelBonus(id) then return false end
     return price * (1 - F.CUT) < x.paid * F.REPOST_GAIN
 end
 function F.PaidAny(id)
