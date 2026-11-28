@@ -1040,6 +1040,18 @@ local sentTarget = {}          -- castGUID -> target name (UNIT_SPELLCAST_SENT)
 local sentItem = {}            -- castGUID -> item id when the cast came from an item (seen before it is used up)
 local lastGather, lastGatherAt = nil, -100
 
+-- the target name of UNIT_SPELLCAST_SENT against a unit (fix 770). Forever names have two parts: UnitName gives
+-- "Vorname", "Nachname" while the cast target is the whole name, possibly with "-Realm" behind it. A target with one
+-- part matches the first name; a two-part target must match both parts, so two mates with the same first name stay apart.
+function T.NameIs(target, unit)
+    if not str(target) then return false end
+    local n, n2 = call(UnitName, unit)
+    if not str(n) then return false end
+    local full = str(n2) and (n .. " " .. n2) or n
+    local base = target:match("^([^%-]+)") or target
+    return target == n or target == full or base == full or base == n or (str(n2) and target == n .. "-" .. n2) or false
+end
+
 local function onSent(unit, target, castGUID, spellID)
     if unit ~= "player" then return end
     active()
@@ -1076,12 +1088,11 @@ local function onCast(unit, castGUID, spellID)
     end
     local target = str(castGUID) and sentTarget[castGUID]
     if str(castGUID) then sentTarget[castGUID] = nil end
-    local myName = call(UnitName, "player")
-    if not target or target == myName then return end
+    if not target or T.NameIs(target, "player") then return end
     -- only group members count as "others"
     local isMate = false
     for _, u in pairs(mates()) do
-        if call(UnitName, u) == target then isMate = true; break end
+        if T.NameIs(target, u) then isMate = true; break end
     end
     if not isMate then return end
     if kind == "res" then b.support.res = b.support.res + 1
@@ -1246,7 +1257,8 @@ local function tick()
     if taxi and not wasTaxi then b.move.flights = b.move.flights + 1 end
     wasTaxi = taxi
     local mounted = IsMounted and call(IsMounted)
-    if ok(mounted) and mounted then first(b, "mount") end
+    -- a flight master's bird says "mounted" too: only a real mount counts (fix 770)
+    if ok(mounted) and mounted and not taxi then first(b, "mount") end
     if not UnitPosition then return end
     local y, x, _, inst = call(UnitPosition, "player")
     if not (num(x) and num(y)) or taxi then lastX = nil; return end
@@ -1338,6 +1350,16 @@ local function login()
     local b = book()
     if not b then return end
     day(b)
+    -- fix 770: a first mount before level 40 came from a flight (riding starts at 40); it is dropped once and marked
+    -- late, so the next real mount is not taken as the first one at a wrong level
+    if not b.mountFix then
+        b.mountFix = 1
+        local fm = b.firsts.mount
+        if fm and not fm.late and (fm.l or 0) < 40 then
+            b.firsts.mount = myLevel() >= 40 and { late = true, t = fm.t } or nil
+            note("mount.fixed")
+        end
+    end
     rosterUpdate()
     enterMap()
     backfill(b)
