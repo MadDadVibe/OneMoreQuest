@@ -87,6 +87,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 ### Auction house, vendor and gold
 - **Price scan** of the whole auction house every 4 hours, plus the vendor prices you have seen; every tooltip shows the stack price, the auction, vendor and disenchant value, and with Shift the nearest vendor that sells it.
 - **Auction helper:** everything worth more on the auction house, posted with one click each.
+- **Flip helper** (switch it on per character under Options > Interface, then the Flip button in the auction helper): finds green gear with a good suffix that sells far under its usual price, buys it with one click (search profiles by level, Snacks near the vendor price, Dual Spec 38-40) and posts it again for up to three times the price. Blacklist, a vendor alert for flips that did not sell, and stats by profile, suffix, armor type, slot and time of day. All limits are in the Flip options tab.
 - **Shopping lists** for all your characters, bought item by item with one button; intermediates bought finished when cheaper.
 - **Buy tab:** consumables by level bracket and class under a price limit, and the **Upgrades tab** with the best three upgrades per gear slot.
 - **Disenchant** as a third way next to vendor and auction house: send to your enchanter or disenchant with one click.
