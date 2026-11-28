@@ -275,6 +275,7 @@ end
 F.MIN_PROFIT = 5000
 function F.ExpectedProfit(price, sell)
     local s = math.max(price * (F.SELL_FACTOR or 3), F.SELL_MIN_CAP or 0)
+    if F.SELL_MAX_CAP then s = math.min(s, F.SELL_MAX_CAP) end   -- fix 778
     if sell then s = math.min(s, sell) end
     return math.floor(s * (1 - F.CUT)) - price
 end
@@ -781,6 +782,7 @@ end
 -- that brings at least REPOST_GAIN over what it cost, after the cut - else it waits in the bags.
 ----------------------------------------------------------------------
 F.SELL_FACTOR = 3        -- fix 730 (MadDadVibe): a flip is posted at up to 3 times its price (decision 725: 2)
+F.SELL_MAX_CAP = 42000   -- fix 778 (MadDadVibe): never above 4.20 gold (rings and amulets: + their surcharge)
 F.SELL_MIN_CAP = 9900    -- fix 751 (MadDadVibe): a cap under 1 gold is raised to 99 silver (cheap cloth not sold for a few silver)
 F.REPOSTS = 5
 F.UNSOLD_HOURS = 16      -- decision 761 (MadDadVibe): the summed auction house hours of the unsold auctions, not the rounds
@@ -1239,11 +1241,43 @@ function F.TimeRows()
     for _, w in ipairs(F.WEEKDAYS) do row(w[2], days[w[1]], "d" .. w[1]) end
     return out
 end
-F.STATS_VIEWS = { { "prof", "Profiles" }, { "sfx", "Suffixes" }, { "type", "Armor type" }, { "time", "Time" } }
+-- fix 777 (MadDadVibe): by equipment slot (head, feet, ..., ring, amulet, trinket each on its own)
+F.SLOTS = { { "head", "Head" }, { "neck", "Amulet" }, { "shoulder", "Shoulder" }, { "back", "Back" }, { "chest", "Chest" },
+    { "wrist", "Wrist" }, { "hands", "Hands" }, { "waist", "Waist" }, { "legs", "Legs" }, { "feet", "Feet" },
+    { "finger", "Ring" }, { "trinket", "Trinket" }, { "offhand", "Off-hand / shield" }, { "weapon", "Weapon" } }
+F.SLOT_OF = { INVTYPE_HEAD = "head", INVTYPE_NECK = "neck", INVTYPE_SHOULDER = "shoulder", INVTYPE_CLOAK = "back",
+    INVTYPE_CHEST = "chest", INVTYPE_ROBE = "chest", INVTYPE_WRIST = "wrist", INVTYPE_HAND = "hands", INVTYPE_WAIST = "waist",
+    INVTYPE_LEGS = "legs", INVTYPE_FEET = "feet", INVTYPE_FINGER = "finger", INVTYPE_TRINKET = "trinket",
+    INVTYPE_SHIELD = "offhand", INVTYPE_HOLDABLE = "offhand", INVTYPE_WEAPON = "weapon", INVTYPE_2HWEAPON = "weapon",
+    INVTYPE_WEAPONMAINHAND = "weapon", INVTYPE_WEAPONOFFHAND = "weapon", INVTYPE_RANGED = "weapon", INVTYPE_RANGEDRIGHT = "weapon" }
+function F.SlotOf(id)
+    local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not inst then return nil end
+    local ok, _, _, _, loc = pcall(inst, id)
+    return ok and F.SLOT_OF[loc] or nil
+end
+function F.SlotRows()
+    F.CleanLoot()
+    local by = {}
+    for id, it in pairs(items()) do
+        local k = F.SlotOf(id)
+        if k then
+            local r = by[k] or newRec()
+            by[k] = r
+            for _, f in ipairs({ "b", "s", "u", "v", "d", "got", "cost", "fees" }) do r[f] = (r[f] or 0) + (it[f] or 0) end
+        end
+    end
+    local out = {}
+    for _, sl in ipairs(F.SLOTS) do
+        if by[sl[1]] or (sl[1] ~= "offhand" and sl[1] ~= "weapon") then out[#out + 1] = detail(sl[2], by[sl[1]] or newRec(), sl[1]) end
+    end
+    return out
+end
+F.STATS_VIEWS = { { "prof", "Profiles" }, { "sfx", "Suffixes" }, { "type", "Armor type" }, { "slot", "Slots" }, { "time", "Time" } }
 F.statsView = "prof"
 function F.DetailRows(view)
     view = view or F.statsView
-    if view == "sfx" then return F.SuffixRows() elseif view == "type" then return F.TypeRows() elseif view == "time" then return F.TimeRows() end
+    if view == "sfx" then return F.SuffixRows() elseif view == "type" then return F.TypeRows() elseif view == "time" then return F.TimeRows() elseif view == "slot" then return F.SlotRows() end
     return F.ProfileRows()
 end
 
@@ -1272,12 +1306,12 @@ local function statsBuild(panel)
     local y = 4 + 9 * 16 + 10
     stats.views = {}
     for i, vw in ipairs(F.STATS_VIEWS) do
-        local b = F._button(stats, 84, 24, vw[2], function()   -- decision 762: four buttons
+        local b = F._button(stats, 66, 24, vw[2], function()   -- decision 762, fix 777: five buttons
             F.statsView = vw[1]
             F.statsOffset = 0
             F.PaintStats()
         end)
-        b:SetPoint("TOPLEFT", 16 + (i - 1) * 88, -y)
+        b:SetPoint("TOPLEFT", 16 + (i - 1) * 70, -y)
         b.view = vw[1]
         stats.views[i] = b
     end
@@ -1341,7 +1375,7 @@ function F.PaintStats()
     end
     local rows = F.DetailRows()
     local tv = F.statsView == "time"
-    stats.colHead.name:SetText(F.statsView == "sfx" and "suffix" or F.statsView == "type" and "armor type" or tv and "time (sold)" or "search profile")
+    stats.colHead.name:SetText(F.statsView == "sfx" and "suffix" or F.statsView == "type" and "armor type" or F.statsView == "slot" and "slot" or tv and "time (sold)" or "search profile")
     stats.colHead.b:SetText(tv and "" or "bought"); stats.colHead.v:SetText(tv and "" or "vendor")
     stats.colHead.g:SetText(tv and "profit" or "gold")
     F.statsOffset = math.max(0, math.min(F.statsOffset, math.max(0, #rows - F.STATS_ROWS)))
@@ -1642,6 +1676,8 @@ function F.SellPrice(e, offers)
     elseif paid and paid > 0 then
         price = paid * F.SELL_FACTOR + F.JewelBonus(e.itemID)   -- fix 734: rings and amulets 1 gold more
         if F.SELL_MIN_CAP and price < F.SELL_MIN_CAP then price = F.SELL_MIN_CAP end   -- fix 751: cap never under 99s
+        local top = F.SELL_MAX_CAP and (F.SELL_MAX_CAP + F.JewelBonus(e.itemID))   -- fix 778: at most 4.20g (+1g rings / amulets)
+        if top and price > top then price = top end
         if nextP and nextP - 1 < price then price = nextP - 1 end
     else
         price = nextP or false
@@ -2246,6 +2282,7 @@ F.CFG = {   -- key = { default in the options' unit, how it becomes the rule }
     maxHeld = { 2, function(v) F.MAX_HELD = v end },
     sell10 = { 30, function(v) F.SELL_FACTOR = v / 10 end },
     sellMinCap = { 9900, function(v) F.SELL_MIN_CAP = v end },
+    sellMaxCap = { 42000, function(v) F.SELL_MAX_CAP = v end },   -- fix 778
     jewelBonus = { 10000, function(v) F.JEWEL_BONUS = v end },
     repostGain = { 20, function(v) F.REPOST_GAIN = 1 + v / 100 end },
     unsoldHours = { 16, function(v) F.UNSOLD_HOURS = v end },   -- decision 761 (was: reposts, 5 rounds)
