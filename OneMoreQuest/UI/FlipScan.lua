@@ -1998,6 +1998,13 @@ local function build(parent)
         local ok2, err = pcall(function() F.BuyNext(); F.Paint() end)
         if not ok2 then OMQ:Error("item flips", err) end
     end)
+    -- fix 769 (MadDadVibe): mouse wheel down over Buy next does the same as a click (one step = one action)
+    if all.EnableMouseWheel then all:EnableMouseWheel(true) end
+    all:SetScript("OnMouseWheel", function(_, d)
+        if not (d and d < 0) then return end
+        local ok2, err = pcall(function() F.BuyNext(); F.Paint() end)
+        if not ok2 then OMQ:Error("item flips", err) end
+    end)
     f.all = all
     local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     hint:SetWidth(348)
@@ -2279,6 +2286,40 @@ function F.ApplyCfg()
     for _, s in ipairs(F.SUFFIXES) do if not F.SuffixOn(s.key) then F.OFF[s.key] = true end end
 end
 
+-- decision 768 (MadDadVibe): why a former flip goes to the vendor / the enchanter, and where a flip stands
+local function hoursOf(x)
+    return math.floor((x.ahHours or (x.unsold or 0) * 2) + 0.5)
+end
+-- long: for a done flip "Flip done: 18 h unsold in the AH (limit 16 h), bought for 12s"; short: "flip done: 18 h unsold"
+function F.DoneReason(id)
+    if not F.Gone(id) then return nil end
+    local x = db().owned[id]
+    local paid = F.PaidAny and F.PaidAny(id) or x.paid or 0
+    if x.released then
+        local h = hoursOf(x)
+        if F.UNSOLD_HOURS then
+            return string.format("Flip done: %d h unsold in the AH (limit %d h), bought for %s", h, F.UNSOLD_HOURS, money(paid)),
+                   string.format("flip done: %d h unsold", h)
+        end
+        return string.format("Flip done: %d times unsold, bought for %s", x.unsold or 0, money(paid)), "flip done: unsold"
+    end
+    return string.format("Flip done: not posted again for %d h, bought for %s", F.EXPIRE_HOURS, money(paid)),
+           string.format("flip done: %d h not posted", F.EXPIRE_HOURS)
+end
+-- the item tooltip: "6 of 16 h unsold, 30 h left to relist" while it is a flip; the done reason after
+function F.StatusText(id)
+    if type(id) ~= "number" or isSecret(id) then return nil end
+    local _, short = F.DoneReason(id)
+    if short then return (short:gsub("^flip done", "done")) end
+    if not F.Owns(id) then return nil end
+    local x = db().owned[id]
+    local left = math.floor((F.Left(id) or 0) / 3600)
+    if F.UNSOLD_HOURS then
+        return string.format("%d of %d h unsold, %d h left to relist", hoursOf(x), F.UNSOLD_HOURS, left)
+    end
+    return string.format("%d of %d times unsold, %d h left to relist", x.unsold or 0, F.REPOSTS, left)
+end
+
 -- decision 765 (MadDadVibe): an alert card when done flips in the bags should go to the vendor (not posted for the
 -- hours, or unsold too long, and worth more at the vendor); gone while a merchant is open (the vendor helper sells them)
 F.KEY_VENDOR = "flip:vendor"
@@ -2306,7 +2347,8 @@ function F.VendorCard()
     local lines = {}
     for i, e in ipairs(list) do
         if i > 10 then lines[#lines + 1] = string.format("... and %d more", #list - 10); break end
-        lines[#lines + 1] = (e.link or e.name or ("item " .. e.id)) .. "  " .. money(e.value)
+        local _, why = F.DoneReason(e.id)              -- decision 768
+        lines[#lines + 1] = (e.link or e.name or ("item " .. e.id)) .. "  " .. money(e.value) .. (why and ("  (" .. why .. ")") or "")
     end
     lines[#lines + 1] = "Done flips (unsold too long or not posted again in time) - worth more at the vendor."
     return {
