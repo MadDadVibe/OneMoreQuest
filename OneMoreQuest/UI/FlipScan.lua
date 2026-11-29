@@ -904,6 +904,21 @@ function F.MigrateHours()
         end
     end
 end
+-- fix 790 (MadDadVibe): the unsold limit is checked against the limit set now, not only when the auction came back.
+-- A flip released under a lower limit (24 h unsold, limit was 16 h, now 34 h) is a flip again; when its 48 h without
+-- a post have passed meanwhile, those start again now. Returns how many came back.
+function F.RecheckUnsold()
+    if not (F.UNSOLD_HOURS and OMQDB and OMQDB.flip and type(OMQDB.flip.owned) == "table") then return 0 end
+    local n = 0
+    for _, x in pairs(OMQDB.flip.owned) do
+        if type(x) == "table" and x.released and (x.ahHours or (x.unsold or 0) * 2) < F.UNSOLD_HOURS then
+            x.released, x.exit = nil, nil
+            if (stamp() - (x.t or 0)) > F.EXPIRE_HOURS * 3600 then x.t = stamp() end
+            n = n + 1
+        end
+    end
+    return n
+end
 -- a flip that came back: posted again only when it brings at least REPOST_GAIN times its price after the cut
 function F.Waits(id, price)
     local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
@@ -2341,7 +2356,7 @@ F.CFG = {   -- key = { default in the options' unit, how it becomes the rule }
     sellMaxCap = { 42000, function(v) F.SELL_MAX_CAP = v end },   -- fix 778
     jewelBonus = { 10000, function(v) F.JEWEL_BONUS = v end },
     repostGain = { 20, function(v) F.REPOST_GAIN = 1 + v / 100 end },
-    unsoldHours = { 16, function(v) F.UNSOLD_HOURS = v end },   -- decision 761 (was: reposts, 5 rounds)
+    unsoldHours = { 16, function(v) F.UNSOLD_HOURS = v; if F.RecheckUnsold then F.RecheckUnsold() end end },   -- decision 761; fix 790
     expireHours = { 48, function(v) F.EXPIRE_HOURS = v end },
     dayHours = { 2, function(v) F.DAY_HOURS = v end },
     nightHours = { 8, function(v) F.NIGHT_HOURS = v end },
