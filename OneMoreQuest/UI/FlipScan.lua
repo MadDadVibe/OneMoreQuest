@@ -1174,6 +1174,29 @@ local function signed(c)
     return "+" .. money(c)
 end
 F.Signed = signed
+-- decision 792 (MadDadVibe): the average margin, weighted by what was paid.
+-- per sale: what the sold pieces brought after the cut over what they cost. The records keep the sold and the vendored /
+-- disenchanted pieces together, so: profit of the sales = got - cost + lost (lost = paid - vendor price of the others),
+-- cost of the sold pieces = sold pieces x the average price paid per item.
+-- after losses: the Profit row (also the vendor / disenchant losses and the lost deposits) over all that was paid.
+function F.Margin(t)
+    t = t or F.Totals()
+    local soldCost = 0
+    for _, it in pairs(items()) do
+        local b, sp = it.b or 0, it.spent or 0
+        if (it.s or 0) > 0 and b > 0 then soldCost = soldCost + (it.s or 0) * sp / b end
+    end
+    local soldProfit = t.got - t.cost + (t.lost or 0)
+    local sale = soldCost > 0 and soldProfit / soldCost or nil
+    local after = t.cost > 0 and t.profit / t.cost or nil
+    return sale, after, math.floor(soldProfit + 0.5), math.floor(soldCost + 0.5)
+end
+local function pct(v)
+    if not v then return "-" end
+    local n = math.floor(v * 100 + 0.5 + 1e-9)
+    return (n >= 0 and "+" or "") .. n .. " %"
+end
+F.Pct = pct
 -- the numbers on top of the Stats tab (and of /omq flip in the chat)
 function F.Rows()
     local t = F.Totals()
@@ -1184,6 +1207,10 @@ function F.Rows()
         { "Bought", string.format("%d for %s", t.b, money(t.spent)) },
         { "Sold", string.format("%d for %s", t.s, money(t.got)) },
         { "Profit", signed(t.profit) .. " (paid " .. money(t.cost) .. ")" },   -- fix 758; fix 766: what the sold ones cost
+        (function()                                                             -- decision 792
+            local sale, after = F.Margin(t)
+            return { "Average margin", pct(sale) .. " per sale (" .. pct(after) .. " after losses)", "margin" }
+        end)(),
         { "Came back unsold", tostring(t.u) },
         { "To the vendor / disenchanted", t.v .. " / " .. t.d },   -- decision 745
         { "Lost to vendor / disenchant", money(math.max(0, t.lost)) .. (t.lost < 0 and (" (" .. signed(-t.lost) .. ")") or "") },
@@ -1336,7 +1363,7 @@ end
 -- or armor type (bought, sold, back, vendor, gold). It replaces the history window of decision 732.
 ----------------------------------------------------------------------
 F.STATS_ROWS = 10
-F.HEAD_ROWS = 11          -- decision 782: two worth rows on top
+F.HEAD_ROWS = 12          -- decision 782: two worth rows on top; 792: the margin row
 F.statsOffset = 0
 local stats
 local SGOLD = { 0.89, 0.71, 0.29 }
@@ -2632,6 +2659,14 @@ local function clock(t)
     return string.format("%02d:%02d", h or 0, m or 0)
 end
 function F.WorthTip(kind)
+    if kind == "margin" then                                -- decision 792
+        local t = F.Totals()
+        local sale, after, sp, sc = F.Margin(t)
+        return { "Average margin",
+                 string.format("Per sale: %s - the sold flips made %s profit after the cut on %s paid", pct(sale), signed(sp), money(sc)),
+                 string.format("After losses: %s - profit %s on %s paid (also the vendor / disenchant losses and the lost deposits)", pct(after), signed(t.profit), money(t.cost)),
+                 "Weighted by the price paid: a dear item counts more than a cheap one." }
+    end
     local w = F.Worth()
     local out = { kind == "ah" and "Current worth by AH" or "Current worth by vendor",
                   "Gold in the bags: " .. money(w.gold),
