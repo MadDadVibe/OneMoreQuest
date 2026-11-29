@@ -1028,10 +1028,14 @@ function F.RecheckUnsold()
     if not (F.UNSOLD_HOURS and OMQDB and OMQDB.flip and type(OMQDB.flip.owned) == "table") then return 0 end
     local n = 0
     for _, x in pairs(OMQDB.flip.owned) do
-        if type(x) == "table" and x.released and (x.ahHours or (x.unsold or 0) * 2) < F.UNSOLD_HOURS then
+        local h = type(x) == "table" and (x.ahHours or (x.unsold or 0) * 2) or nil
+        if h and x.released and h < F.UNSOLD_HOURS then
             x.released, x.exit = nil, nil
             if (stamp() - (x.t or 0)) > F.EXPIRE_HOURS * 3600 then x.t = stamp() end
             n = n + 1
+        elseif h and not x.released and not x.dep and h >= F.UNSOLD_HOURS then
+            x.released = true                              -- fix 797: a lowered limit (60 -> 40 h) makes it done now
+            n = n + 1                                      -- (one on the AH right now: when it comes back, as before)
         end
     end
     return n
