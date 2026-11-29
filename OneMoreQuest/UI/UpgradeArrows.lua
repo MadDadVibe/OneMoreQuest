@@ -52,11 +52,43 @@ local function bagSlot(btn)
     return bag, slot
 end
 
-local function markBagButton(btn)
+-- decision 789 (MadDadVibe): a done flip (OMQ.Flip.Gone: unsold too long or not posted again in time; it goes to the
+-- vendor or the enchanter) gets a reddish background on its bag button - only the game's own bags, normal flips not.
+-- The texture lives in a side table like the arrows, nothing is written onto the button.
+local tints = {}
+A._tints = tints
+A.TINT = { 0.85, 0.12, 0.10, 0.38 }
+function A.FlipDone(bag, slot)
+    local F = OMQ.Flip
+    if not (F and F.Gone and C_Container and C_Container.GetContainerItemInfo) then return false end
+    local it = call(C_Container.GetContainerItemInfo, bag, slot)
+    local id = type(it) == "table" and it.itemID
+    if not plain(id) or type(id) ~= "number" then return false end
+    return call(F.Gone, id) and true or false
+end
+function A.Tint(btn, on)
+    local t = tints[btn]
+    if not on then
+        if t then t:Hide() end
+        return false
+    end
+    if not t then
+        if not btn.CreateTexture then return false end
+        t = btn:CreateTexture(nil, "OVERLAY", nil, 5)
+        t:SetAllPoints(btn)
+        t:SetColorTexture(A.TINT[1], A.TINT[2], A.TINT[3], A.TINT[4])
+        tints[btn] = t
+    end
+    t:Show()
+    return true
+end
+
+local function markBagButton(btn, bank)
     if not shown(btn) then return end
     local bag, slot = bagSlot(btn)
     if type(bag) ~= "number" or type(slot) ~= "number" then return end
     A.Mark(btn, containerLink(bag, slot))
+    A.Tint(btn, not bank and A.FlipDone(bag, slot))
 end
 
 -- the item buttons of a modern bag frame (EnumerateValidItems); false when the frame has none
@@ -95,7 +127,7 @@ function A.Bags()
         end
     end
     local bp = _G.BankPanel
-    if shown(bp) then each(bp, mark) end
+    if shown(bp) then each(bp, function(btn) markBagButton(btn, true); n = n + 1 end) end
     return n
 end
 
