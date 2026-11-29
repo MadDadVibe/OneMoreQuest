@@ -373,6 +373,7 @@ function F.Take(e, offers, check)
         r.kind = nil
         if check then OMQ:Print("item flips: " .. (r.name or ("item " .. r.itemID)) .. " is no flip any more") end
     else
+        if not check then r.bought = nil end               -- decision 794: found again in the loop, new offers
         r.kind, r.n, r.sell, r.maxBuy, r.cost, r.profit = j.kind, j.n, j.sell, j.maxBuy, j.cost, j.profit
         r.offers = j.buy
         r.price = j.buy[1].buyout
@@ -665,7 +666,7 @@ end
 
 -- decision 736 (parked flips searched first) was taken back in decision 745: expired flips go to the vendor or the enchanter
 
-function F.Start(method)
+function F.Start(method, keep)
     if method then F.method = method end
     if run then return false, "already searching" end
     if not F.METHODS[F.method or ""] then return false, "choose a method first" end
@@ -687,8 +688,10 @@ function F.Start(method)
         end
     else for _, c in ipairs(F.CLASSES) do queue[#queue + 1] = { c = c } end end
     for k in pairs(lines) do lines[k] = nil end
-    for k in pairs(rows) do rows[k] = nil end              -- a new search: every offer is new
-    F.hidden = {}                                          -- decision 789
+    if not keep then                                       -- decision 794: the search loop keeps what it found
+        for k in pairs(rows) do rows[k] = nil end          -- a new search: every offer is new
+        F.hidden = {}                                      -- decision 789
+    end
     newRun(queue)
     F.Build()
     local m = F.METHODS[F.method]
@@ -712,9 +715,40 @@ function F.Finish(why)
     elseif not r.checkOnly then
         status(string.format("%d flips among %d items with the suffixes (%d offers, %.0f s)", #list, #r.items, r.lines, now() - r.t0))
     end
+    if F.loop and not r.checkOnly then                     -- decision 794: the next round 30 s later; a stop ends the loop
+        if why then F.loop, F.loopAt = nil, nil else F.loopAt = now() + F.LOOP_GAP end
+    end
     if h and h.Pump then pcall(h.Pump) end
 end
-function F.Cancel() if run then F.Finish("cancelled") end end
+function F.Cancel() F.loop, F.loopAt = nil, nil; if run then F.Finish("cancelled") end end
+-- decision 794 (MadDadVibe): the lock next to Search - search again and again, 30 s after each search (also when
+-- not everything was bought); what was found stays in the list, new finds are added, a found-again item is one row
+-- with its new offers. Buying stays the player's click. Stops with the lock, Cancel or when the auction house closes.
+F.LOOP_GAP = 30
+F.LOOP_RETRY = 5
+function F.StartLoop()
+    if not F.METHODS[F.method or ""] then return false, "choose a method first" end
+    F.loop, F.loopAt = true, nil
+    if run and run.checkOnly then F.loopAt = now(); return true end   -- the buy check first, then the search
+    if run then return true end                            -- a search runs: the loop follows it
+    local ok, why = F.Start(nil, true)
+    if not ok then F.loop = nil; return false, why end
+    return true
+end
+function F.StopLoop()
+    F.loop, F.loopAt = nil, nil
+    if run and not run.checkOnly then F.Finish("cancelled") end
+end
+function F.LoopLeft() return (F.loop and F.loopAt and not run) and math.max(0, math.ceil(F.loopAt - now())) or nil end
+function F.LoopTick()
+    if not (F.loop and F.loopAt) or run or now() < F.loopAt then return false end
+    local h = H()
+    if not (h and h.open) then F.loop, F.loopAt = nil, nil; return false end
+    F.loopAt = nil
+    local ok = F.Start(nil, true)
+    if not ok then F.loopAt = now() + F.LOOP_RETRY end      -- the price scan or the test window: a little later
+    return ok and true or false
+end
 
 -- a row searched again for a click: ahead of everything else; without a running search a short one just for it
 function F.Check(r)
@@ -2172,10 +2206,11 @@ local function build(parent)
         mb.key = key
         f.methods[i] = mb
     end
-    local again = button(f, 100, 26, "Search", function()
+    local again = button(f, 72, 26, "Search", function()
         local ok2, err = pcall(function()
             frame.drop:Hide()
-            if run and not run.checkOnly then F.Cancel() else
+            if F.loop then F.StopLoop()                    -- decision 794
+            elseif run and not run.checkOnly then F.Cancel() else
                 if run then F.Cancel() end
                 local started, why = F.Start()
                 if not started then OMQ:Print("item flips: " .. tostring(why)) end
@@ -2186,6 +2221,44 @@ local function build(parent)
     end)
     again:SetPoint("TOPLEFT", 258, -6)
     f.again = again
+    -- decision 794: the lock appears on hover over Search (and stays while the loop runs)
+    local lock = button(f, 26, 26, "", function()
+        local ok2, err = pcall(function()
+            frame.drop:Hide()
+            if F.loop then F.StopLoop() else
+                local started, why = F.StartLoop()
+                if not started then OMQ:Print("item flips: " .. tostring(why)) end
+            end
+            F.Paint()
+        end)
+        if not ok2 then OMQ:Error("item flips", err) end
+    end)
+    lock:SetPoint("LEFT", again, "RIGHT", 4, 0)
+    lock.icon = lock:CreateTexture(nil, "ARTWORK")
+    lock.icon:SetPoint("CENTER"); lock.icon:SetSize(18, 18)
+    lock.icon:SetTexture("Interface\\Buttons\\LockButton-Locked-Up")
+    lock:Hide()
+    f.lock = lock
+    local function hoverOff()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.5, function()
+                local over = (again.IsMouseOver and again:IsMouseOver()) or (lock.IsMouseOver and lock:IsMouseOver())
+                if not over then F.lockHover = nil; pcall(F.Paint) end
+            end)
+        else F.lockHover = nil end
+    end
+    again:SetScript("OnEnter", function() F.lockHover = true; lock:Show() end)
+    again:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end; hoverOff() end)
+    lock:SetScript("OnEnter", function(self)
+        F.lockHover = true
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(F.loop and "Search loop on - click: stop" or "Search loop")
+        GameTooltip:AddLine(string.format("Searches again and again: %d s after each search, also when not everything was bought.", F.LOOP_GAP), 1, 1, 1, true)
+        GameTooltip:AddLine("New finds are added, the list stays. Buying stays your click. Stops with this button, Cancel or when the auction house closes.", 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    lock:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end; hoverOff() end)
     local st = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     st:SetPoint("TOPLEFT", 16, -42)
     st:SetWidth(348)
@@ -2232,7 +2305,7 @@ local function build(parent)
     hint:SetJustifyH("LEFT")
     hint:SetText("|cfff2d27aMouse wheel down anywhere: Buy next.|r Left click: buy, Shift + left click: show in the AH, right click: dismiss for good")
     f.hint = hint
-    f:SetScript("OnHide", function() if run then F.Cancel() end; if frame.drop then frame.drop:Hide() end end)
+    f:SetScript("OnHide", function() F.loop, F.loopAt = nil, nil; if run then F.Cancel() end; if frame.drop then frame.drop:Hide() end end)   -- 794: the loop too
 end
 
 function F.Paint()
@@ -2240,11 +2313,18 @@ function F.Paint()
     local text = F.statusText or ""
     local hid = F.HiddenCount()                            -- decision 789
     if hid > 0 and (run or F.last) then text = text .. string.format(" · %d hidden (blacklist)", hid) end
+    local left = F.LoopLeft()                              -- decision 794
+    if left then text = text .. string.format("\nsearch loop: next search in %d s", left)
+    elseif F.loop and run and not run.checkOnly then text = text .. "\nsearch loop on" end
     if F.bought.n > 0 then
         text = text .. string.format("\nbought: %d for %s, sells for about %s", F.bought.n, money(F.bought.spent), money(F.bought.worth))
     end
     frame.status:SetText(text)
-    frame.again:SetText((run and not run.checkOnly) and "Cancel" or "Search")
+    frame.again:SetText(((run and not run.checkOnly) or F.loop) and "Cancel" or "Search")
+    if frame.lock then                                     -- decision 794
+        if F.loop or F.lockHover then frame.lock:Show() else frame.lock:Hide() end
+        if F.loop then frame.lock.bg:SetColorTexture(0.55, 0.42, 0.12, 1) else frame.lock.bg:SetColorTexture(0.2, 0.21, 0.25, 1) end
+    end
     frame.again.text:SetTextColor(F.method and 0.93 or 0.5, F.method and 0.93 or 0.5, F.method and 0.95 or 0.5)
     frame.pick:SetText(F.method and F.METHODS[F.method] and F.METHODS[F.method].label or "Choose a search profile")
     for _, mb in ipairs(frame.methods) do
@@ -2753,6 +2833,7 @@ ev:SetScript("OnEvent", function(_, event, a1)
         if event == "PLAYER_LOGIN" then F.ApplyCfg(); F.MigrateHours(); F.RegisterAlert(); return       -- fix 759: the options
         elseif event == "BAG_UPDATE_DELAYED" then F.CheckGone(); return   -- decision 745
         elseif event == "AUCTION_HOUSE_CLOSED" then
+            F.loop, F.loopAt = nil, nil                    -- decision 794
             if run then F.Finish("the auction house closed") end
             if frame then frame:Hide() end
             for k in pairs(lines) do lines[k] = nil end
@@ -2786,6 +2867,9 @@ ev:SetScript("OnUpdate", function(_, el)
     if run then
         local ok, err = pcall(F.Step)
         if not ok then OMQ:Error("item flips", err); run = nil end
+    elseif F.loop then
+        local ok, err = pcall(F.LoopTick)                  -- decision 794
+        if not ok then OMQ:Error("item flips", err); F.loop = nil end
     end
     if frame and frame:IsShown() then pcall(F.Paint) end   -- "ready" runs out after a few seconds
 end)
