@@ -60,8 +60,27 @@ F.METHODS = {
     -- fix 755 (MadDadVibe): "Snacks" - the same rules, but only offers close to the vendor price (F.SnackLimit), no gold cap
     snackLow = { nth = 2, ratio = 2, single = true, snack = true, label = "Snacks Low Level", minLevel = 7, maxLevel = 30 },
     snackHigh = { nth = 2, ratio = 2, single = true, snack = true, label = "Snacks High Level", minLevel = 31, maxLevel = 55 },
+    -- decision 793 (MadDadVibe): "Nature" for druids and shamans - only the suffix of Nature's Wrath, two level ranges
+    -- (F.NATURE_RANGES: 5-20 cloth + leather, 38-55 cloth + leather + mail; rings in both), nothing at 21-37;
+    -- the rules of the level profiles, up to 20 silver flat for levels 5-19 (like lvl 10-19)
+    nature = { nth = 2, ratio = 2, single = true, nature = true, label = "Nature", minLevel = 5, maxLevel = 55,
+               flat = 2000, flatTo = 19 },
 }
-F.BUTTONS = { "b10", "b20", "b30", "b40", "b50", "plate", "dual", "snackLow", "snackHigh" }   -- decision 746: the six buttons (the older methods stay for the tests)
+F.BUTTONS = { "b10", "b20", "b30", "b40", "b50", "plate", "dual", "snackLow", "snackHigh", "nature" }
+-- decision 793: the level ranges of the Nature profile with their armor subcategories (1 cloth, 2 leather, 3 mail);
+-- rings (armor 0, INVTYPE_FINGER) in both
+F.NATURE_RANGES = { { lo = 5, hi = 20, sub = { [1] = true, [2] = true } },
+                    { lo = 38, hi = 55, sub = { [1] = true, [2] = true, [3] = true } } }
+function F.NatureFits(c, sc, level, equipLoc)
+    if c ~= 4 or type(level) ~= "number" then return false end
+    for _, r in ipairs(F.NATURE_RANGES) do
+        if level >= r.lo and level <= r.hi then
+            if r.sub[sc] then return true end
+            return sc == 0 and equipLoc == "INVTYPE_FINGER"
+        end
+    end
+    return false
+end   -- decision 746: the six buttons (the older methods stay for the tests)
 F.CUT = 0.05              -- the auction house's cut of a sale
 -- the suffixes as the game names them, lower case ("Ä" stays as it is: string.lower leaves non-ASCII bytes alone)
 F.SUFFIXES = {
@@ -76,9 +95,11 @@ F.SUFFIXES = {
     { key = "champion",   "of the champion",   "des champions" },
     { key = "defender",   "of the defender",   "des verteidigers" },
     { key = "healer",     "of the healer",     "des heilers" },
+    -- decision 793: only in the Nature profile (never switched on for the others, not in the options)
+    { key = "nature",     "of nature's wrath", "des naturzorns" },
 }
 -- fix 739 (MadDadVibe): Hierophant no longer looked for; Knight only on plate armor of required level 40 and up
-F.OFF = { hierophant = true, channeler = true, champion = true, defender = true, healer = true }   -- fix 740: Channeler out too; 759
+F.OFF = { hierophant = true, channeler = true, champion = true, defender = true, healer = true, nature = true }   -- fix 740: Channeler out too; 759
 F.KNIGHT_PLATE = 40       -- false: Knight everywhere
 F.DUAL_SUFFIX = { champion = true, defender = true, healer = true }   -- decision 760: always on in the Dual Spec profile
 F.DUAL_KNIGHT = 38        -- decision 760: Knight on plate from level 38 in Dual Spec
@@ -160,7 +181,7 @@ end
 -- the highest price an offer may have with this method
 function F.BuyLimit(m, vendor, level)
     if m and m.snack then return F.SnackLimit(vendor) or -1 end
-    if m and m.flat then return m.flat end                 -- fix 786: a flat limit (levels 10-19: 20 silver)
+    if m and m.flat and (not m.flatTo or (level or 0) <= m.flatTo) then return m.flat end   -- fix 786 (793: up to flatTo)
     local l = F.MaxBuy(level)                              -- fix 724, 733: 1.50 gold from level 40
     if vendor and F.VENDOR_FACTOR then l = math.min(l, math.floor(vendor * F.VENDOR_FACTOR)) end   -- fixes 744, 747
     return l
@@ -242,6 +263,13 @@ function F.Consider(e)
     e.suffix = F.SuffixOf(name)
     local c, sc = classOf(e.id)
     if m.only and not (c == m.only.c and sc == m.only.s) then e.match = false; return false end   -- decision 731
+    if m.nature then                                       -- decision 793: its own suffix, armor and levels only
+        local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+        local el = inst and select(4, inst(e.id))
+        e.match = (e.suffix == "nature" and F.NatureFits(c, sc, e.level, el) and (q == nil or q == 2)) and true or false
+        if not e.match then e.suffix = nil end
+        return e.match
+    end
     if c == 2 and not F.WEAPONS then e.match = false; return false end   -- fix 737
     if F.NO_SLOTS and F.NO_SLOTS[select(4, ((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant)(e.id))] then e.match = false; return false end   -- fix 749
     if e.suffix and F.OFF[e.suffix] and not (m.dual and F.DUAL_SUFFIX[e.suffix]) then e.suffix = nil end   -- fix 739, decision 760
@@ -398,9 +426,9 @@ function F.Quality()
     local Q = Enum and Enum.AuctionHouseFilter and Enum.AuctionHouseFilter.UncommonQuality
     return Q and { Q } or {}
 end
-function F.Query(c, s)
+function F.Query(c, s, lo, hi)
     local m = F.METHODS[(run and run.method) or F.method or "flip"] or F.METHODS.flip
-    local q = OMQ.Prices.GameQuery(c, s, m.minLevel or F.MIN_LEVEL, m.maxLevel or F.MAX_LEVEL, sorts())
+    local q = OMQ.Prices.GameQuery(c, s, lo or m.minLevel or F.MIN_LEVEL, hi or m.maxLevel or F.MAX_LEVEL, sorts())   -- 793: per range
     q.filters = F.Quality()
     return q
 end
@@ -428,7 +456,7 @@ local function send()
     run.state = "waiting"
     local api = A()
     local ok, err
-    if q.kind == "browse" then ok, err = pcall(own, api.SendBrowseQuery, F.Query(q.c, q.s))
+    if q.kind == "browse" then ok, err = pcall(own, api.SendBrowseQuery, F.Query(q.c, q.s, q.lo, q.hi))
     else ok, err = pcall(own, api.SendSearchQuery, q.e.key, sorts(), true) end
     if not ok then F.Finish("the search failed: " .. tostring(err)) end
 end
@@ -527,7 +555,7 @@ local function nextSearch()
     if run.qi < #run.queue then
         run.qi = run.qi + 1
         local f = run.queue[run.qi]
-        run.q = { kind = "browse", c = f.c, s = f.s, pages = 1, tries = 1 }
+        run.q = { kind = "browse", c = f.c, s = f.s, lo = f.lo, hi = f.hi, pages = 1, tries = 1 }
         send()
         return
     end
@@ -649,6 +677,14 @@ function F.Start(method)
     local queue = {}
     local om = F.METHODS[F.method].only
     if om then queue[1] = { c = om.c, s = om.s }                -- decision 731: one subcategory
+    elseif F.METHODS[F.method].nature then                 -- decision 793: per level range its armor subcategories + rings
+        for _, r in ipairs(F.NATURE_RANGES) do
+            local subs = {}
+            for sc in pairs(r.sub) do subs[#subs + 1] = sc end
+            table.sort(subs)
+            subs[#subs + 1] = 0
+            for _, sc in ipairs(subs) do queue[#queue + 1] = { c = 4, s = sc, lo = r.lo, hi = r.hi } end
+        end
     else for _, c in ipairs(F.CLASSES) do queue[#queue + 1] = { c = c } end end
     for k in pairs(lines) do lines[k] = nil end
     for k in pairs(rows) do rows[k] = nil end              -- a new search: every offer is new
@@ -976,20 +1012,25 @@ function F.Stat(id, kind, c, name, cost, fee)
     addRec(e[k], kind, c, cost, fee)
     F.MigrateBrackets()                                    -- decision 746: per level bracket of the buttons
     d.brk = d.brk or {}
-    for _, b in ipairs(F.BracketsOf(id)) do
+    for _, b in ipairs(F.BracketsOf(id, name)) do
         d.brk[b] = d.brk[b] or newRec()
         addRec(d.brk[b], kind, c, cost, fee)
     end
 end
 -- decision 746: the buttons an item belongs to by its required level (plate 40-42 counts in both of its brackets)
-function F.BracketsOf(id)
+function F.BracketsOf(id, name)
     local out = {}
     local lvl = reqLevelOf(id)
     if type(lvl) ~= "number" then return out end
     local c, sc = classOf(id)
     for _, key in ipairs(F.BUTTONS) do
         local m = F.METHODS[key]
-        if m and lvl >= (m.minLevel or 0) and lvl <= (m.maxLevel or 999)
+        if m and m.nature then                             -- decision 793: only items of Nature's Wrath that fit it
+            if name == nil then local it = items()[id]; name = it and it.name end
+            local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+            local el = inst and select(4, inst(id))
+            if F.SuffixOf(name) == "nature" and F.NatureFits(c, sc, lvl, el) then out[#out + 1] = key end
+        elseif m and lvl >= (m.minLevel or 0) and lvl <= (m.maxLevel or 999)
            and (not m.only or (c == m.only.c and sc == m.only.s)) then out[#out + 1] = key end
     end
     return out
@@ -2439,7 +2480,7 @@ F.CFG = {   -- key = { default in the options' unit, how it becomes the rule }
     dayHours = { 2, function(v) F.DAY_HOURS = v end },
     nightHours = { 8, function(v) F.NIGHT_HOURS = v end },
 }
-F.SUFFIX_OFF = { channeler = true, hierophant = true, champion = true, defender = true, healer = true }   -- off by default
+F.SUFFIX_OFF = { channeler = true, hierophant = true, champion = true, defender = true, healer = true, nature = true }   -- off by default
 local function cfg()
     local d = db()
     d.cfg = d.cfg or {}
@@ -2456,6 +2497,7 @@ function F.SetCfg(key, v)
     F.CFG[key][2](v)
 end
 function F.SuffixOn(key)
+    if key == "nature" then return false end               -- decision 793: the Nature profile only
     local c = cfg()
     if c.sfx and c.sfx[key] ~= nil then return c.sfx[key] end
     return not F.SUFFIX_OFF[key]
