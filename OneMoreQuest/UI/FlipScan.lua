@@ -396,7 +396,7 @@ function F.Build()
     for i = #list, 1, -1 do list[i] = nil end
     for ks, r in pairs(rows) do
         if r.kind and r.offers and #r.offers > 0 and not r.bought then
-            if not skipped(ks, r.offers[1].unit) then list[#list + 1] = r else F.hidden[ks] = true end
+            if not (skipped(ks, r.offers[1].unit) or F.BlockedName(r.itemID, r.name)) then list[#list + 1] = r else F.hidden[ks] = true end
         end
     end
     table.sort(list, function(a, b)
@@ -494,7 +494,7 @@ local function consider()
         if not e.queued then
             local m = F.Consider(e)
             if m == "wait" then waiting = waiting + 1
-            elseif m and F.Blocked(e.ks) then e.queued = true; F.hidden[e.ks] = true   -- fix 753: on the blacklist (789: counted)
+            elseif m and (F.Blocked(e.ks) or F.BlockedName(e.id, e.name)) then e.queued = true; F.hidden[e.ks] = true   -- fix 753 (789 counted, 791 by name)
             elseif m then e.queued = true; run.items[#run.items + 1] = e end
         end
     end
@@ -932,9 +932,42 @@ function F.Result(id, sold, got, name, at)
     return true
 end
 -- sold at the vendor (UI/Vendor.lua): a flip that came back too often, or one sold by hand there
-function F.Vendored(id, price)
+-- decision 791 (MadDadVibe): a done flip that goes to the vendor or is disenchanted is put on the blacklist for good,
+-- with why: "done: 24 h unsold - vendor 35s (bought 1g10)". The item + suffix as bought (its item key) when known, else
+-- by item and name ("name:<id>:<name>", checked in the searches by name)
+function F.NameKey(id, name) return "name:" .. tostring(id) .. ":" .. tostring(name) end
+function F.BlockedName(id, name)
+    return type(name) == "string" and db().black[F.NameKey(id, name)] ~= nil or false
+end
+function F.BlackDone(id, way, value, link)
+    if not F.Gone(id) then return false end
+    local x = db().owned[id]
+    local name = type(link) == "string" and not isSecret(link) and F.LinkName(link) or nil
+    if not (name and x.held and (x.held[name] or 0) > 0) then
+        local any
+        for n, c in pairs(x.held or {}) do if c > 0 then any = n; break end end
+        name = name or any or (items()[id] and items()[id].name)
+    end
+    if type(name) ~= "string" then return false end
+    local _, short = F.DoneReason(id)
+    local paid = F.PaidAny(id) or x.paid or 0
+    local why = string.format("%s - %s %s (bought %s)", (short or "done"):gsub("^flip ", ""),
+        way == "disenchant" and "disenchanted" or "vendor", money(tonumber(value) or 0), money(paid))
+    local k = x.keys and x.keys[name]
+    local ks = k and keyString(k) or F.NameKey(id, name)
+    local icon
+    local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if inst then local ok, _, _, _, _, ic = pcall(inst, id); if ok then icon = ic end end
+    db().black[ks] = { id = id, name = name, icon = icon, link = (type(link) == "string" and not isSecret(link)) and link or nil,
+                       t = stamp(), why = why, done = true,
+                       key = k and { itemID = k.itemID, itemLevel = k.itemLevel, itemSuffix = k.itemSuffix } or nil }
+    if F.RepaintBlack then pcall(F.RepaintBlack) end
+    return true
+end
+function F.Vendored(id, price, link)
     local x = db().owned[id]
     if not x then return end
+    F.BlackDone(id, "vendor", price, link)                 -- decision 791
     local it = items()[id]
     F.Note(id, "v", price)
     F.Stat(id, "v", price, nil, F.PaidAny(id) or 0)        -- decision 743
@@ -1948,6 +1981,7 @@ end
 function F.Disenchanted(id, value)
     local x = db().owned[id]
     if not x then return end
+    F.BlackDone(id, "disenchant", value)                   -- decision 791
     local paid = F.PaidAny(id) or 0
     F.Note(id, "d", value)
     F.Stat(id, "d", value, nil, paid)
@@ -2055,7 +2089,7 @@ function F.BlackRows()
     table.sort(out, function(a, b) return tostring(a.name) < tostring(b.name) end)
     local perm = {}
     for ks, b in pairs(d.black) do
-        perm[#perm + 1] = { id = b.id, name = b.name, icon = b.icon, link = b.link, t = b.t or 0, ks = ks,
+        perm[#perm + 1] = { id = b.id, name = b.name, icon = b.icon, link = b.link, t = b.t or 0, ks = ks, why = b.why,
                             itemKey = b.key or { itemID = b.id, itemLevel = 0, itemSuffix = 0 } }
     end
     table.sort(perm, function(a, b) if a.t ~= b.t then return a.t > b.t end return a.ks < b.ks end)
@@ -2464,6 +2498,7 @@ local function blackBuild(panel)
                 local where = F.WhereText(x.id, x.name, x.n)       -- decision 789
                 if where ~= "" then GameTooltip:AddLine(where, 1, 1, 1) end
             else
+                if x.why then GameTooltip:AddLine("Done flip: " .. x.why, 1, 0.6, 0.2, true) end   -- decision 791
                 GameTooltip:AddLine("Right click: off the blacklist", 0.6, 0.6, 0.6)
             end
             GameTooltip:AddLine("Shift + left click: search it in the auction house window", 0.6, 0.6, 0.6)
@@ -2505,7 +2540,9 @@ function F.PaintBlack()
                 r.bottom:SetText("")
             else
                 r.top:SetText("")
-                r.sub:SetText(x.t and x.t > 0 and date and ("dismissed " .. date("%d.%m. %H:%M", x.t)) or "dismissed")
+                local when = x.t and x.t > 0 and date and date("%d.%m. %H:%M", x.t) or nil
+                if x.why then r.sub:SetText(x.why .. (when and (", " .. when) or ""))   -- decision 791: a done flip
+                else r.sub:SetText(when and ("dismissed " .. when) or "dismissed") end
                 r.bottom:SetText("right click: remove")
             end
             r.bg:SetColorTexture(0.11, 0.122, 0.153, 1)
