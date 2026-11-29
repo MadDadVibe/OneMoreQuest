@@ -356,10 +356,19 @@ function F.Take(e, offers, check)
     return r
 end
 
+-- decision 789 (MadDadVibe): how many matching items of the last search were left out for the blacklist
+F.hidden = {}
+function F.HiddenCount()
+    local n = 0
+    for _ in pairs(F.hidden) do n = n + 1 end
+    return n
+end
 function F.Build()
     for i = #list, 1, -1 do list[i] = nil end
     for ks, r in pairs(rows) do
-        if r.kind and r.offers and #r.offers > 0 and not r.bought and not skipped(ks, r.offers[1].unit) then list[#list + 1] = r end
+        if r.kind and r.offers and #r.offers > 0 and not r.bought then
+            if not skipped(ks, r.offers[1].unit) then list[#list + 1] = r else F.hidden[ks] = true end
+        end
     end
     table.sort(list, function(a, b)
         if (a.kind == "gap") ~= (b.kind == "gap") then return a.kind == "gap" end
@@ -456,7 +465,7 @@ local function consider()
         if not e.queued then
             local m = F.Consider(e)
             if m == "wait" then waiting = waiting + 1
-            elseif m and F.Blocked(e.ks) then e.queued = true                  -- fix 753: on the blacklist
+            elseif m and F.Blocked(e.ks) then e.queued = true; F.hidden[e.ks] = true   -- fix 753: on the blacklist (789: counted)
             elseif m then e.queued = true; run.items[#run.items + 1] = e end
         end
     end
@@ -643,6 +652,7 @@ function F.Start(method)
     else for _, c in ipairs(F.CLASSES) do queue[#queue + 1] = { c = c } end end
     for k in pairs(lines) do lines[k] = nil end
     for k in pairs(rows) do rows[k] = nil end              -- a new search: every offer is new
+    F.hidden = {}                                          -- decision 789
     newRun(queue)
     F.Build()
     local m = F.METHODS[F.method]
@@ -1886,6 +1896,42 @@ function F.ResetSkip()                                     -- /omq ah flip reset
     F.RepaintBlack()
     return n
 end
+-- decision 789 (MadDadVibe): where the held pieces of a temp line are - in the bags (counted now), on the auction
+-- house (my auctions seen at the last visit, F.Char().ahSnap), the rest in the mail (sold or back unsold, not taken yet)
+function F.Where(id, name, held)
+    local bags, ah = 0, 0
+    local C = C_Container
+    if C and C.GetContainerNumSlots and C.GetContainerItemInfo then
+        local last = (OMQ.LastBag and OMQ.LastBag()) or 4
+        for bag = 0, last do
+            for slot = 1, C.GetContainerNumSlots(bag) or 0 do
+                local it = C.GetContainerItemInfo(bag, slot)
+                if it and it.itemID == id and not isSecret(it.itemID) then
+                    local nm = type(it.hyperlink) == "string" and not isSecret(it.hyperlink) and F.LinkName(it.hyperlink) or nil
+                    if nm == nil or nm == name then bags = bags + (tonumber(it.stackCount) or 1) end
+                end
+            end
+        end
+    end
+    local snap = F.Char and F.Char().ahSnap
+    if snap and type(snap.list) == "table" then
+        for _, a in ipairs(snap.list) do
+            if a.id == id and (a.n == nil or a.n == name) then ah = ah + (tonumber(a.q) or 1) end
+        end
+    end
+    held = tonumber(held) or (bags + ah)
+    if bags > held then bags = held end
+    if ah > held - bags then ah = held - bags end
+    return bags, ah, held - bags - ah
+end
+function F.WhereText(id, name, held)
+    local bags, ah, mail = F.Where(id, name, held)
+    local out = {}
+    if bags > 0 then out[#out + 1] = bags .. " in bags" end
+    if ah > 0 then out[#out + 1] = ah .. " on the AH" end
+    if mail > 0 then out[#out + 1] = mail .. " in the mail" end
+    return table.concat(out, ", ")
+end
 -- the blacklist: the temp lines first (2 of them held, fix 750; they go by themselves once one is sold), then the
 -- dismissed ones, the newest first
 function F.BlackRows()
@@ -2124,6 +2170,8 @@ end
 function F.Paint()
     if not frame or not frame:IsShown() then return 0 end
     local text = F.statusText or ""
+    local hid = F.HiddenCount()                            -- decision 789
+    if hid > 0 and (run or F.last) then text = text .. string.format(" · %d hidden (blacklist)", hid) end
     if F.bought.n > 0 then
         text = text .. string.format("\nbought: %d for %s, sells for about %s", F.bought.n, money(F.bought.spent), money(F.bought.worth))
     end
@@ -2265,6 +2313,8 @@ local function blackBuild(panel)
             elseif GameTooltip.SetItemByID then GameTooltip:SetItemByID(x.id) end
             if x.temp then
                 GameTooltip:AddLine("temp: you hold " .. (x.n or 2) .. " - back once one is sold", 1, 0.6, 0.2)
+                local where = F.WhereText(x.id, x.name, x.n)       -- decision 789
+                if where ~= "" then GameTooltip:AddLine(where, 1, 1, 1) end
             else
                 GameTooltip:AddLine("Right click: off the blacklist", 0.6, 0.6, 0.6)
             end
@@ -2302,7 +2352,8 @@ function F.PaintBlack()
             if qc then r.name:SetTextColor(qc.r, qc.g, qc.b) else r.name:SetTextColor(0.12, 1, 0) end
             if x.temp then
                 r.top:SetText("|cffff9933temp|r")
-                r.sub:SetText("you hold " .. (x.n or 2) .. " - back once one is sold")
+                local where = F.WhereText(x.id, x.name, x.n)       -- decision 789
+                r.sub:SetText(where ~= "" and where or ("you hold " .. (x.n or 2) .. " - back once one is sold"))
                 r.bottom:SetText("")
             else
                 r.top:SetText("")
@@ -2501,7 +2552,10 @@ function F.SnapOwned()
             local id, b, q = a.itemKey.itemID, tonumber(a.buyoutAmount) or 0, tonumber(a.quantity) or 1
             if not isSecret(id) and not isSecret(b) and not isSecret(q) then
                 if a.status == 1 then sold = sold + math.floor(b * q * (1 - F.CUT))   -- sold: the money comes by mail
-                elseif owned[id] then list[#list + 1] = { id = id, q = q, p = b * q } end
+                elseif owned[id] then
+                    local nm = type(a.itemLink) == "string" and not isSecret(a.itemLink) and F.LinkName(a.itemLink) or nil
+                    list[#list + 1] = { id = id, q = q, p = b * q, n = nm }   -- decision 789: the name, for the blacklist
+                end
             end
         end
     end
