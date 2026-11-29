@@ -724,7 +724,7 @@ function F.Cancel() F.loop, F.loopAt = nil, nil; if run then F.Finish("cancelled
 -- decision 794 (MadDadVibe): the lock next to Search - search again and again, 30 s after each search (also when
 -- not everything was bought); what was found stays in the list, new finds are added, a found-again item is one row
 -- with its new offers. Buying stays the player's click. Stops with the lock, Cancel or when the auction house closes.
-F.LOOP_GAP = 30
+F.LOOP_GAP = 5            -- fix 795 (MadDadVibe): 5 s instead of 30
 F.LOOP_RETRY = 5
 function F.StartLoop()
     if not F.METHODS[F.method or ""] then return false, "choose a method first" end
