@@ -53,34 +53,47 @@ F.METHODS = {
     b30 = { nth = 2, ratio = 2, single = true, label = "lvl 30-39", minLevel = 30, maxLevel = 39 },
     b40 = { nth = 2, ratio = 2, single = true, label = "lvl 40-49", minLevel = 40, maxLevel = 49 },
     b50 = { nth = 2, ratio = 2, single = true, label = "lvl 50-59", minLevel = 50, maxLevel = 59 },
-    plate = { nth = 2, ratio = 2, single = true, label = "plate 40-42", minLevel = 40, maxLevel = 42,
+    plate = { nth = 2, ratio = 2, single = true, special = true, label = "plate 40-42", minLevel = 40, maxLevel = 42,
               only = { c = 4, s = 4 } },
     -- decision 760 (MadDadVibe): "Dual Spec" - levels 38-40, Champion / Defender / Healer always looked for, Knight on plate from 38
-    dual = { nth = 2, ratio = 2, single = true, dual = true, label = "Dual Spec", minLevel = 38, maxLevel = 40 },
+    dual = { nth = 2, ratio = 2, single = true, dual = true, special = true, label = "Dual Spec", minLevel = 38, maxLevel = 40 },
     -- fix 755 (MadDadVibe): "Snacks" - the same rules, but only offers close to the vendor price (F.SnackLimit), no gold cap
-    snackLow = { nth = 2, ratio = 2, single = true, snack = true, label = "Snacks Low Level", minLevel = 7, maxLevel = 30 },
-    snackHigh = { nth = 2, ratio = 2, single = true, snack = true, label = "Snacks High Level", minLevel = 31, maxLevel = 55 },
-    -- decision 793 (MadDadVibe): "Nature" for druids and shamans - only the suffix of Nature's Wrath, two level ranges
-    -- (F.NATURE_RANGES: 5-20 cloth + leather, 38-55 cloth + leather + mail; rings in both), nothing at 21-37;
-    -- the rules of the level profiles, up to 20 silver flat for levels 5-19 (like lvl 10-19)
-    nature = { nth = 2, ratio = 2, single = true, nature = true, label = "Nature", minLevel = 5, maxLevel = 55,
-               flat = 2000, flatTo = 19 },
+    snackLow = { nth = 2, ratio = 2, single = true, snack = true, special = true, label = "Snacks Low Level", minLevel = 7, maxLevel = 30 },
+    snackHigh = { nth = 2, ratio = 2, single = true, snack = true, special = true, label = "Snacks High Level", minLevel = 31, maxLevel = 55 },
+    -- decision 796 (MadDadVibe): combined profiles - one search runs their profiles one after the other, each with its
+    -- own rules; one list (each row names the profile that found it), an item found by two profiles is the first one's
+    lvl1060 = { label = "10-60", multi = { "b10", "b20", "b30", "b40", "b50" } },
+    special = { label = "Snacks n Special", multi = "special" },   -- every profile marked special (later ones too)
+    all = { label = "All", multi = "all" },                -- every single profile
 }
-F.BUTTONS = { "b10", "b20", "b30", "b40", "b50", "plate", "dual", "snackLow", "snackHigh", "nature" }
--- decision 793: the level ranges of the Nature profile with their armor subcategories (1 cloth, 2 leather, 3 mail);
--- rings (armor 0, INVTYPE_FINGER) in both
-F.NATURE_RANGES = { { lo = 5, hi = 20, sub = { [1] = true, [2] = true } },
-                    { lo = 38, hi = 55, sub = { [1] = true, [2] = true, [3] = true } } }
-function F.NatureFits(c, sc, level, equipLoc)
-    if c ~= 4 or type(level) ~= "number" then return false end
-    for _, r in ipairs(F.NATURE_RANGES) do
-        if level >= r.lo and level <= r.hi then
-            if r.sub[sc] then return true end
-            return sc == 0 and equipLoc == "INVTYPE_FINGER"
-        end
+F.BUTTONS = { "b10", "b20", "b30", "b40", "b50", "plate", "dual", "snackLow", "snackHigh" }   -- decision 746: the six buttons (the older methods stay for the tests); 796: Nature out again
+F.COMBOS = { "lvl1060", "special", "all" }   -- decision 796: below the single profiles in the box
+-- the single profiles a profile searches (itself, or the parts of a combined one)
+function F.SubsOf(key)
+    local m = F.METHODS[key or ""]
+    if not m then return {} end
+    if not m.multi then return { key } end
+    if type(m.multi) == "table" then return m.multi end
+    local out = {}
+    for _, k in ipairs(F.BUTTONS) do
+        local x = F.METHODS[k]
+        if x and not x.multi and (m.multi == "all" or (m.multi == "special" and x.special)) then out[#out + 1] = k end
     end
-    return false
-end   -- decision 746: the six buttons (the older methods stay for the tests)
+    return out
+end
+function F.PickKeys()
+    local out = {}
+    for _, k in ipairs(F.BUTTONS) do out[#out + 1] = k end
+    for _, k in ipairs(F.COMBOS) do out[#out + 1] = k end
+    return out
+end
+-- the single profile that judges an item: the one whose search found it, else the chosen one (its first part)
+local function single(key)
+    local m = F.METHODS[key or ""]
+    if m and m.multi then return F.SubsOf(key)[1] or "flip" end
+    return key
+end
+F._single = single
 F.CUT = 0.05              -- the auction house's cut of a sale
 -- the suffixes as the game names them, lower case ("Ä" stays as it is: string.lower leaves non-ASCII bytes alone)
 F.SUFFIXES = {
@@ -95,11 +108,9 @@ F.SUFFIXES = {
     { key = "champion",   "of the champion",   "des champions" },
     { key = "defender",   "of the defender",   "des verteidigers" },
     { key = "healer",     "of the healer",     "des heilers" },
-    -- decision 793: only in the Nature profile (never switched on for the others, not in the options)
-    { key = "nature",     "of nature's wrath", "des naturzorns" },
 }
 -- fix 739 (MadDadVibe): Hierophant no longer looked for; Knight only on plate armor of required level 40 and up
-F.OFF = { hierophant = true, channeler = true, champion = true, defender = true, healer = true, nature = true }   -- fix 740: Channeler out too; 759
+F.OFF = { hierophant = true, channeler = true, champion = true, defender = true, healer = true }   -- fix 740: Channeler out too; 759
 F.KNIGHT_PLATE = 40       -- false: Knight everywhere
 F.DUAL_SUFFIX = { champion = true, defender = true, healer = true }   -- decision 760: always on in the Dual Spec profile
 F.DUAL_KNIGHT = 38        -- decision 760: Knight on plate from level 38 in Dual Spec
@@ -244,7 +255,7 @@ end
 -- is a browse line an item to look at closely: true, false, or "wait" while the game loads it
 function F.Consider(e)
     if e.match ~= nil then return e.match end
-    local m = F.METHODS[(run and run.method) or "flip"]
+    local m = F.METHODS[single(e.m or (run and run.method) or "flip")] or F.METHODS.flip   -- decision 796: the finder's rules
     if (not m.snack and (e.price or 0) > F.MAX_BUY_HIGH) or not ((e.qty or 0) >= m.nth or (m.few and (e.price or 0) < F.CHEAP) or (m.single and (e.qty or 0) >= 1)) then e.match = false; return false end
     local name, q = nameOf(e)
     if not name then
@@ -263,13 +274,6 @@ function F.Consider(e)
     e.suffix = F.SuffixOf(name)
     local c, sc = classOf(e.id)
     if m.only and not (c == m.only.c and sc == m.only.s) then e.match = false; return false end   -- decision 731
-    if m.nature then                                       -- decision 793: its own suffix, armor and levels only
-        local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-        local el = inst and select(4, inst(e.id))
-        e.match = (e.suffix == "nature" and F.NatureFits(c, sc, e.level, el) and (q == nil or q == 2)) and true or false
-        if not e.match then e.suffix = nil end
-        return e.match
-    end
     if c == 2 and not F.WEAPONS then e.match = false; return false end   -- fix 737
     if F.NO_SLOTS and F.NO_SLOTS[select(4, ((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant)(e.id))] then e.match = false; return false end   -- fix 749
     if e.suffix and F.OFF[e.suffix] and not (m.dual and F.DUAL_SUFFIX[e.suffix]) then e.suffix = nil end   -- fix 739, decision 760
@@ -355,7 +359,8 @@ function F.Take(e, offers, check)
     r.name, r.icon = e.name or r.name, e.icon or r.icon
     r.level = e.level or r.level or reqLevelOf(e.id)
     r.vendor = e.vendor or r.vendor or vendorOf(e.id)
-    local j = F.Judge(offers, F.method, r.level, r.vendor)
+    r.m = e.m or r.m                                       -- decision 796: the profile that found it
+    local j = F.Judge(offers, single(r.m or F.method), r.level, r.vendor)
     local room = F.MAX_HELD and (F.MAX_HELD - F.Held(e.id, r.name)) or nil   -- fix 750
     if j and room then
         if room <= 0 then j = nil
@@ -427,8 +432,8 @@ function F.Quality()
     local Q = Enum and Enum.AuctionHouseFilter and Enum.AuctionHouseFilter.UncommonQuality
     return Q and { Q } or {}
 end
-function F.Query(c, s, lo, hi)
-    local m = F.METHODS[(run and run.method) or F.method or "flip"] or F.METHODS.flip
+function F.Query(c, s, lo, hi, mk)
+    local m = F.METHODS[single(mk or (run and run.method) or F.method or "flip")] or F.METHODS.flip   -- 796: per part
     local q = OMQ.Prices.GameQuery(c, s, lo or m.minLevel or F.MIN_LEVEL, hi or m.maxLevel or F.MAX_LEVEL, sorts())   -- 793: per range
     q.filters = F.Quality()
     return q
@@ -457,7 +462,7 @@ local function send()
     run.state = "waiting"
     local api = A()
     local ok, err
-    if q.kind == "browse" then ok, err = pcall(own, api.SendBrowseQuery, F.Query(q.c, q.s, q.lo, q.hi))
+    if q.kind == "browse" then ok, err = pcall(own, api.SendBrowseQuery, F.Query(q.c, q.s, q.lo, q.hi, q.m))
     else ok, err = pcall(own, api.SendSearchQuery, q.e.key, sorts(), true) end
     if not ok then F.Finish("the search failed: " .. tostring(err)) end
 end
@@ -495,7 +500,8 @@ local function consider()
             local m = F.Consider(e)
             if m == "wait" then waiting = waiting + 1
             elseif m and (F.Blocked(e.ks) or F.BlockedName(e.id, e.name)) then e.queued = true; F.hidden[e.ks] = true   -- fix 753 (789 counted, 791 by name)
-            elseif m then e.queued = true; run.items[#run.items + 1] = e end
+            elseif m and run.taken[e.ks] then e.queued = true                    -- decision 796: an earlier part has it
+            elseif m then e.queued = true; run.taken[e.ks] = true; run.items[#run.items + 1] = e end
         end
     end
     run.waiting = waiting
@@ -509,15 +515,16 @@ local function browseDone(l, how)
     local P = OMQ.Prices
     local subs = capped and q.s == nil and P and P.Subclasses and P.Subclasses(q.c) or nil
     if subs and #subs >= 2 then
-        for _, s in ipairs(subs) do run.queue[#run.queue + 1] = { c = q.c, s = s } end
+        for _, s in ipairs(subs) do run.queue[#run.queue + 1] = { c = q.c, s = s, lo = q.lo, hi = q.hi, m = q.m } end
     else
         for _, res in ipairs(l or {}) do
             local k, price, qty = res.itemKey, res.minPrice, res.totalQuantity
             if k and k.itemID and not isSecret(k.itemID) and type(price) == "number" and not isSecret(price) and price > 0 then
                 local ks = keyString(k)
-                local e = lines[ks]
+                local lk = (run.multi and q.m) and (ks .. "|" .. q.m) or ks   -- decision 796: each part looks at it
+                local e = lines[lk]
                 if not e then
-                    lines[ks] = { ks = ks, key = k, id = k.itemID, price = math.floor(price), qty = (not isSecret(qty) and tonumber(qty)) or 1 }
+                    lines[lk] = { ks = ks, key = k, id = k.itemID, price = math.floor(price), qty = (not isSecret(qty) and tonumber(qty)) or 1, m = q.m }
                 end
             end
         end
@@ -556,7 +563,7 @@ local function nextSearch()
     if run.qi < #run.queue then
         run.qi = run.qi + 1
         local f = run.queue[run.qi]
-        run.q = { kind = "browse", c = f.c, s = f.s, lo = f.lo, hi = f.hi, pages = 1, tries = 1 }
+        run.q = { kind = "browse", c = f.c, s = f.s, lo = f.lo, hi = f.hi, m = f.m, pages = 1, tries = 1 }
         send()
         return
     end
@@ -656,12 +663,12 @@ function F.OnItem(key)
         local ok, f = pcall(api.HasFullItemSearchResults, q.e.key)
         full = not ok or f ~= false
     end
-    if #offers >= F.METHODS[run.method or "flip"].nth or full then itemDone(offers, "ok") end   -- the first page holds the cheapest ones
+    if #offers >= (F.METHODS[single(q.e.m or run.method or "flip")] or F.METHODS.flip).nth or full then itemDone(offers, "ok") end   -- the first page holds the cheapest ones
 end
 
 local function newRun(queue)
     run = { method = F.method, state = "start", t0 = now(), queue = queue, qi = 0, items = {}, ii = 0, checks = {}, lines = 0, searched = 0,
-            waiting = 0, log = {} }
+            waiting = 0, log = {}, taken = {}, multi = F.METHODS[F.method or ""] and F.METHODS[F.method].multi and true or nil }
 end
 
 -- decision 736 (parked flips searched first) was taken back in decision 745: expired flips go to the vendor or the enchanter
@@ -676,17 +683,11 @@ function F.Start(method, keep)
     if not (api and api.SendBrowseQuery and api.GetBrowseResults and api.SendSearchQuery) then return false, "this client has no browse list" end
     if OMQ.AHTest and OMQ.AHTest.Running and OMQ.AHTest.Running() then return false, "the test window is searching" end
     local queue = {}
-    local om = F.METHODS[F.method].only
-    if om then queue[1] = { c = om.c, s = om.s }                -- decision 731: one subcategory
-    elseif F.METHODS[F.method].nature then                 -- decision 793: per level range its armor subcategories + rings
-        for _, r in ipairs(F.NATURE_RANGES) do
-            local subs = {}
-            for sc in pairs(r.sub) do subs[#subs + 1] = sc end
-            table.sort(subs)
-            subs[#subs + 1] = 0
-            for _, sc in ipairs(subs) do queue[#queue + 1] = { c = 4, s = sc, lo = r.lo, hi = r.hi } end
-        end
-    else for _, c in ipairs(F.CLASSES) do queue[#queue + 1] = { c = c } end end
+    for _, sub in ipairs(F.SubsOf(F.method)) do            -- decision 796: a combined profile runs its parts one after the other
+        local om = F.METHODS[sub].only
+        if om then queue[#queue + 1] = { c = om.c, s = om.s, m = sub }   -- decision 731: one subcategory
+        else for _, c in ipairs(F.CLASSES) do queue[#queue + 1] = { c = c, m = sub } end end
+    end
     for k in pairs(lines) do lines[k] = nil end
     if not keep then                                       -- decision 794: the search loop keeps what it found
         for k in pairs(rows) do rows[k] = nil end          -- a new search: every offer is new
@@ -695,8 +696,11 @@ function F.Start(method, keep)
     newRun(queue)
     F.Build()
     local m = F.METHODS[F.method]
-    status(string.format("searching the auction house for green gear of level %d-%d (%s)...", m.minLevel or F.MIN_LEVEL,
-        m.maxLevel or F.MAX_LEVEL, m.label))
+    if m.multi then status(string.format("searching the auction house for green gear (%s: %d profiles)...", m.label, #F.SubsOf(F.method)))
+    else
+        status(string.format("searching the auction house for green gear of level %d-%d (%s)...", m.minLevel or F.MIN_LEVEL,
+            m.maxLevel or F.MAX_LEVEL, m.label))
+    end
     return true
 end
 
@@ -752,7 +756,7 @@ end
 
 -- a row searched again for a click: ahead of everything else; without a running search a short one just for it
 function F.Check(r)
-    local e = { ks = r.ks, key = r.itemKey, id = r.itemID, name = r.name, icon = r.icon }
+    local e = { ks = r.ks, key = r.itemKey, id = r.itemID, name = r.name, icon = r.icon, m = r.m }
     if not run then
         local h = H()
         if not (h and h.open) then return false end
@@ -1092,11 +1096,7 @@ function F.BracketsOf(id, name)
     local c, sc = classOf(id)
     for _, key in ipairs(F.BUTTONS) do
         local m = F.METHODS[key]
-        if m and m.nature then                             -- decision 793: only items of Nature's Wrath that fit it
-            if name == nil then local it = items()[id]; name = it and it.name end
-            local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
-            local el = inst and select(4, inst(id))
-            if F.SuffixOf(name) == "nature" and F.NatureFits(c, sc, lvl, el) then out[#out + 1] = key end
+        if m and m.multi then                              -- decision 796: the combined profiles count in their parts
         elseif m and lvl >= (m.minLevel or 0) and lvl <= (m.maxLevel or 999)
            and (not m.only or (c == m.only.c and sc == m.only.s)) then out[#out + 1] = key end
     end
@@ -2211,14 +2211,14 @@ local function build(parent)
     f.pick = pick
     local drop = CreateFrame("Frame", nil, f)
     drop:SetPoint("TOPLEFT", pick, "BOTTOMLEFT", 0, -2)
-    drop:SetSize(230, #F.BUTTONS * 24 + 4)
+    drop:SetSize(230, #F.PickKeys() * 24 + 4)
     if drop.SetFrameLevel then drop:SetFrameLevel(f:GetFrameLevel() + 20) end
     drop.bg = drop:CreateTexture(nil, "BACKGROUND"); drop.bg:SetAllPoints(); drop.bg:SetColorTexture(0.05, 0.055, 0.075, 0.98)
     drop:EnableMouse(true)
     drop:Hide()
     f.drop = drop
     f.methods = {}
-    for i, key in ipairs(F.BUTTONS) do
+    for i, key in ipairs(F.PickKeys()) do                  -- decision 796: the combined ones below
         local mb = button(drop, 222, 22, F.METHODS[key].label, function()
             local ok2, err = pcall(function()
                 F.Pick(key)
@@ -2232,6 +2232,13 @@ local function build(parent)
             if not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
             GameTooltip:AddLine(F.METHODS[key].label)
+            if F.METHODS[key].multi then                       -- decision 796: what it searches
+                local t = {}
+                for _, k in ipairs(F.SubsOf(key)) do t[#t + 1] = F.METHODS[k].label end
+                GameTooltip:AddLine("Searches one after the other: " .. table.concat(t, ", "), 1, 1, 1, true)
+                GameTooltip:Show()
+                return
+            end
             local a, b = F.BracketTip(key)
             GameTooltip:AddLine(a, 1, 1, 1)
             GameTooltip:AddLine(b, 0.8, 0.8, 0.8)
@@ -2384,14 +2391,16 @@ function F.Paint()
             r.name:SetText(x.name or ("item " .. x.itemID))
             if qc then r.name:SetTextColor(qc.r, qc.g, qc.b) else r.name:SetTextColor(0.12, 1, 0) end
             local st = rowState(x)
+            local cm = F.METHODS[F.method or ""]               -- decision 796: the finding profile in a combined search
+            local pre = (cm and cm.multi and x.m and F.METHODS[x.m]) and (F.METHODS[x.m].label .. " · ") or ""
             if x.kind == "gap" then
-                r.sub:SetText(st or string.format("%d cheap, sell at %s", #x.offers, money(x.sell or 0)))
+                r.sub:SetText(st or (pre .. string.format("%d cheap, sell at %s", #x.offers, money(x.sell or 0))))
                 r.bottom:SetText("+" .. money(x.profit or 0))
             elseif x.kind == "single" then
-                r.sub:SetText(st or "the only offer")
+                r.sub:SetText(st or (pre .. "the only offer"))
                 r.bottom:SetText("<= " .. money(x.maxBuy or 0))
             else
-                r.sub:SetText(st or string.format("only %d on offer", x.n or 0))
+                r.sub:SetText(st or (pre .. string.format("only %d on offer", x.n or 0)))
                 r.bottom:SetText("under 1g")
             end
             r.top:SetText(money(x.cost or 0))
@@ -2597,7 +2606,7 @@ F.CFG = {   -- key = { default in the options' unit, how it becomes the rule }
     dayHours = { 2, function(v) F.DAY_HOURS = v end },
     nightHours = { 8, function(v) F.NIGHT_HOURS = v end },
 }
-F.SUFFIX_OFF = { channeler = true, hierophant = true, champion = true, defender = true, healer = true, nature = true }   -- off by default
+F.SUFFIX_OFF = { channeler = true, hierophant = true, champion = true, defender = true, healer = true }   -- off by default
 local function cfg()
     local d = db()
     d.cfg = d.cfg or {}
@@ -2614,7 +2623,6 @@ function F.SetCfg(key, v)
     F.CFG[key][2](v)
 end
 function F.SuffixOn(key)
-    if key == "nature" then return false end               -- decision 793: the Nature profile only
     local c = cfg()
     if c.sfx and c.sfx[key] ~= nil then return c.sfx[key] end
     return not F.SUFFIX_OFF[key]
