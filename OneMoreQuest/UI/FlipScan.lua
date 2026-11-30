@@ -915,7 +915,10 @@ function F.Result(id, sold, got, name, at)
         got = tonumber(got) or 0
         if x.dep and got > x.dep then got = got - x.dep end   -- decision 732: the mail gives the deposit back, not earned
         x.dep = nil
+        local ahH = F.SaleAHHours(id, x, at)              -- decision 823: before the sale enters the time log
         F.NoteTime(id, true, got - paid, at, got)          -- decision 762; 802: the volume
+        local tl = db().times
+        if ahH and tl and tl[#tl] and tl[#tl].id == id then tl[#tl].ah = ahH end
         F.Note(id, "s", got, name)
         F.Stat(id, "s", got, name, paid)                   -- decision 743
         F.Release(id, name)                                -- fix 750
@@ -1479,6 +1482,14 @@ function F.TimeRows()
     end
     for i, p in ipairs(F.DAY_PARTS) do row(p[3], parts[i], "p" .. i) end
     for _, w in ipairs(F.WEEKDAYS) do row(w[2], days[w[1]], "d" .. w[1]) end
+    local hs, all, est = F.HoursToSell()                 -- decision 823
+    out[#out + 1] = { key = "hs", name = est > 0 and string.format("Hours to sell (%d est.)", est) or "Hours to sell",
+                      b = "share", s = "sold", u = "", v = "from here", result = "avg profit" }
+    for i, r in ipairs(hs) do
+        out[#out + 1] = { key = "hs" .. i, name = r.hi and string.format("%d-%d h", r.lo, r.hi) or string.format("%d+ h", r.lo),
+                          b = all > 0 and string.format("%d%%", math.floor(r.n * 100 / all + 0.5)) or "-", s = r.n, u = "",
+                          v = r.from, gain = r.avg, result = r.avg and signed(r.avg) or "-" }
+    end
     return out
 end
 -- fix 777 (MadDadVibe): by equipment slot (head, feet, ..., ring, amulet, trinket each on its own)
@@ -1970,13 +1981,90 @@ function F.PostEnds()
         local l = ends[p.id]
         for i = 1, #(l or {}) do
             if l[i].t >= p.t then
-                p.e = math.min(p.e, l[i].t)
+                p.e = math.min(p.e, l[i].t); p.closed = true
                 if l[i].s == 1 then p.sold = l[i].t - p.t end   -- decision 813: how long it stood until it sold
                 table.remove(l, i); break
             end
         end
     end
     return posts
+end
+-- decision 823 (MadDadVibe): "hours to sell" - how long a sold item stood in the AH in total (every auction that came
+-- back plus the one that sold), to see when vendoring is better. New sales keep it exact (times[].ah, hours); older
+-- sales from the time log (decision 762, 2026-11-28 on) are rebuilt: each return = one full auction of the length it
+-- was posted with, the selling auction from the post log (1.15.0 on), else since the return before (at most its length)
+F.HOURS_TO_SELL = { { 0, 2 }, { 2, 4 }, { 4, 6 }, { 6, 8 }, { 8, 10 }, { 10, 15 }, { 15, 20 }, { 20, 30 }, { 30, 40 }, { 40, 60 }, { 60 } }
+function F.ReturnHours(t)                                   -- the length of an auction that came back at t
+    local d = F.DAY_HOURS or 2
+    if F.PostHours((t or 0) - d * 3600) == d then return d end
+    return F.NIGHT_HOURS or 8
+end
+-- at a sale: the summed hours of the returns of this item (per piece) + the selling auction from the post log
+function F.SaleAHHours(id, x, at)
+    if not x then return nil end
+    at = tonumber(at) or stamp()
+    local pieces = math.max(1, x.n or 1)
+    local back = (x.ahHours or 0) / pieces
+    x.ahHours = math.max(0, (x.ahHours or 0) - back)
+    local last
+    for _, p in ipairs(F.PostEnds()) do                    -- the oldest auction of the item still running (first in, first out)
+        if p.id == id and not p.closed and p.t <= at and p.t + p.h * 3600 >= at - 3600 and not (p.src and p.src.seed) then last = (at - p.t) / 3600; break end
+    end
+    if not last and x.t and at >= x.t then last = math.min((at - x.t) / 3600, (x.durs and x.durs[1]) or F.NIGHT_HOURS or 8) end
+    return math.floor((back + (last or 0)) * 100 + 0.5) / 100
+end
+-- every sale with its AH hours: { t, id, g, h, est } (est = rebuilt by a guess, not measured)
+function F.SaleHours()
+    local list = {}
+    for _, e in ipairs(db().times or {}) do list[#list + 1] = e end
+    table.sort(list, function(a, b) return (a.t or 0) < (b.t or 0) end)
+    local soldAt = {}
+    for _, p in ipairs(F.PostEnds()) do
+        if p.sold and p.sold >= 0 and not (p.src and p.src.seed) then soldAt[tostring(p.id) .. ":" .. (p.t + p.sold)] = p.sold / 3600 end
+    end
+    local acc, lastBack, out = {}, {}, {}
+    for _, e in ipairs(list) do
+        local id = e.id
+        if id and e.t then
+            if e.s == 1 then
+                local h, est = tonumber(e.ah), false
+                if not h then
+                    local last = soldAt[tostring(id) .. ":" .. e.t]
+                    if not last then
+                        est = true
+                        local len = lastBack[id] and F.PostHours(lastBack[id]) or F.ReturnHours(e.t)
+                        last = lastBack[id] and math.min((e.t - lastBack[id]) / 3600, len) or len / 2
+                    end
+                    h = (acc[id] or 0) + last
+                end
+                out[#out + 1] = { t = e.t, id = id, g = e.g or 0, h = h, est = est }
+                acc[id], lastBack[id] = nil, nil
+            else
+                acc[id] = (acc[id] or 0) + F.ReturnHours(e.t)
+                lastBack[id] = e.t
+            end
+        end
+    end
+    return out
+end
+function F.HoursToSell()
+    local b = {}
+    for i in ipairs(F.HOURS_TO_SELL) do b[i] = { n = 0, g = 0 } end
+    local all, est = 0, 0
+    for _, s in ipairs(F.SaleHours()) do
+        for i, r in ipairs(F.HOURS_TO_SELL) do
+            if s.h >= r[1] and (not r[2] or s.h < r[2]) then b[i].n = b[i].n + 1; b[i].g = b[i].g + s.g; break end
+        end
+        all = all + 1
+        if s.est then est = est + 1 end
+    end
+    local from = all
+    for i, r in ipairs(F.HOURS_TO_SELL) do
+        b[i].lo, b[i].hi, b[i].from = r[1], r[2], from
+        b[i].avg = b[i].n > 0 and math.floor(b[i].g / b[i].n + 0.5) or nil
+        from = from - b[i].n
+    end
+    return b, all, est
 end
 -- decision 813 (MadDadVibe): the average time from the post to the sale, per auction length (2 h / 8 h), from the post
 -- log (1.15.0 on) and the sale mails; auctions taken over from the AH (seed) have no known post time and do not count
