@@ -571,7 +571,7 @@ local function allSections()
               set = function(v) OMQ.db.options.priceScan = v and true or false end },
             -- decision 822
             { type = "check", label = "Share auction scans with the dads", unlock = "auction",
-              tip = "After a full scan a short note goes to the guild; a dad whose prices are older than 2 hours gets your scan, slowly in the background (paused in combat and instances). You get theirs the same way. Only dads you have been in a group with count.",
+              tip = "After a full scan a short note goes to the guild; a dad whose prices are older than 2 hours gets your scan, slowly in the background (paused in combat and instances). You get theirs the same way. Every guild member who runs OMQ counts as a dad.",
               get = function() return OMQ.db.options.scanShare ~= false end,
               set = function(v) OMQ.db.options.scanShare = v and true or false end },
             { type = "check", label = "Crafting profit in the profession window", unlock = "profession",

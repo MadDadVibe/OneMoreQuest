@@ -6,8 +6,11 @@
 --     S.CPS characters per second (about 3 to 4 minutes for a whole scan), paused in combat and in instances.
 --   * The receiver takes it like a scan of his own, only when it is newer than his own prices: the list is replaced
 --     (a price a live search saw in the last minutes stays) and it counts as one scan of the day in the price history. The tooltip says whose scan it is ("scanned 1 h ago by Papa-Tank").
---   * Trust: only characters OMQ knows as dads (heard in a group of mine) are listened to; the sender's name must be
---     the name of that dad. Other guild members are ignored.
+--   * Trust (fix 825): every guild member who runs OMQ counts as a dad, no group needed. The game delivers guild
+--     messages only from guild members and names the real sender; a character is learned with that name and its
+--     messages must keep coming under that name. Each client says hello to the guild (SH) once after login, and
+--     answers a new dad's hello once, so the dads know each other before the first scan. Dads heard in a group
+--     (party hello) count too.
 --   * A Scan button at the bottom right of the game's auction house window starts a scan by hand; its tooltip says
 --     when the newest scan is from and whose it is.
 --   * Option "Share auction scans" (AH options, on by default): sending and receiving together.
@@ -55,6 +58,7 @@ local function myName()
     local me = OMQ.GetSelf and OMQ:GetSelf()
     return me and me.name
 end
+local inGuild, raw, msg
 local function nameOnly(s) return (tostring(s or ""):match("^([^%-]+)")) or tostring(s or "") end
 
 -- a dad heard in my group (his hello was checked against the party unit): known from now on
@@ -64,13 +68,40 @@ function S.Learn(guid)
     if guid == myGuid() then return end
     db().dads[guid] = { n = u.name, t = stamp() }
 end
--- the guid speaks for a dad I know, and the sender is that dad
-function S.Known(guid, sender)
-    local d = guid and db().dads[guid]
-    if not d then return false end
+-- the guid speaks for a dad I know, and the sender is that dad. A guild message from an OMQ user I do not know
+-- yet makes him known under the sender's name (fix 825)
+local function isPlayerGuid(g) return type(g) == "string" and not isSecret(g) and g:match("^Player%-") ~= nil end
+function S.Known(guid, sender, channel)
+    if not isPlayerGuid(guid) or guid == myGuid() then return false end
+    local d = db().dads[guid]
+    if not d then
+        if channel == "GUILD" and type(sender) == "string" and not isSecret(sender) and sender ~= "" then
+            db().dads[guid] = { n = nameOnly(sender), t = stamp(), g = true }
+            return true
+        end
+        return false
+    end
     if sender == nil or sender == "SIM" then return true end
     return nameOnly(sender) == d.n
 end
+
+-- the guild hello (fix 825): once after login; a new dad's hello is answered once
+local greeted = {}
+function S.Hello()
+    if not (S.Enabled() and inGuild() and myGuid()) then return false end
+    local text = msg("SH", myGuid(), myName() or "")
+    if not text then return false end
+    return raw(text) ~= "drop"
+end
+local function onHello(fields, sender, channel)
+    local guid = fields[1]
+    if not S.Enabled() or channel ~= "GUILD" then return end
+    local new = isPlayerGuid(guid) and not db().dads[guid]
+    if not S.Known(guid, sender, channel) then return end
+    db().dads[guid].t = stamp()
+    if new and not greeted[guid] then greeted[guid] = true; S.Hello() end
+end
+S._OnHello = onHello
 
 ----------------------------------------------------------------------
 -- Encoding: "id:price:qty;id:price:qty" in base 36
@@ -125,7 +156,7 @@ end
 ----------------------------------------------------------------------
 -- Sending (guild only, own pacing)
 ----------------------------------------------------------------------
-local function inGuild() return IsInGuild and plain(IsInGuild) == true end
+inGuild = function() return IsInGuild and plain(IsInGuild) == true end
 local function busyPlace()
     if InCombatLockdown and InCombatLockdown() then return true end
     if IsInInstance then
@@ -136,7 +167,7 @@ local function busyPlace()
 end
 S.BusyPlace = busyPlace
 -- "ok", "retry" or "drop"
-local function raw(text)
+raw = function(text)
     if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return "drop" end
     local ok, res = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, "GUILD")
     if not ok then return "drop" end
@@ -148,7 +179,7 @@ local function raw(text)
     end
     return "ok"
 end
-local function msg(msgType, ...) return OMQ.Encode(msgType, OMQ.protocol, ...) end
+msg = function(msgType, ...) return OMQ.Encode(msgType, OMQ.protocol, ...) end
 
 -- the scan I share: { id, at, n, parts, sends, sending, pos, doneAt }
 S.out = nil
@@ -169,10 +200,10 @@ function S.Announce()
     return raw(text) ~= "drop"
 end
 -- a dad asked for my scan
-local function onAsk(fields, sender)
+local function onAsk(fields, sender, channel)
     local guid, id = fields[1], fields[2]
     local o = S.out
-    if not (S.Enabled() and o and id == o.id and S.Known(guid, sender)) then return end
+    if not (S.Enabled() and o and id == o.id and S.Known(guid, sender, channel)) then return end
     if o.sending then return end                                   -- already on its way: it reaches him too
     if o.sends >= S.MAX_SENDS then return end
     if o.doneAt and now() - o.doneAt < S.RESEND_GAP then return end
@@ -206,10 +237,10 @@ local function myAt()
     return (P and P.ScannedAt and P.ScannedAt()) or 0
 end
 -- a dad's note: is his scan newer and mine old? Then ask for it
-local function onAnnounce(fields, sender)
+local function onAnnounce(fields, sender, channel)
     local guid, name, id, at, n, total = fields[1], fields[2], fields[3], tonumber(fields[4]), tonumber(fields[5]), tonumber(fields[6])
     if not (S.Enabled() and guid and id and at and total and total > 0) then return end
-    if guid == myGuid() or not S.Known(guid, sender) then return end
+    if guid == myGuid() or not S.Known(guid, sender, channel) then return end
     if OMQ.Prices and OMQ.Prices.Busy and OMQ.Prices.Busy() then return end          -- my own scan is running
     local t = stamp()
     if t - at > S.FRESH then return end
@@ -224,11 +255,11 @@ local function onAnnounce(fields, sender)
 end
 S._OnAnnounce = onAnnounce
 
-local function onData(fields, sender)
+local function onData(fields, sender, channel)
     local guid, id, i, total, part = fields[1], fields[2], tonumber(fields[3]), tonumber(fields[4]), fields[5]
     local inc = S.inc
     if not (inc and guid == inc.from and id == inc.id and i and total) then return end
-    if not S.Known(guid, sender) then return end
+    if not S.Known(guid, sender, channel) then return end
     if not inc.parts[i] then inc.parts[i], inc.got = part or "", inc.got + 1 end
     inc.total = total
     inc.last = now()
@@ -297,8 +328,10 @@ end
 OMQ:RegisterMessage("SA", onAnnounce)
 OMQ:RegisterMessage("SQ", onAsk)
 OMQ:RegisterMessage("SD", onData)
+OMQ:RegisterMessage("SH", onHello)
 OMQ:On("USER_UPDATED", function(guid) pcall(S.Learn, guid) end)
 OMQ:On("READY", function()
+    if C_Timer and C_Timer.After then C_Timer.After(10, function() pcall(S.Hello) end) end   -- fix 825
     if C_Timer and C_Timer.NewTicker then
         C_Timer.NewTicker(S.TICK, function()
             local ok, err = pcall(S.Tick)
