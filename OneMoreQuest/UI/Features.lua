@@ -76,6 +76,7 @@ FE.SECTIONS = {
         "Skill Route: a tab on the profession window folds out which recipe to make how often up to 300, your current step with the crafts and materials still needed, a click crafts it; or the cheapest plan with shopping lists for the next 5, 10, 20 skill-ups or up to the next rank",
         { "Cheapest skill-up: two badges mark the cheapest recipe to skill up, by cost and by profit, and every recipe shows its skill-up chance", unlock = "profession" },
         { "Prices of the whole auction house in one scan, plus the vendor prices you have seen; every item tooltip shows the latest price", unlock = "auction" },
+        { "Vendor snipes: the Flip Helper's Vendor tab lists items on the auction house under the vendor price; a click buys them, the vendor helper sells them at the next vendor (option in the Flip options)", unlock = "auction" },
         { "Price history: every scan adds to the day price of an item (14 days); the tooltip shows the growth of the last week, the History Check (check bar or Alt + click an item) draws the last 14 days", unlock = "auction" },
         { "Who in the group needs a crafting material, and who carries the materials of a recipe", unlock = "profession" },
         { "Profession cooldowns: a card when a transmute, Mooncloth, the Salt Shaker or another recipe with a day cooldown is ready again; the cooldowns of your other characters on the XP bar and with /omq cd", unlock = "profession" },

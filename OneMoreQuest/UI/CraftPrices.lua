@@ -298,6 +298,11 @@ local function finish(ok, why, partial)
         local okH, err = pcall(OMQ.PriceHistory.Record, scan.items, scan.seen)
         if not okH and OMQ.Error then OMQ:Error("price history", err) end
     end
+    -- decision 820: items under the vendor price become the vendor snipe candidates
+    if (ok or (partial and n > 0)) and OMQ.VendorSnipe and OMQ.VendorSnipe.FromScan then
+        local okV, err = pcall(OMQ.VendorSnipe.FromScan, scan.items, scan.seen)
+        if not okV and OMQ.Error then OMQ:Error("vendor snipes", err) end
+    end
     scan = nil
     local H = helper()
     if (ok or partial) and H and H.Evaluate then pcall(H.Evaluate) end

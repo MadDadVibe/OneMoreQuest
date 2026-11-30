@@ -198,7 +198,8 @@ function AH.Scan()
                         -- a material a dad needs is sold like anything else (decision 301)
                         local deNotYet = deMode and DS.UpgradeNotYet and DS.UpgradeNotYet(link, equipLoc)
                         local flip = OMQ.Flip and OMQ.Flip.Owns(it.itemID)   -- a bought flip is for sale (decision 721)
-                        if flip then e.flip = true
+                        if OMQ.VendorSnipe and OMQ.VendorSnipe.Owns(it.itemID) then e.out = "vsnipe"   -- decision 820: for the vendor
+                        elseif flip then e.flip = true
                         elseif OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(it.itemID) then
                             e.out = "flipdone"                           -- decision 745: done, vendor or disenchant
                         elseif upgradeForMe(link, equipLoc) and not deNotYet then e.out = "upgrade"
@@ -466,6 +467,7 @@ end
 
 function AH.VendorIt(itemID)
     local ah = OMQDB and OMQDB.ah
+    if OMQ.VendorSnipe and OMQ.VendorSnipe.Sells(itemID) then return true end   -- bought under the vendor price (decision 820)
     if not ah then return false end
     if select(6, instant(itemID)) == 0 then return false end
     if AH.Material(itemID) then return false end                  -- fix 589
@@ -549,6 +551,7 @@ function AH.Scanning()
     local B, S = OMQ.AuctionBuy, OMQ.Shopping
     if AH.view == "shop" then return (S and S.Pending()) and true or false end      -- the Shopping tab (decision 551)
     if AH.view == "upg" then return (B and B.UpgPending and B.UpgPending()) and true or false end   -- the Upgrades tab (decision 637)
+    if AH.view == "fvend" then return (OMQ.VendorSnipe and OMQ.VendorSnipe.Pending()) and true or false end   -- decision 820
     return (AH.view == "buy" and B and B.Pending and B.Pending()) and true or false
 end
 -- a click that does nothing because a scan runs: no chat line any more (decision 441; was decision 289), the
@@ -900,6 +903,7 @@ function AH._pump()
     local q = AH.view == "buy" and OMQ.AuctionBuy and OMQ.AuctionBuy.NextQuery()      -- only once the buy tab is looked at (decision 290)
     if not q and AH.view == "shop" and OMQ.Shopping then q = OMQ.Shopping.NextQuery() end   -- the Shopping tab (decision 551)
     if not q and AH.view == "upg" and OMQ.AuctionBuy then q = OMQ.AuctionBuy.NextUpgQuery() end   -- the Upgrades tab (decision 637)
+    if not q and OMQ.VendorSnipe then q = OMQ.VendorSnipe.NextQuery() end   -- the Vendor tab, or with the flip loop (decision 820)
     if q then
         asking, askedAt = q, now()
         if q.browse then
@@ -1246,8 +1250,9 @@ local function build()
     panel.fbuyBtn = tab("Buy", "fbuy", 10 + AH.TAB_W)
     panel.fblackBtn = tab("Blacklist", "fblack", 10 + 2 * AH.TAB_W)
     panel.fstatsBtn = tab("Stats", "fstats", 10 + 3 * AH.TAB_W)     -- fix 754
-    panel.fbuyBtn.mode, panel.fblackBtn.mode, panel.fstatsBtn.mode = "fbuy", "fblack", "fstats"
-    panel.fbuyBtn:Hide(); panel.fblackBtn:Hide(); panel.fstatsBtn:Hide()
+    panel.fvendBtn = tab("Vendor", "fvend", 10 + 4 * AH.TAB_W)     -- decision 820: vendor snipes
+    panel.fbuyBtn.mode, panel.fblackBtn.mode, panel.fstatsBtn.mode, panel.fvendBtn.mode = "fbuy", "fblack", "fstats", "fvend"
+    panel.fbuyBtn:Hide(); panel.fblackBtn:Hide(); panel.fstatsBtn:Hide(); panel.fvendBtn:Hide()
     panel.BOX = BOX
     local function segment(label, mode, x, onClick)
         local b = CreateFrame("Button", nil, panel)
@@ -1365,7 +1370,7 @@ local function outText(L)
     for i = 1, math.min(3, #L.out) do
         local e = L.out[i]
         local low = e.lowGain and "under 3s more" or string.format("under +%d%%", math.floor(((e.margin or AH.MARGIN) - 1) * 100 + 0.5))
-        local why = ({ low = low, noprice = "no price yet", upgrade = "upgrade for you", disenchant = "worth more disenchanted", needed = "a dad needs it", flipwait = "flip waits for +20%", flipdone = "flip done: vendor or disenchant" })[e.state] or e.state
+        local why = ({ low = low, noprice = "no price yet", upgrade = "upgrade for you", disenchant = "worth more disenchanted", needed = "a dad needs it", flipwait = "flip waits for +20%", flipdone = "flip done: vendor or disenchant", vsnipe = "vendor snipe: for the vendor" })[e.state] or e.state
         if e.flip and (e.state == "low" or e.state == "noprice") then   -- decision 780: a flip's own reason with its numbers
             local _, t = AH.FlipVerdictText(e)
             if t then why = (t:gsub("^not posted: ", "flip: ")) end
@@ -1392,18 +1397,21 @@ AH.MODE_HINT = { fast = "one button, item after item", select = "pick item by it
                  fill = "a click fills up to the target", single = "a click buys one piece" }
 
 -- four tabs of 90, or five of 72 with the optional Rep tab (decision 722)
+local function vendOn() return OMQ.VendorSnipe and OMQ.VendorSnipe.Enabled and OMQ.VendorSnipe.Enabled() or false end
 function AH.LayoutTabs(repOn)
     if not panel then return end
     local flip = AH.helper == "flip"
     local tabs = flip and { panel.sellBtn, panel.fbuyBtn, panel.fblackBtn, panel.fstatsBtn } or { panel.sellBtn, panel.buyBtn, panel.upgBtn, panel.shopBtn }
     if repOn and not flip then tabs[5] = panel.repBtn end
+    local vend = flip and vendOn()                          -- decision 820: the Vendor tab with the option on
+    if vend then tabs[5] = panel.fvendBtn end
     local function shown(t, on) if on then t:Show() else t:Hide() end end
     for _, t in ipairs({ panel.buyBtn, panel.upgBtn, panel.shopBtn }) do shown(t, not flip) end
-    shown(panel.fbuyBtn, flip); shown(panel.fblackBtn, flip); shown(panel.fstatsBtn, flip)
+    shown(panel.fbuyBtn, flip); shown(panel.fblackBtn, flip); shown(panel.fstatsBtn, flip); shown(panel.fvendBtn, vend)
     local w = math.floor(AH.TAB_W * 4 / #tabs)
     for i, t in ipairs(tabs) do
         t:SetWidth(w); t:ClearAllPoints(); t:SetPoint("TOPLEFT", 10 + (i - 1) * w, -30)
-        t.text:SetFontObject(repOn and "GameFontNormalSmall" or "GameFontNormal")
+        t.text:SetFontObject(#tabs > 4 and "GameFontNormalSmall" or "GameFontNormal")
     end
     if repOn and not flip then panel.repBtn:Show() else panel.repBtn:Hide() end
 end
@@ -1411,7 +1419,7 @@ end
 -- fix 753 (MadDadVibe): the auction helper or the flip helper; the auction house opens with the one it was closed
 -- with (per character). The flip helper only when it is switched on for this character (options, Interface).
 AH.helper = "ah"
-AH.FLIP_VIEWS = { sell = true, fbuy = true, fblack = true, fstats = true }
+AH.FLIP_VIEWS = { sell = true, fbuy = true, fblack = true, fstats = true, fvend = true }
 local function flipOn() return OMQ.Flip and OMQ.Flip.Enabled and OMQ.Flip.Enabled() or false end
 function AH.SwitchHelper(which, keepView)
     which = (which == "flip" and flipOn()) and "flip" or "ah"
@@ -1441,7 +1449,7 @@ end
 
 function AH.SetView(v, auto)
     local rep = v == "rep" and OMQ.TradeRep and OMQ.TradeRep.Enabled()
-    if (v == "fbuy" or v == "fblack" or v == "fstats") and flipOn() then          -- fix 753: a tab of the flip helper
+    if (v == "fbuy" or v == "fblack" or v == "fstats" or (v == "fvend" and vendOn())) and flipOn() then          -- fix 753: a tab of the flip helper
         if AH.helper ~= "flip" then AH.helper = "flip"; if OMQ.Flip.SaveHelper then OMQ.Flip.SaveHelper("flip") end end
         AH.view = v
         if not auto then AH.manualView = true end
@@ -1471,20 +1479,22 @@ function AH.Refresh()
     if AH.view == "rep" and not repOn then AH.view = "sell" end
     if AH.helper == "flip" and not flipOn() then AH.helper = "ah" end   -- fix 753
     if AH.helper == "flip" and not AH.FLIP_VIEWS[AH.view] then AH.view = "sell" end
-    if AH.helper ~= "flip" and (AH.view == "fbuy" or AH.view == "fblack" or AH.view == "fstats") then AH.view = "sell" end
+    if AH.helper ~= "flip" and (AH.view == "fbuy" or AH.view == "fblack" or AH.view == "fstats" or AH.view == "fvend") then AH.view = "sell" end
+    if AH.view == "fvend" and not vendOn() then AH.view = "sell" end
     paintFlipButton()
     AH.LayoutTabs(repOn)
     local buy, shop, upg, rep = AH.view == "buy", AH.view == "shop", AH.view == "upg", AH.view == "rep"
-    local fbuy, fblack, fstats = AH.view == "fbuy", AH.view == "fblack", AH.view == "fstats"
+    local fbuy, fblack, fstats, fvend = AH.view == "fbuy", AH.view == "fblack", AH.view == "fstats", AH.view == "fvend"
     local S, U = OMQ.Shopping, OMQ.AuctionUpgrades
-    local FL = OMQ.Flip
-    paintTab(panel.sellBtn, not buy and not shop and not upg and not rep and not fbuy and not fblack and not fstats); paintTab(panel.buyBtn, buy)
+    local FL, VS = OMQ.Flip, OMQ.VendorSnipe
+    paintTab(panel.sellBtn, not buy and not shop and not upg and not rep and not fbuy and not fblack and not fstats and not fvend); paintTab(panel.buyBtn, buy)
     paintTab(panel.upgBtn, upg); paintTab(panel.shopBtn, shop); paintTab(panel.repBtn, rep)
-    paintTab(panel.fbuyBtn, fbuy); paintTab(panel.fblackBtn, fblack); paintTab(panel.fstatsBtn, fstats)
+    paintTab(panel.fbuyBtn, fbuy); paintTab(panel.fblackBtn, fblack); paintTab(panel.fstatsBtn, fstats); paintTab(panel.fvendBtn, fvend)
+    if not fvend and VS and VS.Hide then VS.Hide() end
     if not fbuy and FL and FL.Hide then FL.Hide() end
     if not fblack and FL and FL.HideBlack then FL.HideBlack() end
     if not fstats and FL and FL.HideStats then FL.HideStats() end
-    if fbuy or fblack or fstats then                             -- the flip helper's Buy and Blacklist tabs (fix 753)
+    if fbuy or fblack or fstats or fvend then                    -- the flip helper's Buy and Blacklist tabs (fix 753)
         for _, b in ipairs({ panel.fastBtn, panel.selBtn, panel.fillBtn, panel.oneBtn }) do b:Hide() end
         panel.modeHint:Hide()
         if S then S.Hide() end
@@ -1492,7 +1502,7 @@ function AH.Refresh()
         if T then T.Hide() end
         if OMQ.AuctionBuy then OMQ.AuctionBuy.Hide() end
         fastUI:Hide(); selUI:Hide(); panel.out:SetText("")
-        local h = (fbuy and FL.Render(panel, AH.HEAD)) or (fblack and FL.RenderBlack(panel, AH.HEAD)) or FL.RenderStats(panel, AH.HEAD)
+        local h = (fbuy and FL.Render(panel, AH.HEAD)) or (fblack and FL.RenderBlack(panel, AH.HEAD)) or (fvend and VS.Render(panel, AH.HEAD)) or FL.RenderStats(panel, AH.HEAD)
         panel:SetHeight(AH.HEAD + h + 16)
         return
     end

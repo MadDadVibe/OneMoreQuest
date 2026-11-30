@@ -1351,6 +1351,7 @@ function F.Rows()
         { "Deposits lost (unsold)", money(t.fees) },
         { "Still out (bags / AH)", string.format("%s (%d pieces)", money(t.open), t.openN) },
         { "Still out at the vendor", money(t.openVendor) },
+        { "Vendor snipes", OMQ.VendorSnipe and OMQ.VendorSnipe.StatsText() or "-" },   -- decision 820
     }
 end
 -- decision 814 (MadDadVibe): four big numbers with icons on top of the Stats tab (where the other tabs have buttons):
@@ -1526,7 +1527,7 @@ end
 -- or armor type (bought, sold, back, vendor, gold). It replaces the history window of decision 732.
 ----------------------------------------------------------------------
 F.STATS_ROWS = 10
-F.HEAD_ROWS = 11          -- decision 782; 792: the margin row; 813: the time to sale; 814: the worth rows are tiles now
+F.HEAD_ROWS = 12          -- decision 782; 792: the margin row; 813: the time to sale; 814: the worth rows are tiles now
 F.statsOffset = 0
 local stats
 local SGOLD = { 0.89, 0.71, 0.29 }
@@ -3050,6 +3051,7 @@ F.CFG = {   -- key = { default in the options' unit, how it becomes the rule }
     expireHours = { 48, function(v) F.EXPIRE_HOURS = v end },
     dayHours = { 2, function(v) F.DAY_HOURS = v end },
     nightHours = { 8, function(v) F.NIGHT_HOURS = v end },
+    vendorSnipe = { 1, function() local h = OMQ.AuctionHelper; if h and h.Refresh then pcall(h.Refresh) end end },   -- decision 820: 1 on, 0 off
 }
 F.SUFFIX_OFF = { channeler = true, hierophant = true, champion = true, defender = true, healer = true }   -- off by default
 local function cfg()
