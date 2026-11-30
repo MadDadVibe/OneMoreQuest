@@ -12,6 +12,8 @@
 --   * With the lock next to Search (the flip search loop) the candidates are searched again every V.LOOP_AGE seconds.
 --   * Bought pieces are marked: the vendor helper sells them at the next vendor (crafting materials too), the auction
 --     helper never posts them. An item a shopping list still needs counts there as bought and stays.
+--   * The buttons 3s / 5s / 10s choose the min profit per purchase (default 5s, fix 821).
+--   * The button "Scan" at the top of the tab starts the auction scan (fix 821).
 --   * Stats: the Flip Stats tab has the row "Vendor snipes" (profit today and in all), apart from the flip profit.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -19,7 +21,8 @@ OMQ = _G.OneMoreQuest
 local V = {}
 OMQ.VendorSnipe = V
 
-V.MIN_GAIN = 500            -- 5 silver per purchase at least
+V.MIN_GAIN = 500            -- 5 silver per purchase at least (default; the buttons 3s / 5s / 10s choose it, fix 821)
+V.GAINS = { 300, 500, 1000 }
 V.MAX_COST = 200000         -- 20 gold per click at most
 V.MAX_CANDS = 40
 V.SKIP_TIME = 86400
@@ -57,6 +60,9 @@ local function db()
     return d
 end
 V.DB = db
+local rows = {}             -- itemID -> row (the queue's search entry too)
+V._rows = rows
+local note
 local function charKey()
     local f = F()
     local k = f and f.CharKey and f.CharKey()
@@ -70,6 +76,20 @@ local function owned()
     return c.owned
 end
 V.Owned = owned
+
+-- the chosen minimum profit per purchase (fix 821)
+function V.MinGain()
+    local g = db().minGain
+    for _, x in ipairs(V.GAINS) do if x == g then return g end end
+    return V.MIN_GAIN
+end
+function V.SetMinGain(g)
+    db().minGain = g
+    for _, r in pairs(rows) do if r.state ~= "buying" then r.state = "price" end end   -- judged again with it
+    note("Min profit " .. money(V.MinGain()) .. " per purchase.")
+    local h = H()
+    if h and h.Pump then h.Pump() end
+end
 
 function V.Enabled()
     local f = F()
@@ -87,8 +107,6 @@ end
 ----------------------------------------------------------------------
 -- Candidates (from the scan)
 ----------------------------------------------------------------------
-local rows = {}             -- itemID -> row (the queue's search entry too)
-V._rows = rows
 function V.FromScan(items, seen)
     if type(items) ~= "table" then return 0 end
     local list = {}
@@ -106,6 +124,7 @@ function V.FromScan(items, seen)
     while #list > V.MAX_CANDS do table.remove(list) end
     db().cands = { at = stamp(), list = list }
     for _, r in pairs(rows) do if r.state ~= "ok" then r.state = "price" end end
+    V.Paint()
     return #list
 end
 function V.Candidates() return (db().cands and db().cands.list) or {} end
@@ -158,7 +177,7 @@ function V.List()
     local out = {}
     for _, r in ipairs(V.All()) do
         local shown = r.state == "ok" or r.state == "buying" or V.urgent == r     -- a row looked at again stays in place
-        if shown and (r.gain or 0) >= V.MIN_GAIN then out[#out + 1] = r end
+        if shown and (r.gain or 0) >= V.MinGain() then out[#out + 1] = r end
     end
     table.sort(out, function(a, b)
         if a.gain ~= b.gain then return a.gain > b.gain end
@@ -206,7 +225,7 @@ function V.Judge(r, offers)
         local good = {}
         for _, o in ipairs(offers) do
             local q = o.qty or 1
-            if o.buyout and o.buyout <= V.MAX_COST and vendor * q - o.buyout >= V.MIN_GAIN then good[#good + 1] = o end
+            if o.buyout and o.buyout <= V.MAX_COST and vendor * q - o.buyout >= V.MinGain() then good[#good + 1] = o end
         end
         table.sort(good, function(a, b) return (vendor * (a.qty or 1) - a.buyout) > (vendor * (b.qty or 1) - b.buyout) end)
         r.offers = good
@@ -224,7 +243,7 @@ local function onSearch(r)
     r.checkedAt = now()
     local h = H()
     r.seq = h and h.searchSeq or 0
-    r.state = (r.gain or 0) >= V.MIN_GAIN and "ok" or "none"
+    r.state = (r.gain or 0) >= V.MinGain() and "ok" or "none"
     if V.urgent == r then V.urgent = nil end
     V.Paint()
 end
@@ -270,7 +289,7 @@ function V.Ready(r)
     return age < V.FRESH and r.seq == (h and h.searchSeq or 0)
 end
 V.note = ""
-local function note(t) V.note = t or ""; V.Paint() end
+note = function(t) V.note = t or ""; V.Paint() end
 V.Note = note
 
 function V.Click(r)
@@ -405,9 +424,40 @@ local function build(panel)
     ui = CreateFrame("Frame", "OneMoreQuestVendorSnipe", panel)
     if panel.box and ui.SetFrameLevel then ui:SetFrameLevel(panel.box:GetFrameLevel() + 2) end
     ui.status = fs(ui, "GameFontHighlightSmall")
-    ui.status:SetPoint("TOPLEFT", 16, -2); ui.status:SetWidth(348)
+    ui.status:SetPoint("TOPLEFT", 16, -2); ui.status:SetWidth(280)
+    -- fix 821: a button for the auction scan the candidates come from
+    local f = F()
+    if f and f._button then
+        ui.scan = f._button(ui, 60, 20, "Scan", function()
+            local ok, err = pcall(V.Scan)
+            if not ok then OMQ:Error("vendor snipes", err) end
+        end)
+        ui.scan:SetPoint("TOPRIGHT", ui, "TOPLEFT", 16 + 348, 0)
+        ui.scan:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine("Scan the auction house now", 1, 1, 1)
+            GameTooltip:AddLine("The candidates come from the scan.", 0.6, 0.6, 0.6)
+            GameTooltip:Show()
+        end)
+    end
     ui.list = CreateFrame("Frame", nil, ui)
-    ui.list:SetPoint("TOPLEFT", 16, -22)
+    -- fix 821: min profit buttons 3s / 5s / 10s
+    ui.gainLabel = fs(ui, "GameFontHighlightSmall")
+    ui.gainLabel:SetPoint("TOPLEFT", 16, -28); ui.gainLabel:SetText("Min profit:")
+    ui.gains = {}
+    if f and f._button then
+        for i, g in ipairs(V.GAINS) do
+            local btn = f._button(ui, 44, 20, money(g), function()
+                local ok, err = pcall(V.SetMinGain, g)
+                if not ok then OMQ:Error("vendor snipes", err) end
+            end)
+            btn:SetPoint("TOPLEFT", ui, "TOPLEFT", 90 + (i - 1) * 50, -24)
+            btn.gain = g
+            ui.gains[i] = btn
+        end
+    end
+    ui.list:SetPoint("TOPLEFT", 16, -50)
     ui.list:SetSize(348, V.ROWS * (V.ROW_H + 2))
     if ui.list.EnableMouseWheel then ui.list:EnableMouseWheel(true) end
     ui.list:SetScript("OnMouseWheel", function(_, d)
@@ -446,6 +496,21 @@ local function build(panel)
     V._ui = ui
 end
 
+-- fix 821: the Scan button starts the auction scan
+function V.Scan()
+    local P = OMQ.Prices
+    if not (P and P.Start) then return false end
+    if P.Busy and P.Busy() then note("The scan is running already."); return false end
+    local ok, why = P.Start(true)
+    if ok then note("Scanning the auction house - the list fills when the scan is done.")
+    else note("No scan: " .. tostring(why or "?")) end
+    return ok and true or false
+end
+local function scanning()
+    local P = OMQ.Prices
+    return P and P.Busy and P.Busy() or false
+end
+
 V._view = {}
 function V.Paint()
     if not (ui and ui:IsShown()) then return end
@@ -455,15 +520,27 @@ function V.Paint()
     for _, r in ipairs(all) do if r.state == "price" then open = open + 1 end end
     local cands = db().cands
     local status
-    if not cands then status = "No auction scan yet - the candidates come from the scan."
+    if scanning() then
+        local pr = OMQ.Prices.Progress and OMQ.Prices.Progress()
+        status = "Scanning the auction house" .. ((pr and pr.parts and pr.parts > 0) and string.format(" (%d/%d)", pr.part or 0, pr.parts) or "") .. "..."
+    elseif not cands then status = "No auction scan yet - press Scan."
     elseif #all == 0 then status = "Nothing under the vendor price in the last scan."
     else
         status = string.format("%d under the vendor price (%d candidates%s)", #list, #all,
             open > 0 and (", " .. open .. " still to look at") or "")
     end
     ui.status:SetText(status)
+    if ui.scan then
+        local busy = scanning()
+        ui.scan:SetText(busy and "..." or "Scan")
+        ui.scan:SetAlpha(busy and 0.5 or 1)
+    end
+    local mg = V.MinGain()
+    for _, btn in ipairs(ui.gains or {}) do
+        if btn.gain == mg then btn.bg:SetColorTexture(0.45, 0.37, 0.18, 1) else btn.bg:SetColorTexture(0.2, 0.21, 0.25, 1) end
+    end
     V.offset = math.max(0, math.min(V.offset, math.max(0, #list - V.ROWS)))
-    local view = { status = status, rows = {} }
+    local view = { status = status, rows = {}, scan = ui.scan and ui.scan:GetText() or nil, minGain = mg }
     for i = 1, V.ROWS do
         local f, x = ui.rows[i], list[V.offset + i]
         f.omq = x
@@ -493,7 +570,7 @@ function V.Render(panel, top)
     ui:ClearAllPoints()
     ui:SetPoint("TOPLEFT", panel, "TOPLEFT", 0, -top)
     ui:SetPoint("RIGHT", panel, "RIGHT")
-    local h = 22 + V.ROWS * (V.ROW_H + 2) + 40
+    local h = 50 + V.ROWS * (V.ROW_H + 2) + 40
     ui:SetHeight(h)
     ui:Show()
     V.Paint()
