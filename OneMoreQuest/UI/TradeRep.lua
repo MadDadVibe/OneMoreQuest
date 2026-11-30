@@ -9,7 +9,7 @@
 -- limit. Craftsman's Writs in the bags (learned when a sealed writ is opened) get a line with the item they want: a
 -- click makes a shopping list of it, or fills the game's search box when the item is not known yet.
 -- A crate in the bags that can be filled with what the dad carries shows a card "Fill the supply crate" (a click
--- uses the crate), unless the bundle is worth clearly more on the auction house than the Favor it brings.
+-- uses the crate and picks the bundle's stack in the bags, fix 798), unless the bundle is worth clearly more on the auction house than the Favor it brings.
 -- Only item, currency and faction IDs are used: German and English clients work the same.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -354,6 +354,27 @@ end
 ----------------------------------------------------------------------
 -- The fill card
 ----------------------------------------------------------------------
+-- the bag place of the biggest stack of an item: bag, slot (nil = not in the bags)
+function TR.StackOf(id)
+    if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then return nil end
+    local bb, bs, bn
+    for bag = 0, (OMQ.LastBag and OMQ.LastBag() or 4) do
+        for slot = 1, C_Container.GetContainerNumSlots(bag) or 0 do
+            local info = C_Container.GetContainerItemInfo(bag, slot)
+            if info and info.itemID == id and (not bn or (info.stackCount or 1) > bn) then
+                bb, bs, bn = bag, slot, info.stackCount or 1
+            end
+        end
+    end
+    return bb, bs
+end
+-- the card's click: use the crate, then pick the bundle's stack in the bags (the crate asks for an item, fix 798;
+-- before, the click used the crate "on me" and the game took a wrong target)
+function TR.FillMacro(crateID, itemID)
+    local bag, slot = TR.StackOf(itemID)
+    if not bag then return nil end
+    return "/use item:" .. crateID .. "\n/use " .. bag .. " " .. slot
+end
 -- crates in the bags that the bags can fill: { crate, item, n, value }
 function TR.Fillable()
     local out = {}
@@ -385,8 +406,10 @@ if OMQ.Alerts then
                     text = "Fill the supply crate", title = "Fill the supply crate", tag = "CRATE",
                     sub = string.format("%dx %s - %d Favor", f.n, itemName(f.item), f.crate.favor),
                     icon = icon or "Interface\\Icons\\INV_Crate_01", color = { 0.89, 0.71, 0.29 },
-                    useItem = "item:" .. f.crate.id,
+                    macro = TR.FillMacro(f.crate.id, f.item),
                 }
+                -- no stack found (should not happen): at least use the crate, the dad picks the stack himself
+                if not out[#out].macro then out[#out].useItem = "item:" .. f.crate.id end
             end
             return out
         end })
