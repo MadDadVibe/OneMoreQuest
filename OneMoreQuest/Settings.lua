@@ -127,7 +127,7 @@ end
 -- fix 759 (MadDadVibe): the Flip Helper's own options; the values are kept for all characters in OMQDB.flip.cfg
 local FLIP_DEFAULT = { minProfit = 5000, gap10 = 20, vendorPct = 125, maxBuy = 10000, maxBuyHigh = 15000, snackPct = 10,
     snackAdd = 500, maxHeld = 2, sell10 = 30, sellMinCap = 9900, sellMaxCap = 42000, jewelBonus = 10000, repostGain = 20, unsoldHours = 16,
-    expireHours = 48, dayHours = 2, nightHours = 8, vendorSnipe = 1 }
+    expireHours = 48, dayHours = 2, nightHours = 8 }
 local FLIP_SUFFIXES = {
     { "sorcerer", "of the Sorcerer" }, { "bandit", "of the Bandit" }, { "knight", "of the Knight" }, { "beast", "of the Beast" },
     { "elder", "of the Elder" }, { "channeler", "of the Channeler" }, { "hierophant", "of the Hierophant" },
@@ -167,9 +167,6 @@ local function flipItems(enabled)
                  set = function(i) flipSet(key, HOURS[i]) end }
     end
     local out = { enabled,
-        { type = "check", label = "Vendor snipes", unlock = "auction",          -- decision 820
-          tip = "The Flip Helper's Vendor tab: items on the auction house under the price the vendor pays, bought with one click and sold at the next vendor by themselves.",
-          get = function() return flipGet("vendorSnipe") ~= 0 end, set = function(v) flipSet("vendorSnipe", v and 1 or 0) end },
         step("minProfit", "Minimum profit per flip", 0, 50000, 500, "A flip is only bought when it should earn at least this much after the auction house cut. A single offer is reckoned with the sell limit.", silver),
         step("gap10", "2nd offer at least x the cheapest", 12, 50, 1, "An item is a flip when its second cheapest offer costs at least this many times the cheapest.", factor),
         step("vendorPct", "Buy at most x vendor price", 100, 300, 5, "No offer is bought for more than this share of the vendor price (unknown vendor price: no limit).", nil, "%"),
@@ -572,6 +569,11 @@ local function allSections()
               tip = "Reads the whole auction house once an hour (it gives way to the auction helper) and keeps the lowest price of every item. The crafting profit uses these prices. /omq prices scan starts a scan by hand.",
               get = function() return OMQ.db.options.priceScan ~= false end,
               set = function(v) OMQ.db.options.priceScan = v and true or false end },
+            -- decision 822
+            { type = "check", label = "Share auction scans with the dads", unlock = "auction",
+              tip = "After a full scan a short note goes to the guild; a dad whose prices are older than 2 hours gets your scan, slowly in the background (paused in combat and instances). You get theirs the same way. Only dads you have been in a group with count.",
+              get = function() return OMQ.db.options.scanShare ~= false end,
+              set = function(v) OMQ.db.options.scanShare = v and true or false end },
             { type = "check", label = "Crafting profit in the profession window", unlock = "profession",
               tip = "Shows next to every recipe what it earns on the auction house (product price minus 5% cut minus the materials, from the scanned prices and the vendor prices you have seen) and a block with the numbers under the materials of the selected recipe.",
               get = function() return OMQ.db.options.craftProfit ~= false end,

@@ -121,14 +121,10 @@ function Q:SellJunk()
             local back = info and OMQ.Vendor and OMQ.Vendor.BoughtBack and OMQ.Vendor.BoughtBack(info.itemID)   -- fix 559
             -- crafting materials and reagents never go by themselves, not even grey ones (fix 589)
             local mat = info and info.itemID and OMQ.AuctionHelper and OMQ.AuctionHelper.Material and OMQ.AuctionHelper.Material(info.itemID)
-            -- bought under the vendor price (decision 820): sold, crafting materials too
-            local snipe = info and info.itemID and OMQ.VendorSnipe and OMQ.VendorSnipe.Sells(info.itemID)
-            if snipe then mat = false end
             if info and not back and not mat and not isSecret(info.quality) and (info.quality == 0 or ahLow) and not info.hasNoValue then
                 local per = info.hyperlink and sellPrice(info.hyperlink) or 0
                 local flip = OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(info.itemID)   -- fix 800: a done flip
                 C.UseContainerItem(bag, slot)
-                if snipe and OMQ.VendorSnipe.Sold then pcall(OMQ.VendorSnipe.Sold, info.itemID, info.stackCount or 1) end
                 if flip and OMQ.Flip.Vendored then         -- history, stats and the blacklist (decision 791) like the vendor helper
                     for _ = 1, math.max(1, info.stackCount or 1) do pcall(OMQ.Flip.Vendored, info.itemID, per or 0, info.hyperlink) end
                 end

@@ -271,6 +271,7 @@ local function finish(ok, why, partial)
         st.items = scan.items
         st.at, st.n = stamp(), n
         st.full = own                                   -- decision 450 (fullN of 448 could hold a wrong scan)
+        st.by = nil                                     -- decision 822: my own scan, no dad's
         st.fullN = nil
         st.check = {}
         local catN = {}                                 -- lines per category; a lost one keeps its last count (fix 549)
@@ -298,10 +299,10 @@ local function finish(ok, why, partial)
         local okH, err = pcall(OMQ.PriceHistory.Record, scan.items, scan.seen)
         if not okH and OMQ.Error then OMQ:Error("price history", err) end
     end
-    -- decision 820: items under the vendor price become the vendor snipe candidates
-    if (ok or (partial and n > 0)) and OMQ.VendorSnipe and OMQ.VendorSnipe.FromScan then
-        local okV, err = pcall(OMQ.VendorSnipe.FromScan, scan.items, scan.seen)
-        if not okV and OMQ.Error then OMQ:Error("vendor snipes", err) end
+    -- decision 822: a full scan of mine goes to the other dads (they ask for it when theirs is old)
+    if ok and OMQ.ScanShare and OMQ.ScanShare.OnScan then
+        local okS, err = pcall(OMQ.ScanShare.OnScan, st.items)
+        if not okS and OMQ.Error then OMQ:Error("scan share", err) end
     end
     scan = nil
     local H = helper()
@@ -1005,7 +1006,8 @@ function P.TooltipLines(id, count, shift)
     local head = "OMQ"
     if a then
         local live = store().items[id] and store().items[id].t
-        head = head .. string.format("  |cff9d9d9d(%s %s%s)|r", live and "seen" or "scanned", agoText(at),
+        local by = not live and store().by                -- decision 822: a dad's shared scan
+        head = head .. string.format("  |cff9d9d9d(%s %s%s%s)|r", live and "seen" or "scanned", agoText(at), by and (" by " .. by) or "",
             q and (", " .. q .. (q == 1 and " item" or " items")) or "")
     end
     local C = P.COLORS
