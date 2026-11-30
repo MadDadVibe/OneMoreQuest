@@ -993,7 +993,7 @@ function F.LogPost(id, price, hours)
     local d = db()
     d.postLog = d.postLog or {}
     local l, t = d.postLog, stamp()
-    l[#l + 1] = { t = t, id = id, p = math.floor(tonumber(price) or 0), h = tonumber(hours) or 2 }
+    l[#l + 1] = { t = t, id = id, p = math.floor(tonumber(price) or 0), h = tonumber(hours) or 2, c = F.CharKey and F.CharKey() or nil }
     while l[1] and (#l > 3000 or t - (l[1].t or 0) > F.POSTLOG_DAYS * 86400) do table.remove(l, 1) end
     if F.PaintReport then pcall(F.PaintReport) end
 end
@@ -1859,7 +1859,7 @@ F.reportOffset = 0
 local GRAPH_W, GRAPH_H = 480, 150
 local BLUE, GREEN, YELLOW = { 0.25, 0.6, 1 }, { 0.2, 0.8, 0.3 }, { 1, 0.82, 0.2 }
 function F.ReportData(nowT)
-    nowT = math.floor(tonumber(nowT) or stamp())
+    nowT = tonumber(nowT) or stamp()
     local first = (math.floor(nowT / 3600) - (F.REPORT_HOURS - 1)) * 3600
     local hours, tot = {}, { s = 0, u = 0, m = 0, g = 0, nom = 0 }
     for i = 1, F.REPORT_HOURS do
@@ -1881,20 +1881,7 @@ function F.ReportData(nowT)
     tot.dep = 0
     for _, h in ipairs(hours) do for _, k in ipairs({ "s", "u", "m", "g", "nom", "dep" }) do tot[k] = tot[k] + h[k] end end
     -- on the AH at the end of each hour (now for the current one): posted before, not sold / back / run out yet
-    local posts = {}
-    for _, p in ipairs(db().postLog or {}) do posts[#posts + 1] = { t = p.t, id = p.id, p = p.p or 0, e = (p.t or 0) + (p.h or 2) * 3600 } end
-    table.sort(posts, function(a, b) return a.t < b.t end)
-    local ends = {}
-    for _, e in ipairs(db().times or {}) do
-        if e.id and e.t then ends[e.id] = ends[e.id] or {}; table.insert(ends[e.id], e.t) end
-    end
-    for _, l in pairs(ends) do table.sort(l) end
-    for _, p in ipairs(posts) do                            -- first sale / return mail of the item after the post ends it
-        local l = ends[p.id]
-        for i = 1, #(l or {}) do
-            if l[i] >= p.t then p.e = math.min(p.e, l[i]); table.remove(l, i); break end
-        end
-    end
+    local posts = F.PostEnds()
     tot.since = posts[1] and posts[1].t or nil
     for _, h in ipairs(hours) do
         local at = math.min(h.t + 3600, nowT)
@@ -1905,6 +1892,62 @@ function F.ReportData(nowT)
     end
     tot.ah = hours[#hours].ah or 0
     return hours, tot
+end
+-- the post log with the end of each auction: its expiry, the first sale / return mail of the item after the post, or
+-- the moment the AH no longer showed it (x, fix 806)
+function F.PostEnds()
+    local posts = {}
+    for _, p in ipairs(db().postLog or {}) do
+        local e = (p.t or 0) + (p.h or 2) * 3600
+        if p.x then e = math.min(e, p.x) end
+        posts[#posts + 1] = { t = p.t or 0, id = p.id, p = p.p or 0, e = e, c = p.c, src = p }
+    end
+    table.sort(posts, function(a, b) return a.t < b.t end)
+    local ends = {}
+    for _, e in ipairs(db().times or {}) do
+        if e.id and e.t then ends[e.id] = ends[e.id] or {}; table.insert(ends[e.id], e.t) end
+    end
+    for _, l in pairs(ends) do table.sort(l) end
+    for _, p in ipairs(posts) do
+        local l = ends[p.id]
+        for i = 1, #(l or {}) do
+            if l[i] >= p.t then p.e = math.min(p.e, l[i]); table.remove(l, i); break end
+        end
+    end
+    return posts
+end
+-- fix 806 (MadDadVibe): the auctions the AH shows me (F.SnapOwned) bring the post log in sync - one it misses is added
+-- with its price and time left (posted before 1.15.0 or by hand), one it no longer shows ends now
+function F.SyncPosts(list, t)
+    t = t or stamp()
+    local me = F.CharKey and F.CharKey() or nil
+    local want = {}
+    for _, a in ipairs(list or {}) do
+        local q = math.max(1, a.q or 1)
+        want[a.id] = want[a.id] or {}
+        for _ = 1, q do table.insert(want[a.id], { p = math.floor((a.p or 0) / q), l = a.l }) end
+    end
+    local running = {}
+    for _, p in ipairs(F.PostEnds()) do
+        if (p.c == nil or p.c == me) and p.t <= t and p.e > t then
+            running[p.id] = running[p.id] or {}
+            table.insert(running[p.id], p)
+        end
+    end
+    local d = db()
+    d.postLog = d.postLog or {}
+    local added, ended = 0, 0
+    for id, l in pairs(want) do
+        for i = #(running[id] or {}) + 1, #l do
+            local h = (tonumber(l[i].l) and l[i].l > 0) and (l[i].l / 3600) or 48
+            table.insert(d.postLog, { t = t, id = id, p = l[i].p, h = h, c = me, seed = true })
+            added = added + 1
+        end
+    end
+    for id, l in pairs(running) do
+        for i = 1, #l - #(want[id] or {}) do l[i].src.x = t; ended = ended + 1 end   -- the oldest go first
+    end
+    return added, ended
 end
 -- "2x Kabalisten-Umhang", most sold first
 function F.ReportItems(h)
@@ -2401,6 +2444,7 @@ local GOLD = { 0.89, 0.71, 0.29 }
 
 -- per character: on/off, the helper the auction house opens with, the last search profile
 local function charKey() return (UnitGUID and UnitGUID("player")) or "?" end
+F.CharKey = charKey
 function F.Char()
     local d = db()
     d.chars = d.chars or {}
@@ -3043,12 +3087,15 @@ function F.SnapOwned()
                 if a.status == 1 then sold = sold + math.floor(b * q * (1 - F.CUT))   -- sold: the money comes by mail
                 elseif owned[id] then
                     local nm = type(a.itemLink) == "string" and not isSecret(a.itemLink) and F.LinkName(a.itemLink) or nil
-                    list[#list + 1] = { id = id, q = q, p = b * q, n = nm }   -- decision 789: the name, for the blacklist
+                    list[#list + 1] = { id = id, q = q, p = b * q, n = nm,   -- decision 789: the name, for the blacklist
+                                        l = (not isSecret(a.timeLeftSeconds)) and tonumber(a.timeLeftSeconds) or nil }   -- fix 806
                 end
             end
         end
     end
     F.Char().ahSnap = { t = stamp(), sold = sold, list = list }
+    pcall(F.SyncPosts, list)                                -- fix 806: the 24 h report's AH curve follows the AH
+    if F.PaintReport then pcall(F.PaintReport) end
     return true
 end
 function F.QueryOwned()
