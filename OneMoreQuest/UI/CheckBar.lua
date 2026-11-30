@@ -37,6 +37,8 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Profession" },
     { id = "ench", label = "Enchant Check", tip = "Click: every enchantment with the price of its materials, and a button that puts them on the shopping list",   -- decision 815
       icon = MEDIA .. "Icon_Enchant" },
+    { id = "dex", label = "WoWkedex", tip = "Click: every mob of WoW Forever by zone and dungeon - unknown, seen or killed",   -- decision 818
+      icon = MEDIA .. "Icon_Dex" },
     { id = "progress", label = "Progress Check", tip = "Click: your milestone timeline, from level 1 to 60",   -- decision 184
       icon = MEDIA .. "Icon_Progress" },
     { id = "duel", label = "Dad Duel", tip = "Click: challenge the dads in your group - 5 rounds with the foes of your journey",   -- from level 15
@@ -122,6 +124,8 @@ local function click(item)
         if OMQ.ProfCheck then OMQ.ProfCheck:Toggle() end
     elseif item.id == "ench" then
         if OMQ.EnchantCheck then OMQ.EnchantCheck:Toggle() end
+    elseif item.id == "dex" then
+        if OMQ.Dex then OMQ.Dex:Toggle() end
     elseif item.id == "progress" then
         if OMQ.Milestones then OMQ.Milestones:Toggle() end
     elseif item.id == "rhythm" then

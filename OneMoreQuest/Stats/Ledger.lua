@@ -145,6 +145,13 @@ end)
 one(T1, "lowbie", "Lowbie Basher", "Slay 100 gray foes", "INV_Misc_Bone_HumanSkull_01", 2, function(b) return pn(b.kills.color, "gray") end, 100)
 one(T1, "critter", "Pest Control", "Slay 50 critters", "Ability_Hunter_Pet_Crab", 2, kt("critter"), 50)
 one(T1, "fullbag", "Full Pockets", "Slay 100 foes with full bags", "INV_Misc_Bag_08", 3, function(b) return b.kills.fullbag or 0 end, 100)
+-- WoWkedex (decision 818): mobs discovered (seen or killed) and the best killed share of one zone
+tiers(T1, "dex", "Collector", "Discover %s different mobs in the WoWkedex", "INV_Misc_Book_11", { 100, 500, 1000 }, function()
+    return OMQ.Dex and OMQ.Dex.Discovered() or 0
+end)
+tiers(T1, "dexzone", "Zone Hunter", "Kill %s% of the mobs of one zone (WoWkedex)", "Ability_Hunter_SniperShot", { 25, 50, 75, 100 }, function()
+    return OMQ.Dex and OMQ.Dex.BestZonePct() or 0
+end)
 
 -- Quests
 local T2 = "quests"

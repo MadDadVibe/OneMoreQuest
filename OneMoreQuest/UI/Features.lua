@@ -82,6 +82,7 @@ FE.SECTIONS = {
     { "Fun between the dads", {
         { "Bets between the dads, decided automatically, debts paid by mail", unlock = "bets" },
         "\"One more quest?\" vote, with titles for the session at bed time",
+        "WoWkedex: every mob of WoW Forever by zone and dungeon - unknown, seen or killed, with 3D models, filters, search and all your characters together (/omq dex)",
     } },
     { "Healing and click casting", {
         "Shift-click heals for healers on the party frames",
