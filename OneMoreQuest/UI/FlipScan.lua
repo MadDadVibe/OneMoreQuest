@@ -1933,23 +1933,32 @@ local function reportTip(owner, h)
     GameTooltip:Show()
 end
 local function reportBuild()
-    local ok, f = pcall(CreateFrame, "Frame", "OneMoreQuestFlipReport", UIParent, "BasicFrameTemplateWithInset")
-    if not ok or not f then return end
+    -- fix 804 (MadDadVibe): the look of the OMQ windows (dark, gold line on top), right of the auction helper
+    local host = _G.OneMoreQuestAuctionHelper
+    local f = CreateFrame("Frame", "OneMoreQuestFlipReport", host or UIParent)
+    if not f then return end
     report = f
-    f:SetSize(GRAPH_W + 80, 300 + F.REPORT_ROWS * 18)
-    f:SetPoint("CENTER", 0, 40)
-    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetSize(GRAPH_W + 80, 314 + F.REPORT_ROWS * 18)
     f:SetFrameStrata("HIGH")
-    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOP", 0, -5)
-    title:SetText("One More Quest - flips, last 24 hours")
+    f:EnableMouse(true)
+    local bg = f:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.086, 0.094, 0.122, 0.97)
+    local edge = f:CreateTexture(nil, "BORDER"); edge:SetPoint("TOPLEFT"); edge:SetPoint("TOPRIGHT"); edge:SetHeight(2)
+    edge:SetColorTexture(SGOLD[1], SGOLD[2], SGOLD[3], 1)
+    local tag = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    tag:SetPoint("TOPLEFT", 16, -14); tag:SetText("FLIPS - LAST 24 HOURS"); tag:SetTextColor(SGOLD[1], SGOLD[2], SGOLD[3])
+    local x = CreateFrame("Button", nil, f)                  -- close, like the helper's small buttons
+    x:SetSize(22, 18); x:SetPoint("TOPRIGHT", -12, -10)
+    x.bg = x:CreateTexture(nil, "BACKGROUND"); x.bg:SetAllPoints(); x.bg:SetColorTexture(0.165, 0.141, 0.086, 1)
+    x.hl = x:CreateTexture(nil, "HIGHLIGHT"); x.hl:SetAllPoints(); x.hl:SetColorTexture(1, 1, 1, 0.08)
+    x.text = x:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); x.text:SetPoint("CENTER"); x.text:SetText("x")
+    x.text:SetTextColor(0.95, 0.82, 0.48)
+    x:SetScript("OnClick", function() f:Hide() end)
+    f.close = x
     f.total = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    f.total:SetPoint("TOPLEFT", 16, -32); f.total:SetWidth(GRAPH_W + 48); f.total:SetJustifyH("LEFT")
+    f.total:SetPoint("TOPLEFT", 16, -34); f.total:SetWidth(GRAPH_W + 48); f.total:SetJustifyH("LEFT")
     -- the legend
     local function legend(x, c, text)
-        local sw = f:CreateTexture(nil, "ARTWORK"); sw:SetSize(10, 10); sw:SetPoint("TOPLEFT", x, -50)
+        local sw = f:CreateTexture(nil, "ARTWORK"); sw:SetSize(10, 10); sw:SetPoint("TOPLEFT", x, -64)
         sw:SetColorTexture(c[1], c[2], c[3], 1)
         local l = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); l:SetPoint("LEFT", sw, "RIGHT", 4, 0); l:SetText(text)
     end
@@ -1957,7 +1966,7 @@ local function reportBuild()
     -- the graph
     local g = CreateFrame("Frame", nil, f)
     g:SetSize(GRAPH_W, GRAPH_H)
-    g:SetPoint("TOPLEFT", 40, -70)
+    g:SetPoint("TOPLEFT", 40, -84)
     f.graph = g
     local bg = g:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.07, 0.075, 0.09, 1)
     for i = 1, 3 do                                            -- light lines at 1/4, 1/2, 3/4
@@ -1997,7 +2006,7 @@ local function reportBuild()
         f.hits[i] = hit
     end
     -- the hour table, newest first
-    local y = 70 + GRAPH_H + 26
+    local y = 84 + GRAPH_H + 26
     local function col(parent, x, w, justify, font)
         local t = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
         t:SetPoint("TOPLEFT", x, -3); t:SetWidth(w); t:SetJustifyH(justify)
@@ -2080,7 +2089,12 @@ end
 function F.ToggleReport()
     if not report then reportBuild() end
     if not report then return end
-    if report:IsShown() then report:Hide() else F.reportOffset = 0; report:Show(); F.PaintReport() end
+    if report:IsShown() then report:Hide(); return end
+    local host = _G.OneMoreQuestAuctionHelper                -- fix 804: right of the helper
+    report:ClearAllPoints()
+    if host and host.IsShown and host:IsShown() then report:SetPoint("TOPLEFT", host, "TOPRIGHT", 6, 0)
+    else report:SetPoint("CENTER", UIParent, "CENTER", 0, 40) end
+    F.reportOffset = 0; report:Show(); F.PaintReport()
 end
 F._report = function() return report end
 F.DAY_HOURS, F.NIGHT_HOURS = 2, 8                         -- fix 759: both can be chosen in the options
