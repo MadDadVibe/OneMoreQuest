@@ -226,6 +226,7 @@ local function scan(unit)
     cur[guid] = e
     curN = curN + 1
     note("cache.add")
+    if T.OnSeen then T.OnSeen(guid, e, unit) end      -- WoWkedex (decision 818): a new unit was seen
     return e
 end
 T.Scan = scan
