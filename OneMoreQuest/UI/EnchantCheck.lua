@@ -279,8 +279,8 @@ local function build()
     noteFs:SetWidth(W - 28); noteFs:SetJustifyH("LEFT")
     noteFs:SetTextColor(0.5, 0.9, 0.5)
     EC._noteFs = noteFs
-    win:RegisterEvent("GET_ITEM_INFO_RECEIVED")
-    win:RegisterEvent("LEARNED_SPELL_IN_TAB")
+    -- only events the client knows (LEARNED_SPELL_IN_TAB does not exist on Forever, fix 817)
+    for _, ev in ipairs({ "GET_ITEM_INFO_RECEIVED", "SPELLS_CHANGED" }) do pcall(win.RegisterEvent, win, ev) end
     local pending = false
     win:SetScript("OnEvent", function()
         if not win:IsShown() or pending then return end
