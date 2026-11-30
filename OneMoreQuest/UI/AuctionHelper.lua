@@ -1065,6 +1065,16 @@ end
 -- the fast mode or buys the next flip on the flip helper's Buy tab: an override binding of MOUSEWHEELDOWN on a hidden
 -- button while one of the two shows. A frame that scrolls itself (a list under the mouse) still takes the wheel first.
 AH.WHEEL_KEY = "MOUSEWHEELDOWN"
+-- fix 812 (MadDadVibe): a key does the same while the helper shows: Space unless "Next (like the mouse wheel down)" has
+-- a key under Key Bindings > AddOns > One More Quest (Bindings.xml); outside the helper the key keeps its normal use
+AH.WHEEL_BINDING = "ONEMOREQUEST_WHEELNEXT"
+AH.WHEEL_DEFAULT = "SPACE"
+BINDING_NAME_ONEMOREQUEST_WHEELNEXT = "Auction / flip helper: next (like the mouse wheel down)"
+function AH.WheelKey()
+    local k = GetBindingKey and GetBindingKey(AH.WHEEL_BINDING)
+    if type(k) == "string" and k ~= "" then return k end
+    return AH.WHEEL_DEFAULT
+end
 local wheelBtn, wheelOn = nil, false
 function AH.WheelTarget()
     if not (AH.open and panel and panel:IsShown()) then return nil end
@@ -1089,8 +1099,12 @@ function AH.UpdateWheel()
         wheelBtn:Hide()
         wheelBtn:SetScript("OnClick", function() AH.WheelClick() end)
     end
-    if want and SetOverrideBindingClick then SetOverrideBindingClick(wheelBtn, true, AH.WHEEL_KEY, "OneMoreQuestWheelNext")
-    elseif ClearOverrideBindings then ClearOverrideBindings(wheelBtn) end
+    if want and SetOverrideBindingClick then
+        SetOverrideBindingClick(wheelBtn, true, AH.WHEEL_KEY, "OneMoreQuestWheelNext")
+        local key = AH.WheelKey()                                        -- fix 812
+        if key ~= AH.WHEEL_KEY then SetOverrideBindingClick(wheelBtn, true, key, "OneMoreQuestWheelNext") end
+        AH.wheelKeyOn = key
+    elseif ClearOverrideBindings then ClearOverrideBindings(wheelBtn); AH.wheelKeyOn = nil end
     wheelOn = want
 end
 AH._WheelOn = function() return wheelOn end

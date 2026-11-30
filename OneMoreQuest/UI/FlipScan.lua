@@ -2023,8 +2023,14 @@ local function reportBuild()
     local base = g:CreateTexture(nil, "ARTWORK"); base:SetSize(GRAPH_W, 1); base:SetPoint("BOTTOMLEFT", 0, 0); base:SetColorTexture(0.6, 0.6, 0.6, 1)
     f.maxS = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); f.maxS:SetPoint("TOPRIGHT", g, "TOPLEFT", -4, 0)
     f.maxS:SetTextColor(GREEN[1], GREEN[2], GREEN[3])
-    f.maxM = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); f.maxM:SetPoint("TOPLEFT", g, "TOPRIGHT", 4, 0)
-    f.maxM:SetTextColor(BLUE[1], BLUE[2], BLUE[3])
+    -- fix 811 (MadDadVibe): each curve has its own scale from its lowest to its highest value; the right side shows both
+    local function lab(c, p, y)
+        local l = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); l:SetPoint(p, g, p == "TOPLEFT" and "TOPRIGHT" or "BOTTOMRIGHT", 4, y)
+        l:SetTextColor(c[1], c[2], c[3])
+        return l
+    end
+    f.maxM, f.maxG = lab(BLUE, "TOPLEFT", 0), lab(YELLOW, "TOPLEFT", -12)
+    f.minG, f.minM = lab(YELLOW, "BOTTOMLEFT", 12), lab(BLUE, "BOTTOMLEFT", 0)
     local zero = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); zero:SetPoint("BOTTOMRIGHT", g, "BOTTOMLEFT", -4, 0); zero:SetText("0")
     local cw = GRAPH_W / F.REPORT_HOURS
     f.bars, f.dots, f.lines, f.hours, f.hits = {}, {}, {}, {}, {}
@@ -2094,9 +2100,19 @@ function F.PaintReport()
     f.total:SetText(string.format("Last 24 h: %d sold, %d back unsold, profit %s%s - on the AH now: %s", tot.s, tot.u,
         tot.g < 0 and "-" or "", money(math.abs(tot.g)), tot.since and money(tot.ah) or "-")
         .. ((not tot.since or tot.since > hours[1].t) and "\nThe AH curve starts with the first post since 1.15.0." or ""))   -- fix 803
-    local maxS, maxM = 1, 10000
-    for _, h in ipairs(hours) do maxS = math.max(maxS, h.s); maxM = math.max(maxM, h.ah or 0, h.g) end
-    f.maxS:SetText(tostring(maxS)); f.maxM:SetText(goldShort(maxM))
+    local maxS = 1
+    local rng = { {}, {} }                                  -- fix 811: 1 = on the AH, 2 = profit, each its own range
+    for _, h in ipairs(hours) do
+        maxS = math.max(maxS, h.s)
+        for k, v in ipairs({ h.ah or false, h.g }) do
+            if v then rng[k].lo = math.min(rng[k].lo or v, v); rng[k].hi = math.max(rng[k].hi or v, v) end
+        end
+    end
+    f.maxS:SetText(tostring(maxS))
+    local function signedShort(c) return (c < 0 and "-" or "") .. goldShort(math.abs(c)) end
+    f.maxM:SetText(rng[1].hi and goldShort(rng[1].hi) or ""); f.minM:SetText(rng[1].lo and goldShort(rng[1].lo) or "")
+    f.maxG:SetText(rng[2].hi and signedShort(rng[2].hi) or ""); f.minG:SetText(rng[2].lo and signedShort(rng[2].lo) or "")
+    F.reportRange = rng
     local cw = GRAPH_W / F.REPORT_HOURS
     local px, py = nil, {}
     for i, h in ipairs(hours) do
@@ -2107,7 +2123,9 @@ function F.PaintReport()
         for k, v in ipairs({ h.ah or false, h.g }) do        -- profit under 0 sits on the base line (the tooltip has it)
             local d, ln = f.dots[i][k], f.lines[i][k]
             if v then
-                local y = 1 + (GRAPH_H - 4) * math.max(0, v) / maxM
+                local r = rng[k]                            -- fix 811: the share of its own range (a flat line sits in the middle)
+                local share = (r.hi > r.lo) and (v - r.lo) / (r.hi - r.lo) or 0.5
+                local y = 3 + (GRAPH_H - 8) * share
                 d:ClearAllPoints(); d:SetPoint("CENTER", f.graph, "BOTTOMLEFT", x, y); d:Show()
                 if ln and px and py[k] then ln:SetStartPoint("BOTTOMLEFT", f.graph, px, py[k]); ln:SetEndPoint("BOTTOMLEFT", f.graph, x, y); ln:Show()
                 elseif ln then ln:Hide() end
