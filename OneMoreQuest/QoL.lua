@@ -123,7 +123,11 @@ function Q:SellJunk()
             local mat = info and info.itemID and OMQ.AuctionHelper and OMQ.AuctionHelper.Material and OMQ.AuctionHelper.Material(info.itemID)
             if info and not back and not mat and not isSecret(info.quality) and (info.quality == 0 or ahLow) and not info.hasNoValue then
                 local per = info.hyperlink and sellPrice(info.hyperlink) or 0
+                local flip = OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(info.itemID)   -- fix 800: a done flip
                 C.UseContainerItem(bag, slot)
+                if flip and OMQ.Flip.Vendored then         -- history, stats and the blacklist (decision 791) like the vendor helper
+                    for _ = 1, math.max(1, info.stackCount or 1) do pcall(OMQ.Flip.Vendored, info.itemID, per or 0, info.hyperlink) end
+                end
                 sold = sold + 1
                 total = total + (per or 0) * (info.stackCount or 1)
             end

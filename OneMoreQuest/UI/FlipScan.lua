@@ -362,6 +362,7 @@ function F.Take(e, offers, check)
     r.m = e.m or r.m                                       -- decision 796: the profile that found it
     local j = F.Judge(offers, single(r.m or F.method), r.level, r.vendor)
     local room = F.MAX_HELD and (F.MAX_HELD - F.Held(e.id, r.name)) or nil   -- fix 750
+    if j and not (j.buy and j.buy[1]) then j = nil end         -- fix 800: no offer left, no flip (Paint indexed offers[1])
     if j and room then
         if room <= 0 then j = nil
         else
@@ -2384,7 +2385,8 @@ function F.Paint()
     else
         local st = rowState(nx)
         frame.all:SetText("Buy next" .. (st == "ready - click to buy" and "" or (st and " (searching)" or "")))
-        frame.all.price:SetText(money(nx.offers[1].buyout))
+        local o1 = nx.offers and nx.offers[1]              -- fix 800: a row without offers (error 2853x in the log)
+        frame.all.price:SetText(o1 and o1.buyout and money(o1.buyout) or "")
     end
     if frame.all.SetEnabled then frame.all:SetEnabled(nx ~= nil) end
     F.offset = math.max(0, math.min(F.offset, math.max(0, #list - F.ROWS)))
