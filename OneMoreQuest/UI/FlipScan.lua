@@ -2037,7 +2037,7 @@ function F.PaintReport()
     local f = report
     f.total:SetText(string.format("Last 24 h: %d sold, %d back unsold, profit %s%s - on the AH now: %s", tot.s, tot.u,
         tot.g < 0 and "-" or "", money(math.abs(tot.g)), tot.since and money(tot.ah) or "-")
-        .. (not tot.since or tot.since > hours[1].t and "\nThe AH curve starts with the first post since 1.15.0." or ""))
+        .. ((not tot.since or tot.since > hours[1].t) and "\nThe AH curve starts with the first post since 1.15.0." or ""))   -- fix 803
     local maxS, maxM = 1, 10000
     for _, h in ipairs(hours) do maxS = math.max(maxS, h.s); maxM = math.max(maxM, h.ah or 0, h.g) end
     f.maxS:SetText(tostring(maxS)); f.maxM:SetText(goldShort(maxM))
