@@ -896,12 +896,15 @@ end
 -- the result mail of a flip auction (AH.ScanMail via AH.Result); true when the helper's own unsold rule must not count it
 -- decision 762 (MadDadVibe): every sale and every unsold return with its exact time (the mail's arrival), for the Time view
 F.TIMES_KEEP = 5000
-function F.NoteTime(id, sold, gain, at)
+function F.NoteTime(id, sold, gain, at, got)
     local d = db()
     d.times = d.times or {}
     local l = d.times
-    l[#l + 1] = { t = math.floor(tonumber(at) or stamp()), s = sold and 1 or 0, g = math.floor(tonumber(gain) or 0), id = id }
+    -- decision 802: m = the gold of the sale mail (the sales volume of the 24 h report)
+    l[#l + 1] = { t = math.floor(tonumber(at) or stamp()), s = sold and 1 or 0, g = math.floor(tonumber(gain) or 0), id = id,
+                  m = sold and math.floor(tonumber(got) or 0) or nil }
     while #l > F.TIMES_KEEP do table.remove(l, 1) end
+    if F.PaintReport then pcall(F.PaintReport) end
 end
 function F.Result(id, sold, got, name, at)
     local x = db().owned[id]
@@ -911,7 +914,7 @@ function F.Result(id, sold, got, name, at)
         got = tonumber(got) or 0
         if x.dep and got > x.dep then got = got - x.dep end   -- decision 732: the mail gives the deposit back, not earned
         x.dep = nil
-        F.NoteTime(id, true, got - paid, at)               -- decision 762
+        F.NoteTime(id, true, got - paid, at, got)          -- decision 762; 802: the volume
         F.Note(id, "s", got, name)
         F.Stat(id, "s", got, name, paid)                   -- decision 743
         F.Release(id, name)                                -- fix 750
@@ -984,12 +987,30 @@ function F.Vendored(id, price, link)
     x.n = (x.n or 1) - 1
     if x.n <= 0 then db().owned[id] = nil end
 end
+-- decision 802: every flip auction posted (time, item, price, hours) for the "on the AH" curve of the 24 h report
+F.POSTLOG_DAYS = 4
+function F.LogPost(id, price, hours)
+    local d = db()
+    d.postLog = d.postLog or {}
+    local l, t = d.postLog, stamp()
+    l[#l + 1] = { t = t, id = id, p = math.floor(tonumber(price) or 0), h = tonumber(hours) or 2 }
+    while l[1] and (#l > 3000 or t - (l[1].t or 0) > F.POSTLOG_DAYS * 86400) do table.remove(l, 1) end
+    if F.PaintReport then pcall(F.PaintReport) end
+end
+function F.Unposted(id)                                     -- the post did not happen (auction helper: "click again")
+    local l = db().postLog
+    for i = #(l or {}), 1, -1 do
+        if l[i].id == id and stamp() - (l[i].t or 0) <= 300 then table.remove(l, i); return true end
+    end
+    return false
+end
 function F.Posted(id, deposit, price)
     local x = db().owned[id]
     if x then
         x.posts, x.t, x.dep = (x.posts or 0) + 1, stamp(), tonumber(deposit) or 0
         x.durs = x.durs or {}                               -- decision 761: how long each auction runs, oldest first
         x.durs[#x.durs + 1] = F.PostHours()
+        F.LogPost(id, price, x.durs[#x.durs])               -- decision 802: what stands in the AH, per hour
         F.Verdict(id, "posted", string.format("posted%s for %d h", type(price) == "number" and (" at " .. money(price)) or "", x.durs[#x.durs]))
     end
 end
@@ -1510,15 +1531,26 @@ local function statsBuild(panel)
     local y = 4 + F.HEAD_ROWS * 16 + 10
     stats.views = {}
     for i, vw in ipairs(F.STATS_VIEWS) do
-        local b = F._button(stats, 66, 24, vw[2], function()   -- decision 762, fix 777: five buttons
+        local b = F._button(stats, 58, 24, vw[2], function()   -- decision 762, fix 777: five buttons; 802: narrower
             F.statsView = vw[1]
             F.statsOffset = 0
             F.PaintStats()
         end)
-        b:SetPoint("TOPLEFT", 16 + (i - 1) * 70, -y)
+        b:SetPoint("TOPLEFT", 16 + (i - 1) * 62, -y)
         b.view = vw[1]
         stats.views[i] = b
     end
+    -- decision 802: the 24 h report window
+    stats.report = F._button(stats, 44, 24, "24h", function() F.ToggleReport() end)
+    stats.report:SetPoint("TOPLEFT", 16 + #F.STATS_VIEWS * 62, -y)
+    stats.report.text:SetTextColor(0.4, 0.75, 1)
+    stats.report:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("24 h report")
+        GameTooltip:AddLine("Sales per hour (green bars), sales volume (blue curve), profit, and an hour table", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
     y = y + 32
     -- the column heads
     local function col(parent, x, w, justify, font)
@@ -1814,6 +1846,243 @@ function F.BerlinClock(utc)
     local b = date("!*t", utc + (summer and 7200 or 3600))
     return b.hour, b.min, b.wday                           -- decision 762: the weekday too (1 = Sunday)
 end
+----------------------------------------------------------------------
+-- decision 802 (MadDadVibe): the 24 h report, from the "24h" button of the Stats tab. Per hour (Berlin) the flips sold
+-- (green bars, scale on the left), the gold of all my flip auctions on the AH at the end of the hour (blue curve, from the
+-- post log of 1.15.0 on; an auction leaves with its sale / return mail or when its time runs out) and the profit (yellow
+-- curve, both gold on the right); the hour table below. The gold of each sale mail is stored too (m, tooltip). The hours come from the sale mails (decision 762):
+-- a sale at 3 am while offline counts at 3 am once the mail is seen.
+----------------------------------------------------------------------
+F.REPORT_HOURS = 24
+F.REPORT_ROWS = 8
+F.reportOffset = 0
+local GRAPH_W, GRAPH_H = 480, 150
+local BLUE, GREEN, YELLOW = { 0.25, 0.6, 1 }, { 0.2, 0.8, 0.3 }, { 1, 0.82, 0.2 }
+function F.ReportData(nowT)
+    nowT = math.floor(tonumber(nowT) or stamp())
+    local first = (math.floor(nowT / 3600) - (F.REPORT_HOURS - 1)) * 3600
+    local hours, tot = {}, { s = 0, u = 0, m = 0, g = 0, nom = 0 }
+    for i = 1, F.REPORT_HOURS do
+        local t = first + (i - 1) * 3600
+        hours[i] = { t = t, hour = (F.BerlinClock(t)), s = 0, u = 0, m = 0, g = 0, nom = 0, items = {} }
+    end
+    for _, e in ipairs(db().times or {}) do
+        local t = tonumber(e.t)
+        local h = t and t >= first and hours[math.floor((t - first) / 3600) + 1]
+        if h then
+            h.g = h.g + (tonumber(e.g) or 0)
+            if e.s == 1 then
+                h.s = h.s + 1
+                if e.m then h.m = h.m + e.m else h.nom = h.nom + 1 end
+                if e.id then h.items[e.id] = (h.items[e.id] or 0) + 1 end
+            else h.u = h.u + 1 end
+        end
+    end
+    for _, h in ipairs(hours) do for _, k in ipairs({ "s", "u", "m", "g", "nom" }) do tot[k] = tot[k] + h[k] end end
+    -- on the AH at the end of each hour (now for the current one): posted before, not sold / back / run out yet
+    local posts = {}
+    for _, p in ipairs(db().postLog or {}) do posts[#posts + 1] = { t = p.t, id = p.id, p = p.p or 0, e = (p.t or 0) + (p.h or 2) * 3600 } end
+    table.sort(posts, function(a, b) return a.t < b.t end)
+    local ends = {}
+    for _, e in ipairs(db().times or {}) do
+        if e.id and e.t then ends[e.id] = ends[e.id] or {}; table.insert(ends[e.id], e.t) end
+    end
+    for _, l in pairs(ends) do table.sort(l) end
+    for _, p in ipairs(posts) do                            -- first sale / return mail of the item after the post ends it
+        local l = ends[p.id]
+        for i = 1, #(l or {}) do
+            if l[i] >= p.t then p.e = math.min(p.e, l[i]); table.remove(l, i); break end
+        end
+    end
+    tot.since = posts[1] and posts[1].t or nil
+    for _, h in ipairs(hours) do
+        local at = math.min(h.t + 3600, nowT)
+        if tot.since and at >= tot.since then
+            h.ah = 0
+            for _, p in ipairs(posts) do if p.t <= at and p.e > at then h.ah = h.ah + p.p end end
+        end
+    end
+    tot.ah = hours[#hours].ah or 0
+    return hours, tot
+end
+-- "2x Kabalisten-Umhang", most sold first
+function F.ReportItems(h)
+    local out = {}
+    for id, n in pairs(h.items or {}) do
+        local it = items()[id]
+        local name = it and it.name
+        if not name and C_Item and C_Item.GetItemInfo then name = C_Item.GetItemInfo(id) end
+        out[#out + 1] = { n = n, name = (type(name) == "string" and not isSecret(name)) and name or ("item " .. id) }
+    end
+    table.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.name < b.name end)
+    for i, e in ipairs(out) do out[i] = e.n .. "x " .. e.name end
+    return out
+end
+local function hourText(h) return string.format("%02d:00 - %02d:00", h.hour, (h.hour + 1) % 24) end
+local function goldShort(c) return string.format("%dg", math.floor((tonumber(c) or 0) / 10000 + 0.5)) end
+local report
+local function reportTip(owner, h)
+    if not (h and GameTooltip) then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(hourText(h))
+    GameTooltip:AddLine(string.format("sold %d, back unsold %d", h.s, h.u), 1, 1, 1)
+    GameTooltip:AddLine("on the AH: " .. (h.ah and money(h.ah) or "not known yet (from 1.15.0 on)"), BLUE[1], BLUE[2], BLUE[3])
+    GameTooltip:AddLine("profit " .. (h.g < 0 and "-" or "") .. money(math.abs(h.g)), YELLOW[1], YELLOW[2], YELLOW[3])
+    if h.m > 0 then GameTooltip:AddLine("the sales brought " .. money(h.m), 0.8, 0.8, 0.8) end
+    for _, l in ipairs(F.ReportItems(h)) do GameTooltip:AddLine(l, GREEN[1], GREEN[2], GREEN[3]) end
+    GameTooltip:Show()
+end
+local function reportBuild()
+    local ok, f = pcall(CreateFrame, "Frame", "OneMoreQuestFlipReport", UIParent, "BasicFrameTemplateWithInset")
+    if not ok or not f then return end
+    report = f
+    f:SetSize(GRAPH_W + 80, 300 + F.REPORT_ROWS * 18)
+    f:SetPoint("CENTER", 0, 40)
+    f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
+    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStop", f.StopMovingOrSizing)
+    f:SetFrameStrata("HIGH")
+    local title = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    title:SetPoint("TOP", 0, -5)
+    title:SetText("One More Quest - flips, last 24 hours")
+    f.total = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.total:SetPoint("TOPLEFT", 16, -32); f.total:SetWidth(GRAPH_W + 48); f.total:SetJustifyH("LEFT")
+    -- the legend
+    local function legend(x, c, text)
+        local sw = f:CreateTexture(nil, "ARTWORK"); sw:SetSize(10, 10); sw:SetPoint("TOPLEFT", x, -50)
+        sw:SetColorTexture(c[1], c[2], c[3], 1)
+        local l = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); l:SetPoint("LEFT", sw, "RIGHT", 4, 0); l:SetText(text)
+    end
+    legend(16, GREEN, "sales (left)"); legend(120, BLUE, "on the AH, gold (right)"); legend(270, YELLOW, "profit, gold (right)")
+    -- the graph
+    local g = CreateFrame("Frame", nil, f)
+    g:SetSize(GRAPH_W, GRAPH_H)
+    g:SetPoint("TOPLEFT", 40, -70)
+    f.graph = g
+    local bg = g:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.07, 0.075, 0.09, 1)
+    for i = 1, 3 do                                            -- light lines at 1/4, 1/2, 3/4
+        local l = g:CreateTexture(nil, "BORDER"); l:SetSize(GRAPH_W, 1); l:SetPoint("BOTTOMLEFT", 0, GRAPH_H * i / 4)
+        l:SetColorTexture(1, 1, 1, 0.06)
+    end
+    local base = g:CreateTexture(nil, "ARTWORK"); base:SetSize(GRAPH_W, 1); base:SetPoint("BOTTOMLEFT", 0, 0); base:SetColorTexture(0.6, 0.6, 0.6, 1)
+    f.maxS = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); f.maxS:SetPoint("TOPRIGHT", g, "TOPLEFT", -4, 0)
+    f.maxS:SetTextColor(GREEN[1], GREEN[2], GREEN[3])
+    f.maxM = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); f.maxM:SetPoint("TOPLEFT", g, "TOPRIGHT", 4, 0)
+    f.maxM:SetTextColor(BLUE[1], BLUE[2], BLUE[3])
+    local zero = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"); zero:SetPoint("BOTTOMRIGHT", g, "BOTTOMLEFT", -4, 0); zero:SetText("0")
+    local cw = GRAPH_W / F.REPORT_HOURS
+    f.bars, f.dots, f.lines, f.hours, f.hits = {}, {}, {}, {}, {}
+    for i = 1, F.REPORT_HOURS do
+        local b = g:CreateTexture(nil, "ARTWORK"); b:SetWidth(cw - 6); b:SetPoint("BOTTOMLEFT", (i - 1) * cw + 3, 1)
+        b:SetColorTexture(GREEN[1], GREEN[2], GREEN[3], 0.85)
+        f.bars[i] = b
+        f.dots[i], f.lines[i] = {}, {}
+        for k, c in ipairs({ BLUE, YELLOW }) do             -- 1 = on the AH, 2 = profit
+            local d = g:CreateTexture(nil, "OVERLAY"); d:SetSize(5, 5); d:SetColorTexture(c[1], c[2], c[3], 1)
+            f.dots[i][k] = d
+            if i > 1 and g.CreateLine then
+                local ok2, ln = pcall(g.CreateLine, g, nil, "OVERLAY")
+                if ok2 and type(ln) == "table" then ln:SetThickness(2); ln:SetColorTexture(c[1], c[2], c[3], 1); f.lines[i][k] = ln end
+            end
+        end
+        local hl = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        hl:SetPoint("TOP", g, "BOTTOMLEFT", (i - 0.5) * cw, -3)
+        f.hours[i] = hl
+        local hit = CreateFrame("Frame", nil, g)                -- hover: what sold in that hour
+        hit:SetSize(cw, GRAPH_H); hit:SetPoint("BOTTOMLEFT", (i - 1) * cw, 0)
+        hit:EnableMouse(true)
+        hit.hl = hit:CreateTexture(nil, "HIGHLIGHT"); hit.hl:SetAllPoints(); hit.hl:SetColorTexture(1, 1, 1, 0.07)
+        hit:SetScript("OnEnter", function(self) reportTip(self, self.data) end)
+        hit:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        f.hits[i] = hit
+    end
+    -- the hour table, newest first
+    local y = 70 + GRAPH_H + 26
+    local function col(parent, x, w, justify, font)
+        local t = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
+        t:SetPoint("TOPLEFT", x, -3); t:SetWidth(w); t:SetJustifyH(justify)
+        return t
+    end
+    local COLX = { { "hour", 18, 110, "LEFT" }, { "s", 140, 60, "RIGHT" }, { "u", 210, 60, "RIGHT" }, { "ah", 280, 120, "RIGHT" }, { "g", 410, 120, "RIGHT" } }
+    local hd = CreateFrame("Frame", nil, f); hd:SetPoint("TOPLEFT", 0, -y); hd:SetSize(GRAPH_W + 80, 18)
+    local heads = { hour = "hour", s = "sold", u = "back", ah = "on the AH", g = "profit" }
+    for _, c in ipairs(COLX) do col(hd, c[2], c[3], c[4], "GameFontDisableSmall"):SetText(heads[c[1]]) end
+    y = y + 18
+    f.rows = {}
+    for i = 1, F.REPORT_ROWS do
+        local r = CreateFrame("Frame", nil, f)
+        r:SetPoint("TOPLEFT", 0, -(y + (i - 1) * 18)); r:SetSize(GRAPH_W + 80, 18)
+        r:EnableMouse(true)
+        r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetPoint("TOPLEFT", 14, 0); r.bg:SetSize(GRAPH_W + 52, 17)
+        r.bg:SetColorTexture(0.11, 0.122, 0.153, 1)
+        for _, c in ipairs(COLX) do r[c[1]] = col(r, c[2], c[3], c[4]) end
+        r:SetScript("OnEnter", function(self) reportTip(self, self.data) end)
+        r:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        f.rows[i] = r
+    end
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel", function(_, d)
+        F.reportOffset = math.max(0, math.min(F.REPORT_HOURS - F.REPORT_ROWS, F.reportOffset - d))
+        F.PaintReport()
+    end)
+    local hint = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    hint:SetPoint("BOTTOMLEFT", 16, 12)
+    hint:SetText("Hover an hour: what sold.   Mouse wheel: scroll the hours.   Times from the sale mails.")
+    if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestFlipReport") end
+    f:Hide()                                                -- a new frame is shown: the toggle opens it
+end
+function F.PaintReport()
+    if not (report and report:IsShown()) then return 0 end
+    local hours, tot = F.ReportData()
+    local f = report
+    f.total:SetText(string.format("Last 24 h: %d sold, %d back unsold, profit %s%s - on the AH now: %s", tot.s, tot.u,
+        tot.g < 0 and "-" or "", money(math.abs(tot.g)), tot.since and money(tot.ah) or "-")
+        .. (not tot.since or tot.since > hours[1].t and "\nThe AH curve starts with the first post since 1.15.0." or ""))
+    local maxS, maxM = 1, 10000
+    for _, h in ipairs(hours) do maxS = math.max(maxS, h.s); maxM = math.max(maxM, h.ah or 0, h.g) end
+    f.maxS:SetText(tostring(maxS)); f.maxM:SetText(goldShort(maxM))
+    local cw = GRAPH_W / F.REPORT_HOURS
+    local px, py = nil, {}
+    for i, h in ipairs(hours) do
+        local bh = h.s > 0 and math.max(2, (GRAPH_H - 4) * h.s / maxS) or 0
+        f.bars[i]:SetHeight(math.max(0.01, bh))
+        if bh > 0 then f.bars[i]:Show() else f.bars[i]:Hide() end
+        local x = (i - 0.5) * cw
+        for k, v in ipairs({ h.ah or false, h.g }) do        -- profit under 0 sits on the base line (the tooltip has it)
+            local d, ln = f.dots[i][k], f.lines[i][k]
+            if v then
+                local y = 1 + (GRAPH_H - 4) * math.max(0, v) / maxM
+                d:ClearAllPoints(); d:SetPoint("CENTER", f.graph, "BOTTOMLEFT", x, y); d:Show()
+                if ln and px and py[k] then ln:SetStartPoint("BOTTOMLEFT", f.graph, px, py[k]); ln:SetEndPoint("BOTTOMLEFT", f.graph, x, y); ln:Show()
+                elseif ln then ln:Hide() end
+                py[k] = y
+            else
+                d:Hide(); if ln then ln:Hide() end; py[k] = nil
+            end
+        end
+        px = x
+        f.hours[i]:SetText((i % 3 == 0 or i == F.REPORT_HOURS) and string.format("%02d", h.hour) or "")
+        f.hits[i].data = h
+    end
+    F.reportOffset = math.max(0, math.min(F.reportOffset, F.REPORT_HOURS - F.REPORT_ROWS))
+    for i, r in ipairs(f.rows) do
+        local h = hours[F.REPORT_HOURS + 1 - (F.reportOffset + i)]
+        r.data = h
+        if h then
+            r.hour:SetText(hourText(h)); r.s:SetText(h.s); r.u:SetText(h.u)
+            r.ah:SetText(h.ah and money(h.ah) or "-")
+            r.g:SetText((h.g < 0 and "-" or "") .. money(math.abs(h.g)))
+            r:Show()
+        else r:Hide() end
+    end
+    return tot.s
+end
+function F.ToggleReport()
+    if not report then reportBuild() end
+    if not report then return end
+    if report:IsShown() then report:Hide() else F.reportOffset = 0; report:Show(); F.PaintReport() end
+end
+F._report = function() return report end
 F.DAY_HOURS, F.NIGHT_HOURS = 2, 8                         -- fix 759: both can be chosen in the options
 function F.PostHours(utc)
     local h, m = F.BerlinClock(utc)

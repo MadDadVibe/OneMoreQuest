@@ -984,6 +984,7 @@ local function postCheck()
         for _, e in ipairs(entries) do if e.key == p.key then e.posted = nil end end
         p.entry.posted = nil
         uncount(p.entry)
+        if p.entry.flip and OMQ.Flip and OMQ.Flip.Unposted then OMQ.Flip.Unposted(p.itemID) end   -- decision 802
         OMQ:Print("auction helper: " .. (p.entry.name or "the item") .. " was not posted - click again")
     end
 end
