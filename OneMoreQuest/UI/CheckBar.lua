@@ -35,6 +35,8 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Gold" },
     { id = "prof", label = "Profession Check", tip = "Click: what each crafting profession costs to skill to 75, 150, 225 and 300, with the auction prices",   -- decision 535
       icon = MEDIA .. "Icon_Profession" },
+    { id = "ench", label = "Enchant Check", tip = "Click: every enchantment with the price of its materials, and a button that puts them on the shopping list",   -- decision 815
+      icon = MEDIA .. "Icon_Enchant" },
     { id = "progress", label = "Progress Check", tip = "Click: your milestone timeline, from level 1 to 60",   -- decision 184
       icon = MEDIA .. "Icon_Progress" },
     { id = "duel", label = "Dad Duel", tip = "Click: challenge the dads in your group - 5 rounds with the foes of your journey",   -- from level 15
@@ -118,6 +120,8 @@ local function click(item)
         if OMQ.GoldCheck then OMQ.GoldCheck:Toggle() end
     elseif item.id == "prof" then
         if OMQ.ProfCheck then OMQ.ProfCheck:Toggle() end
+    elseif item.id == "ench" then
+        if OMQ.EnchantCheck then OMQ.EnchantCheck:Toggle() end
     elseif item.id == "progress" then
         if OMQ.Milestones then OMQ.Milestones:Toggle() end
     elseif item.id == "rhythm" then
