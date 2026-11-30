@@ -1337,8 +1337,6 @@ function F.Rows()
     local t = F.Totals()
     local w = F.Worth()                                   -- decision 782
     return {
-        { "Current worth by vendor", money(w.vendor), "vendor" },
-        { "Current worth by AH", money(w.ah), "ah" },
         { "Bought", string.format("%d for %s", t.b, money(t.spent)) },
         { "Sold", string.format("%d for %s", t.s, money(t.got)) },
         { "Profit", signed(t.profit) .. " (paid " .. money(t.cost) .. ")" },   -- fix 758; fix 766: what the sold ones cost
@@ -1346,6 +1344,7 @@ function F.Rows()
             local sale, after = F.Margin(t)
             return { "Average margin", pct(sale) .. " per sale (" .. pct(after) .. " after losses)", "margin" }
         end)(),
+        { "Avg. time to sale", F.SaleTimeText(), "saletime" },                 -- decision 813
         { "Came back unsold", tostring(t.u) },
         { "To the vendor / disenchanted", t.v .. " / " .. t.d },   -- decision 745
         { "Lost to vendor / disenchant", money(math.max(0, t.lost)) .. (t.lost < 0 and (" (" .. signed(-t.lost) .. ")") or "") },
@@ -1353,6 +1352,35 @@ function F.Rows()
         { "Still out (bags / AH)", string.format("%s (%d pieces)", money(t.open), t.openN) },
         { "Still out at the vendor", money(t.openVendor) },
     }
+end
+-- decision 814 (MadDadVibe): four big numbers with icons on top of the Stats tab (where the other tabs have buttons):
+-- worth by AH, worth by vendor, my auctions, profit today (since midnight, Berlin); the hover says what each is
+F.TILES = {
+    { key = "ah", icon = "Interface\\Minimap\\Tracking\\Auctioneer" },
+    { key = "vendor", icon = "Interface\\GossipFrame\\VendorGossipIcon" },
+    { key = "auctions", icon = "Interface\\Icons\\INV_Misc_Note_01" },
+    { key = "today", icon = "Interface\\Icons\\INV_Misc_Coin_01" },
+}
+function F.ProfitToday(nowT)
+    nowT = tonumber(nowT) or stamp()
+    local h, m = F.BerlinClock(nowT)
+    local start = nowT - (h or 0) * 3600 - (m or 0) * 60 - (nowT % 60)
+    local g, n = 0, 0
+    for _, e in ipairs(db().times or {}) do
+        if (tonumber(e.t) or 0) >= start then g = g + (tonumber(e.g) or 0); if e.s == 1 then n = n + 1 end end
+    end
+    return g, n, start
+end
+local function goldText(c)
+    c = tonumber(c) or 0
+    local gold = math.floor(math.abs(c) / 10000)
+    local txt = gold >= 1 and (gold .. "g") or (math.floor(math.abs(c) / 100) % 100 .. "s")
+    return (c < 0 and "-" or "") .. txt
+end
+function F.TileValues()
+    local w = F.Worth()
+    local g = F.ProfitToday()
+    return { ah = goldText(w.ah), vendor = goldText(w.vendor), auctions = tostring(w.ahN or 0), today = (g > 0 and "+" or "") .. goldText(g) }, g
 end
 function F.History()
     local out = { "item flips:" }
@@ -1498,7 +1526,7 @@ end
 -- or armor type (bought, sold, back, vendor, gold). It replaces the history window of decision 732.
 ----------------------------------------------------------------------
 F.STATS_ROWS = 10
-F.HEAD_ROWS = 12          -- decision 782: two worth rows on top; 792: the margin row
+F.HEAD_ROWS = 11          -- decision 782; 792: the margin row; 813: the time to sale; 814: the worth rows are tiles now
 F.statsOffset = 0
 local stats
 local SGOLD = { 0.89, 0.71, 0.29 }
@@ -1506,6 +1534,28 @@ local COLS = { { "b", 112 }, { "s", 150 }, { "u", 188 }, { "v", 226 } }   -- fix
 local function statsBuild(panel)
     stats = CreateFrame("Frame", "OneMoreQuestFlipStats", panel or UIParent)
     if panel and panel.box and stats.SetFrameLevel then stats:SetFrameLevel(panel.box:GetFrameLevel() + 2) end
+    stats.tiles = {}                                         -- decision 814: above the stats, in the box's top strip
+    for i, t in ipairs(F.TILES) do
+        local b = CreateFrame("Frame", nil, stats)
+        b:SetSize(84, 34); b:SetPoint("BOTTOMLEFT", stats, "TOPLEFT", 16 + (i - 1) * 88, 4)
+        b:EnableMouse(true)
+        b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.165, 0.141, 0.086, 0.6)
+        b.icon = b:CreateTexture(nil, "ARTWORK"); b.icon:SetSize(24, 24); b.icon:SetPoint("LEFT", 4, 0); b.icon:SetTexture(t.icon)
+        b.value = b:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"); b.value:SetPoint("LEFT", b.icon, "RIGHT", 4, 0)
+        b.value:SetJustifyH("LEFT"); b.value:SetWidth(52)
+        if b.value.SetWordWrap then b.value:SetWordWrap(false) end
+        b.key = t.key
+        b:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            for n, line in ipairs(F.WorthTip(self.key)) do
+                if n == 1 then GameTooltip:AddLine(line) else GameTooltip:AddLine(line, 1, 1, 1, true) end
+            end
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        stats.tiles[i] = b
+    end
     stats.head = {}
     for i = 1, F.HEAD_ROWS do
         local l = stats:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1604,6 +1654,13 @@ local function statsBuild(panel)
 end
 function F.PaintStats()
     if not (stats and stats:IsShown()) then return 0 end
+    local vals, today = F.TileValues()                      -- decision 814
+    for _, b in ipairs(stats.tiles or {}) do
+        b.value:SetText(vals[b.key] or "")
+        if b.key == "today" then
+            if today < 0 then b.value:SetTextColor(1, 0.3, 0.3) elseif today > 0 then b.value:SetTextColor(0.3, 1, 0.4) else b.value:SetTextColor(0.93, 0.93, 0.95) end
+        else b.value:SetTextColor(SGOLD[1], SGOLD[2], SGOLD[3]) end
+    end
     for i, h in ipairs(F.Rows()) do
         local hd = stats.head[i]
         if hd then hd.l:SetText(h[1]); hd.v:SetText(h[2]); hd.hot.kind = h[3] end
@@ -1901,21 +1958,51 @@ function F.PostEnds()
     for _, p in ipairs(db().postLog or {}) do
         local e = (p.t or 0) + (p.h or 2) * 3600
         if p.x then e = math.min(e, p.x) end
-        posts[#posts + 1] = { t = p.t or 0, id = p.id, p = p.p or 0, e = e, c = p.c, src = p }
+        posts[#posts + 1] = { t = p.t or 0, id = p.id, p = p.p or 0, e = e, c = p.c, h = p.h or 2, src = p }
     end
     table.sort(posts, function(a, b) return a.t < b.t end)
     local ends = {}
     for _, e in ipairs(db().times or {}) do
-        if e.id and e.t then ends[e.id] = ends[e.id] or {}; table.insert(ends[e.id], e.t) end
+        if e.id and e.t then ends[e.id] = ends[e.id] or {}; table.insert(ends[e.id], { t = e.t, s = e.s }) end
     end
-    for _, l in pairs(ends) do table.sort(l) end
+    for _, l in pairs(ends) do table.sort(l, function(a, b) return a.t < b.t end) end
     for _, p in ipairs(posts) do
         local l = ends[p.id]
         for i = 1, #(l or {}) do
-            if l[i] >= p.t then p.e = math.min(p.e, l[i]); table.remove(l, i); break end
+            if l[i].t >= p.t then
+                p.e = math.min(p.e, l[i].t)
+                if l[i].s == 1 then p.sold = l[i].t - p.t end   -- decision 813: how long it stood until it sold
+                table.remove(l, i); break
+            end
         end
     end
     return posts
+end
+-- decision 813 (MadDadVibe): the average time from the post to the sale, per auction length (2 h / 8 h), from the post
+-- log (1.15.0 on) and the sale mails; auctions taken over from the AH (seed) have no known post time and do not count
+function F.SaleTimes()
+    local by = {}
+    for _, p in ipairs(F.PostEnds()) do
+        if p.sold and p.sold >= 0 and not (p.src and p.src.seed) then
+            local h = math.floor((p.h or 2) + 0.5)
+            by[h] = by[h] or { h = h, n = 0, sum = 0 }
+            by[h].n, by[h].sum = by[h].n + 1, by[h].sum + p.sold
+        end
+    end
+    local out = {}
+    for _, g in pairs(by) do g.avg = g.sum / g.n; out[#out + 1] = g end
+    table.sort(out, function(a, b) return a.h < b.h end)
+    return out
+end
+function F.Minutes(sec)
+    local m = math.floor((tonumber(sec) or 0) / 60 + 0.5)
+    if m < 60 then return m .. " min" end
+    return string.format("%d h %02d min", math.floor(m / 60), m % 60)
+end
+function F.SaleTimeText()
+    local parts = {}
+    for _, g in ipairs(F.SaleTimes()) do parts[#parts + 1] = string.format("%d h: %s", g.h, F.Minutes(g.avg)) end
+    return #parts > 0 and table.concat(parts, "  ·  ") or "- (counts from 1.15.0 on)"
 end
 -- fix 806 (MadDadVibe): the auctions the AH shows me (F.SnapOwned) bring the post log in sync - one it misses is added
 -- with its price and time left (posted before 1.15.0 or by hand), one it no longer shows ends now
@@ -3187,6 +3274,22 @@ local function clock(t)
     return string.format("%02d:%02d", h or 0, m or 0)
 end
 function F.WorthTip(kind)
+    if kind == "auctions" then                              -- decision 814
+        local w = F.Worth()
+        return { "My flip auctions", string.format("%d on the AH (seen at the last visit), listed for %s", w.ahN or 0, money(w.ahList or 0)) }
+    elseif kind == "today" then
+        local g, n = F.ProfitToday()
+        return { "Profit today", string.format("%s%s since midnight: %d sold, minus the deposits of what came back", g < 0 and "-" or "", money(math.abs(g)), n) }
+    end
+    if kind == "saletime" then                              -- decision 813
+        local out = { "Average time to sale" }
+        for _, g in ipairs(F.SaleTimes()) do
+            out[#out + 1] = string.format("%d h auctions: %s on average (%d sold)", g.h, F.Minutes(g.avg), g.n)
+        end
+        if #out == 1 then out[#out + 1] = "no sale with a known post time yet" end
+        out[#out + 1] = "From the post to the sale mail; counts the flips posted since 1.15.0."
+        return out
+    end
     if kind == "margin" then                                -- decision 792
         local t = F.Totals()
         local sale, after, sp, sc = F.Margin(t)
@@ -3196,7 +3299,7 @@ function F.WorthTip(kind)
                  "Weighted by the price paid: a dear item counts more than a cheap one." }
     end
     local w = F.Worth()
-    local out = { kind == "ah" and "Current worth by AH" or "Current worth by vendor",
+    local out = { (kind == "ah" and "Current worth by AH: " or "Current worth by vendor: ") .. money(kind == "ah" and w.ah or w.vendor),   -- 814: the tile shows it
                   "Gold in the bags: " .. money(w.gold),
                   string.format("Arriving: %s (mailbox %s, seen %s; sold on the AH %s)", money(w.arriving), money(w.mail), clock(w.mailAt), money(w.sold)) }
     if kind == "ah" then
