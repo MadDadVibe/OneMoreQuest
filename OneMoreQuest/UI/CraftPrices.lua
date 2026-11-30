@@ -293,6 +293,11 @@ local function finish(ok, why, partial)
                partial = partial and true or nil, searches = math.min(scan.qi, #scan.queue), capped = scan.capped,
                cats = scan.cats, log = scan.log, form = "game" }
     if OMQDB then OMQDB.priceScanLast = P.last end
+    -- decision 819: the prices this scan saw go into the day values of the price history (shown only)
+    if (ok or (partial and n > 0)) and OMQ.PriceHistory and OMQ.PriceHistory.Record then
+        local okH, err = pcall(OMQ.PriceHistory.Record, scan.items, scan.seen)
+        if not okH and OMQ.Error then OMQ:Error("price history", err) end
+    end
     scan = nil
     local H = helper()
     if (ok or partial) and H and H.Evaluate then pcall(H.Evaluate) end
@@ -1001,7 +1006,11 @@ function P.TooltipLines(id, count, shift)
     local C = P.COLORS
     local rows = {}
     if sell then rows[#rows + 1] = { "Vendor:", stackText(sell, count), C.vendor, sell } end
-    if a then rows[#rows + 1] = { "Auction:", stackText(a, count), C.auction, a } end
+    if a then
+        local H = OMQ.PriceHistory                       -- decision 819: growth of the last week behind the price
+        local g = H and H.GrowthText and H.GrowthText(id) or ""
+        rows[#rows + 1] = { "Auction:", stackText(a, count) .. g, C.auction, a }
+    end
     if deText then rows[#rows + 1] = { "Disenchant:", deText, C.disenchant, deValue }; if D then D.last = id end end
     if paidIn then rows[#rows + 1] = { "Buy in:", money(paidIn), C.buy } end   -- fix 742: never the "best" one
     if flipNow then rows[#rows + 1] = { "Flip:", flipNow, C.buy } end
