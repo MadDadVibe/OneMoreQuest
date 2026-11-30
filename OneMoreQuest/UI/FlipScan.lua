@@ -1864,7 +1864,7 @@ function F.ReportData(nowT)
     local hours, tot = {}, { s = 0, u = 0, m = 0, g = 0, nom = 0 }
     for i = 1, F.REPORT_HOURS do
         local t = first + (i - 1) * 3600
-        hours[i] = { t = t, hour = (F.BerlinClock(t)), s = 0, u = 0, m = 0, g = 0, nom = 0, items = {} }
+        hours[i] = { t = t, hour = (F.BerlinClock(t)), s = 0, u = 0, m = 0, g = 0, nom = 0, dep = 0, items = {} }
     end
     for _, e in ipairs(db().times or {}) do
         local t = tonumber(e.t)
@@ -1875,10 +1875,11 @@ function F.ReportData(nowT)
                 h.s = h.s + 1
                 if e.m then h.m = h.m + e.m else h.nom = h.nom + 1 end
                 if e.id then h.items[e.id] = (h.items[e.id] or 0) + 1 end
-            else h.u = h.u + 1 end
+            else h.u = h.u + 1; h.dep = h.dep + math.max(0, -(tonumber(e.g) or 0)) end   -- fix 805: the lost deposits
         end
     end
-    for _, h in ipairs(hours) do for _, k in ipairs({ "s", "u", "m", "g", "nom" }) do tot[k] = tot[k] + h[k] end end
+    tot.dep = 0
+    for _, h in ipairs(hours) do for _, k in ipairs({ "s", "u", "m", "g", "nom", "dep" }) do tot[k] = tot[k] + h[k] end end
     -- on the AH at the end of each hour (now for the current one): posted before, not sold / back / run out yet
     local posts = {}
     for _, p in ipairs(db().postLog or {}) do posts[#posts + 1] = { t = p.t, id = p.id, p = p.p or 0, e = (p.t or 0) + (p.h or 2) * 3600 } end
@@ -1927,9 +1928,11 @@ local function reportTip(owner, h)
     GameTooltip:AddLine(hourText(h))
     GameTooltip:AddLine(string.format("sold %d, back unsold %d", h.s, h.u), 1, 1, 1)
     GameTooltip:AddLine("on the AH: " .. (h.ah and money(h.ah) or "not known yet (from 1.15.0 on)"), BLUE[1], BLUE[2], BLUE[3])
-    GameTooltip:AddLine("profit " .. (h.g < 0 and "-" or "") .. money(math.abs(h.g)), YELLOW[1], YELLOW[2], YELLOW[3])
+    if h.g < 0 then GameTooltip:AddLine("profit -" .. money(-h.g), 1, 0.25, 0.25)   -- fix 805: a loss in red
+    else GameTooltip:AddLine("profit " .. money(h.g), YELLOW[1], YELLOW[2], YELLOW[3]) end
     if h.m > 0 then GameTooltip:AddLine("the sales brought " .. money(h.m), 0.8, 0.8, 0.8) end
     for _, l in ipairs(F.ReportItems(h)) do GameTooltip:AddLine(l, GREEN[1], GREEN[2], GREEN[3]) end
+    if h.dep > 0 then GameTooltip:AddLine(money(h.dep) .. " for relist", 1, 0.25, 0.25) end   -- fix 805: where a minus comes from
     GameTooltip:Show()
 end
 local function reportBuild()
@@ -2081,6 +2084,7 @@ function F.PaintReport()
             r.hour:SetText(hourText(h)); r.s:SetText(h.s); r.u:SetText(h.u)
             r.ah:SetText(h.ah and money(h.ah) or "-")
             r.g:SetText((h.g < 0 and "-" or "") .. money(math.abs(h.g)))
+            if h.g < 0 then r.g:SetTextColor(1, 0.25, 0.25) else r.g:SetTextColor(1, 1, 1) end   -- fix 805
             r:Show()
         else r:Hide() end
     end
