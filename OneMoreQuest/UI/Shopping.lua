@@ -115,7 +115,9 @@ function S.Select(k)
     rawStore().sel[me()] = l and idOf(l) or k
     if AH() and AH().Refresh then AH().Refresh(); AH().Pump() end
 end
--- a new list: { key, title, source, items = { { itemID, n, plan, vendor } } }; a list with the same key is replaced.
+-- a new list: { key, title, source, items = { { itemID, n, plan, vendor, with, each } } }; a list with the same key is
+-- replaced. with/each (decision 799): the item is only bought as far as the list's item `with` is bought, `each` pieces
+-- per bought piece of it (the bundle of a trading company crate waits for its crates).
 -- The newest stands first and is chosen.
 function S.Add(list)
     local st = rawStore()
@@ -123,7 +125,8 @@ function S.Add(list)
     if i then table.remove(st.all, i) end
     local items = {}
     for _, it in ipairs(list.items or {}) do
-        items[#items + 1] = { itemID = it.itemID, n = it.n, plan = it.plan, vendor = it.vendor, bought = 0 }
+        items[#items + 1] = { itemID = it.itemID, n = it.n, plan = it.plan, vendor = it.vendor, bought = 0,
+                              with = it.with, each = it.with and (it.each or 1) or nil }
     end
     local l = { key = list.key, title = list.title, source = list.source, at = clock(), items = items }
     stamp(l)
@@ -219,6 +222,15 @@ local function rowFor(id)
     end
     return r
 end
+-- how many of an item may be bought in all: n, or for a coupled item only as many as its partner allows (decision 799)
+function S.Allowed(l, it)
+    if not (it and it.with) then return it and it.n or 0 end
+    local got = 0
+    for _, x in ipairs(l and l.items or {}) do
+        if x ~= it and x.itemID == it.with then got = got + (x.bought or 0) end
+    end
+    return math.min(it.n, got * (it.each or 1))
+end
 function S.Rows()
     for i = #rows, 1, -1 do rows[i] = nil end
     local l = S.Selected()
@@ -227,7 +239,7 @@ function S.Rows()
         if not it.vendor then
             local r = rowFor(it.itemID)
             r.item = it
-            r.need = math.max(0, it.n - (it.bought or 0))
+            r.need = math.max(0, S.Allowed(l, it) - (it.bought or 0))
             rows[#rows + 1] = r
         end
     end
@@ -465,6 +477,7 @@ local function rowText(line, it, r)
     local buying = B()._buying()
     local right
     if full then right = "|cff9fdc8aBought|r"
+    elseif it.with and (r.need or 0) <= 0 then right = "|cffb0b0b0Waits for its crate|r"
     elseif buying and buying.row == r then right = "Buying..."
     elseif r.state == "price" then right = "..."
     elseif r.state == "none" then right = "not on sale"

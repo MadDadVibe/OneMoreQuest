@@ -231,34 +231,61 @@ function TR.Plan()
     return p
 end
 
--- the plan as a shopping list for the Shopping tab
-function TR.ShoppingList(p)
-    p = p or TR.Plan()
-    local items, at = {}, {}
-    local function add(id, n, plan)
-        if n <= 0 then return end
-        local it = at[id]
-        if not it then it = { itemID = id, n = 0, plan = plan }; at[id] = it; items[#items + 1] = it end
-        it.n = it.n + n
-    end
-    for _, f in ipairs(p.fills) do
-        add(f.opt.id, f.n, f.opt.cratePrice)
-        add(f.opt.item, f.n * f.opt.n, f.opt.bundlePrice / f.opt.n)
-    end
-    if p.empty then add(p.empty.id, p.empty.n, p.empty.price) end
-    if p.writ then add(p.writ.id, p.writ.n, p.writ.price) end
+-- the plan as two shopping lists for the Shopping tab (decision 799):
+--   1. "Rep: Favor" - the crates to fill and their bundles (a bundle is only bought as far as its crates are bought,
+--      Shopping with/each) and the writs below Friendly;
+--   2. "Rep: empty crates for receipts" - empty crates, only as many as receipts are in the bags or can be bought with
+--      the Favor I have now (a Forged Delivery Receipt costs 15 Favor; the crates stay EMPTY).
+TR.KEY_EMPTY = "traderep:empty"
+local function sorted(items)
     table.sort(items, function(a, b)
         local va, vb = (a.plan or 0) * a.n, (b.plan or 0) * b.n
         if va ~= vb then return va > vb end
         return a.itemID < b.itemID
     end)
-    return { key = TR.KEY, title = "Rep: " .. p.goal[2], source = "traderep", items = items }
+    return items
+end
+-- empty crates worth buying now: receipts in the bags + receipts the Favor buys, at most the plan's receipts
+function TR.EmptyNow(p)
+    if not p.empty then return 0 end
+    local held = count(D().RECEIPT)
+    local afford = math.floor(TR.Favor() / D().RECEIPT_FAVOR)
+    return math.min(p.empty.n + held, held + afford)
+end
+function TR.ShoppingList(p)
+    p = p or TR.Plan()
+    local items, at = {}, {}
+    local function add(id, n, plan, with, each)
+        if n <= 0 then return end
+        local k = id .. ":" .. tostring(with)
+        local it = at[k]
+        if not it then it = { itemID = id, n = 0, plan = plan, with = with, each = each }; at[k] = it; items[#items + 1] = it end
+        it.n = it.n + n
+    end
+    for _, f in ipairs(p.fills) do
+        add(f.opt.id, f.n, f.opt.cratePrice)
+        add(f.opt.item, f.n * f.opt.n, f.opt.bundlePrice / f.opt.n, f.opt.id, f.opt.n)
+    end
+    if p.writ then add(p.writ.id, p.writ.n, p.writ.price) end
+    local empty = {}
+    local n = TR.EmptyNow(p)
+    if n > 0 then empty[1] = { itemID = p.empty.id, n = n, plan = p.empty.price } end
+    return { key = TR.KEY, title = "Rep: Favor (" .. p.goal[2] .. ")", source = "traderep", items = sorted(items) },
+           { key = TR.KEY_EMPTY, title = "Rep: empty crates for receipts", source = "traderep", items = empty }
 end
 function TR.MakeList()
-    local l = TR.ShoppingList()
-    if #l.items == 0 then TR.note = "Nothing to buy - the goal is reached or nothing is priced yet"; return nil end
-    local made = S().Add(l)
+    local p = TR.Plan()
+    local l, e = TR.ShoppingList(p)
+    if #l.items == 0 and #e.items == 0 then TR.note = "Nothing to buy - the goal is reached or nothing is priced yet"; return nil end
     TR.note = nil
+    -- the empty crates first, so the Favor list is the chosen one
+    if #e.items > 0 then S().Add(e)
+    elseif p.empty then
+        if S().Has(TR.KEY_EMPTY) then S().Delete(TR.KEY_EMPTY) end
+        TR.note = "Empty crates for receipts: buy Forged Delivery Receipts with your Favor first, then click again"
+        if OMQ.Print then OMQ:Print(TR.note) end
+    end
+    local made = #l.items > 0 and S().Add(l) or S().Find(TR.KEY_EMPTY)
     if AH() and AH().SetView then AH().SetView("shop") end
     return made
 end
