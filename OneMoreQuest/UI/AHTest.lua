@@ -274,6 +274,7 @@ end
 
 function T.Start(c, s)
     if run then return false, "a test search is running" end
+    if OMQ.Prices and OMQ.Prices.Neutral and OMQ.Prices.Neutral() then return false, OMQ.Prices.NEUTRAL_TEXT end   -- fix 808
     local h = H()
     if not (h and h.open) then return false, "open the auction house first" end
     local api = A()

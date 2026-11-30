@@ -678,6 +678,7 @@ function F.Start(method, keep)
     if method then F.method = method end
     if run then return false, "already searching" end
     if not F.METHODS[F.method or ""] then return false, "choose a method first" end
+    if OMQ.Prices and OMQ.Prices.Neutral and OMQ.Prices.Neutral() then return false, OMQ.Prices.NEUTRAL_TEXT end   -- fix 808
     local h = H()
     if not (h and h.open) then return false, "open the auction house first (with the auction helper on)" end
     local api = A()

@@ -74,6 +74,28 @@ local function vendorStore()
     return OMQDB.vendorPrices
 end
 
+-- fix 808 (MadDadVibe): the neutral auction houses (Booty Bay, Gadgetzan, Everlook) have other prices; there no scan,
+-- no item flip search and no price is stored, so the prices of my faction's house stay as they are
+P.NEUTRAL_MAPS = { [1434] = true, [1446] = true, [1452] = true }   -- Stranglethorn Vale, Tanaris, Winterspring
+P.NEUTRAL_NAMES = { "booty bay", "beutebucht", "gadgetzan", "everlook", "ewige warte" }
+P.NEUTRAL_TEXT = "neutral auction house - no scan here, the prices of your faction's house stay"
+function P.NeutralPlace()
+    local M = C_Map
+    if M and M.GetBestMapForUnit then
+        local ok, id = pcall(M.GetBestMapForUnit, "player")
+        if ok and type(id) == "number" and not isSecret(id) and P.NEUTRAL_MAPS[id] then return true end
+    end
+    for _, f in ipairs({ GetSubZoneText, GetZoneText, GetMinimapZoneText }) do
+        local ok, t = pcall(f or function() end)
+        if ok and type(t) == "string" and not isSecret(t) then
+            t = t:lower()
+            for _, n in ipairs(P.NEUTRAL_NAMES) do if t:find(n, 1, true) then return true end end
+        end
+    end
+    return false
+end
+P.neutral = false                                    -- set when the auction house opens
+function P.Neutral() return P.neutral == true end
 function P.AutoOn() return not (OMQ.db and OMQ.db.options and OMQ.db.options.priceScan == false) end
 
 -- the lowest auction price of one piece (copper), its quantity on offer, and the time of the scan
@@ -90,6 +112,7 @@ function P.Live(itemID, maxAge)
 end
 -- every live answer of the auction house corrects the stored price of a commodity (decision 427)
 function P.Learn(itemID, unit, qty)
+    if P.neutral then return end                     -- fix 808
     if not itemID or isSecret(itemID) or isSecret(unit) or type(unit) ~= "number" or unit <= 0 then return end
     local items = store().items
     local old = items[itemID]
@@ -703,6 +726,7 @@ P._onItems = onItems
 
 function P.Start(manual)
     if scan then return false, "a scan is running" end
+    if P.neutral then return false, P.NEUTRAL_TEXT end   -- fix 808
     if OMQ.PriceProbe and OMQ.PriceProbe.Running() then return false, "the probe is running" end   -- fix 587
     if OMQ.AHTest and OMQ.AHTest.Running() then return false, "the test window is searching" end   -- decision 597
     if OMQ.Flip and OMQ.Flip.Running() then return false, "the item flip search is running" end   -- decisions 710, 721
@@ -1066,7 +1090,8 @@ ev:SetScript("OnEvent", function(_, event, a1)
                 end)
             end
         elseif event == "AUCTION_HOUSE_SHOW" then
-            if P.AutoOn() and C_Timer and C_Timer.After then
+            P.neutral = P.NeutralPlace()                 -- fix 808
+            if P.AutoOn() and not P.neutral and C_Timer and C_Timer.After then
                 C_Timer.After(P.START_DELAY, function()
                     local at = P.ScannedAt()
                     if scan then return end
@@ -1081,6 +1106,7 @@ ev:SetScript("OnEvent", function(_, event, a1)
                 end)
             end
         elseif event == "AUCTION_HOUSE_CLOSED" then
+            P.neutral = false                            -- fix 808
             sessionAt = nil
             if scan then finish(false, "the window closed") end
         end
