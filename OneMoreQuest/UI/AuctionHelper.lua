@@ -1068,6 +1068,7 @@ AH.WHEEL_KEY = "MOUSEWHEELDOWN"
 local wheelBtn, wheelOn = nil, false
 function AH.WheelTarget()
     if not (AH.open and panel and panel:IsShown()) then return nil end
+    if OMQ.WheelTrade and OMQ.WheelTrade.On() then return nil end      -- the wheel test owns the wheel (decision 807)
     if AH.view == "fbuy" and AH.helper == "flip" then return "flip" end
     if AH.view == "sell" and AH.Mode() == "fast" then return "post" end
     return nil
