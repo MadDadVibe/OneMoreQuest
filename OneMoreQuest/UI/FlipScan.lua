@@ -55,7 +55,7 @@ F.METHODS = {
     b50 = { nth = 2, ratio = 2, single = true, label = "lvl 50-59", minLevel = 50, maxLevel = 59 },
     plate = { nth = 2, ratio = 2, single = true, special = true, label = "plate 40-42", minLevel = 40, maxLevel = 42,
               only = { c = 4, s = 4 } },
-    -- decision 760 (MadDadVibe): "Dual Spec" - levels 38-40, Champion / Defender / Healer always looked for, Knight on plate from 38
+    -- decision 760 (MadDadVibe): "Dual Spec" - levels 38-40, Defender always looked for (fix 801: Champion and Healer out), Knight on plate from 38
     dual = { nth = 2, ratio = 2, single = true, dual = true, special = true, label = "Dual Spec", minLevel = 38, maxLevel = 40 },
     -- fix 755 (MadDadVibe): "Snacks" - the same rules, but only offers close to the vendor price (F.SnackLimit), no gold cap
     snackLow = { nth = 2, ratio = 2, single = true, snack = true, special = true, label = "Snacks Low Level", minLevel = 7, maxLevel = 30 },
@@ -112,7 +112,7 @@ F.SUFFIXES = {
 -- fix 739 (MadDadVibe): Hierophant no longer looked for; Knight only on plate armor of required level 40 and up
 F.OFF = { hierophant = true, channeler = true, champion = true, defender = true, healer = true }   -- fix 740: Channeler out too; 759
 F.KNIGHT_PLATE = 40       -- false: Knight everywhere
-F.DUAL_SUFFIX = { champion = true, defender = true, healer = true }   -- decision 760: always on in the Dual Spec profile
+F.DUAL_SUFFIX = { defender = true }   -- decision 760: always on in the Dual Spec profile; fix 801 (MadDadVibe): Healer and Champion out, they do not sell
 F.DUAL_KNIGHT = 38        -- decision 760: Knight on plate from level 38 in Dual Spec
 F.KNIGHT_MAIL = { 10, 39 } -- fix 741 (MadDadVibe): Knight also on mail ("Schwere Ruestung") of required level 10-39
 function F.KnightFits(c, sc, level)
