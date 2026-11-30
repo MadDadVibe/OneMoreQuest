@@ -1374,6 +1374,22 @@ function F.ProfitToday(nowT)
     end
     return g, n, start
 end
+-- fix 824 (MadDadVibe): what makes up the profit today - sales (mail gold), what the sold flips cost, lost relist deposits;
+-- sales from before 1.15.0 have no mail gold (only their profit)
+function F.TodayParts(nowT)
+    local _, _, start = F.ProfitToday(nowT)
+    local r = { sales = 0, cost = 0, dep = 0, ns = 0, nu = 0, old = 0, no = 0 }
+    for _, e in ipairs(db().times or {}) do
+        if (tonumber(e.t) or 0) >= start then
+            local g = tonumber(e.g) or 0
+            if e.s == 1 then
+                r.ns = r.ns + 1
+                if e.m then r.sales = r.sales + e.m; r.cost = r.cost + (e.m - g) else r.old = r.old + g; r.no = r.no + 1 end
+            else r.nu = r.nu + 1; r.dep = r.dep - g end
+        end
+    end
+    return r
+end
 local function goldText(c)
     c = tonumber(c) or 0
     local gold = math.floor(math.abs(c) / 10000)
@@ -3366,8 +3382,16 @@ function F.WorthTip(kind)
         local w = F.Worth()
         return { "My flip auctions", string.format("%d on the AH (seen at the last visit), listed for %s", w.ahN or 0, money(w.ahList or 0)) }
     elseif kind == "today" then
-        local g, n = F.ProfitToday()
-        return { "Profit today", string.format("%s%s since midnight: %d sold, minus the deposits of what came back", g < 0 and "-" or "", money(math.abs(g)), n) }
+        local g = F.ProfitToday()
+        local r = F.TodayParts()
+        local function sg(c) return (c < 0 and "-" or "") .. money(math.abs(c)) end
+        local out = { "Profit today (since midnight)",
+            string.format("|cff4dff66Sales: %s (%d sold)|r", money(r.sales), r.ns - r.no),
+            string.format("|cffff5050Cost of the sold flips: -%s|r", money(r.cost)),
+            string.format("|cffff5050Deposits for relist: -%s (%d back)|r", money(r.dep), r.nu) }
+        if r.no > 0 then out[#out + 1] = string.format("Profit of %d sales from before 1.15.0: %s", r.no, sg(r.old)) end
+        out[#out + 1] = string.format("= Profit: %s", sg(g))
+        return out
     end
     if kind == "saletime" then                              -- decision 813
         local out = { "Average time to sale" }
