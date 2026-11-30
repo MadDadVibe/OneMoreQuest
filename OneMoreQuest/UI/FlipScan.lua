@@ -2350,7 +2350,9 @@ local function build(parent)
     hint:SetJustifyH("LEFT")
     hint:SetText("|cfff2d27aMouse wheel down anywhere: Buy next.|r Left click: buy, Shift + left click: show in the AH, right click: dismiss for good")
     f.hint = hint
-    f:SetScript("OnHide", function() F.loop, F.loopAt = nil, nil; if run then F.Cancel() end; if frame.drop then frame.drop:Hide() end end)   -- 794: the loop too
+    -- fix 798 (MadDadVibe): the search loop keeps running while another tab of the flip helper is open; a plain
+    -- search still stops when the Buy tab is left
+    f:SetScript("OnHide", function() if frame.drop then frame.drop:Hide() end; if not F.loop and run then F.Cancel() end end)
 end
 
 function F.Paint()

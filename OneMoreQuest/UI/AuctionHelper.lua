@@ -1400,6 +1400,7 @@ AH.FLIP_VIEWS = { sell = true, fbuy = true, fblack = true, fstats = true }
 local function flipOn() return OMQ.Flip and OMQ.Flip.Enabled and OMQ.Flip.Enabled() or false end
 function AH.SwitchHelper(which, keepView)
     which = (which == "flip" and flipOn()) and "flip" or "ah"
+    if which == "ah" and OMQ.Flip and OMQ.Flip.loop and OMQ.Flip.StopLoop then OMQ.Flip.StopLoop() end   -- fix 798: back to the auction helper ends the search loop
     AH.helper = which
     if OMQ.Flip and OMQ.Flip.SaveHelper then OMQ.Flip.SaveHelper(which) end
     if not keepView then AH.view = "sell" end
