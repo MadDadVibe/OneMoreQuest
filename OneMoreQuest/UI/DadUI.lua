@@ -378,6 +378,7 @@ function D:Apply()
     for _, c in ipairs(P.chat) do setChatSize(c[1], c[2]) end
     D:RaiseCameraMax()
     if D:ZoomOut() then st.zoomed = D.ZOOM end
+    st.bar5 = true                                       -- the preset itself leaves bar 5 off (decision 816)
     st.applied = true
     st.appliedVersion = P.version
     OMQ:Print("Dad UI is on. Your old UI is saved; Options > Interface (or /omq dadui restore) brings it back.")
@@ -469,9 +470,73 @@ function D:CameraLogin()
     if D:ZoomOut() then st.zoomed = D.ZOOM end
 end
 
+----------------------------------------------------------------------
+-- Action bar 5 (decision 816): the Dad UI no longer shows it. A character that got the Dad UI
+-- before switches it off once at login, but only while nothing lies on it (slots 37-48,
+-- MultiBarLeft). The setting is only written (like the preset at apply); OMQ never shows or hides
+-- a bar frame itself (bar taint), so the bar goes away with the next login or reload.
+----------------------------------------------------------------------
+D.BAR5_FROM, D.BAR5_TO = 37, 48
+
+local function hasAction(slot)
+    local ok, has = pcall(HasAction, slot)
+    if not ok or isSecret(has) then return nil end
+    return has and true or false
+end
+
+-- true: bar 5 holds nothing; false: something lies there; nil: the bars are not readable (yet)
+function D:Bar5Empty()
+    if not HasAction then return nil end
+    local any = false
+    for slot = 1, 120 do
+        local h = hasAction(slot)
+        if h == nil then return nil end
+        if h then
+            if slot >= D.BAR5_FROM and slot <= D.BAR5_TO then return false end
+            any = true
+        end
+    end
+    if not any then return nil end                       -- nothing anywhere: the bars are not loaded yet
+    return true
+end
+
+local function bar5Shown()
+    if GetActionBarToggles then
+        local ok, _, _, _, b5 = pcall(GetActionBarToggles)
+        if ok and not isSecret(b5) then return b5 and true or false end
+    end
+    local ok, v = pcall(GetCVar, "enableMultiActionBars")
+    v = ok and not isSecret(v) and tonumber(v)
+    if not v then return nil end
+    return math.floor(v / 8) % 2 == 1
+end
+
+local function bar5Off()
+    local ok, v = pcall(GetCVar, "enableMultiActionBars")
+    v = ok and not isSecret(v) and tonumber(v)
+    if not v then return false end
+    if math.floor(v / 8) % 2 == 1 then v = v - 8 end
+    return (pcall(SetCVar, "enableMultiActionBars", tostring(v)))
+end
+
+function D:Bar5Login()
+    local st = state()
+    if not st.applied or st.bar5 then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    local shown = bar5Shown()
+    if shown == nil then return end
+    if shown then
+        local empty = D:Bar5Empty()
+        if empty == nil then return end                  -- try again next login
+        if empty and not bar5Off() then return end
+    end
+    st.bar5 = true                                       -- checked once: a filled bar 5 stays as it is
+end
+
 OMQ:On("READY", function()
     D:RaiseCameraMax()
-    if C_Timer and C_Timer.After then C_Timer.After(3, function() D:CameraLogin() end) else D:CameraLogin() end
+    local function later() D:CameraLogin(); D:Bar5Login() end
+    if C_Timer and C_Timer.After then C_Timer.After(3, later) else later() end
 end)
 
 ----------------------------------------------------------------------
