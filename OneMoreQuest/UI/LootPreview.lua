@@ -44,8 +44,9 @@ end
 
 -- the score of an item against my gear: the best slot it can go into (for rings and trinkets the
 -- weaker one is replaced, an empty slot counts the full value); a two-hander replaces both hands
--- the gain and the slot of that gain (the upgrade card puts the item there, decision 432)
-function LP.GainAt(link, equipLoc, class, role, wornOf)
+-- the gain and the slot of that gain (the upgrade card puts the item there, decision 432); level: whose level
+-- hit and crit are weighted for (default mine, decision 826)
+function LP.GainAt(link, equipLoc, class, role, wornOf, level)
     local S = SC()
     local slots = OMQ.Compare and OMQ.Compare.SLOTS and OMQ.Compare.SLOTS[equipLoc or ""]
     if not (S and slots) then return nil end
@@ -56,7 +57,7 @@ function LP.GainAt(link, equipLoc, class, role, wornOf)
     -- two-hander against both hands, no off-hand next to a two-hander (decision 285)
     local best, at
     for _, slot in ipairs(slots) do
-        local d = S.HandDelta(link, equipLoc, wornOf(slot), wornOf(16), wornOf(17), class, role)
+        local d = S.HandDelta(link, equipLoc, wornOf(slot), wornOf(16), wornOf(17), class, role, level)
         if d and (not best or d > best) then best, at = d, slot end
     end
     -- a one-hander for a dad who fights with two weapons (a weapon in the off hand) may replace the off-hand one too (decision 402)
@@ -64,13 +65,13 @@ function LP.GainAt(link, equipLoc, class, role, wornOf)
         local oh = wornOf(17)
         local ohLoc = type(oh) == "string" and select(4, instant(oh))
         if ohLoc == "INVTYPE_WEAPON" or ohLoc == "INVTYPE_WEAPONOFFHAND" then
-            local d = S.Delta(link, oh, class, role)
+            local d = S.Delta(link, oh, class, role, level)
             if d and (not best or d > best) then best, at = d, 17 end
         end
     end
     return best, at
 end
-function LP.Gain(link, equipLoc, class, role, wornOf) return (LP.GainAt(link, equipLoc, class, role, wornOf)) end
+function LP.Gain(link, equipLoc, class, role, wornOf, level) return (LP.GainAt(link, equipLoc, class, role, wornOf, level)) end
 
 -- the best upgrades: list of { id, link, gain, equipLoc, minLevel, quality, icon }, and how many
 -- items are still loading
@@ -91,7 +92,7 @@ function LP.Best(key, n, class, level, role, wornOf)
             elseif not isSecret(link) then
                 local ok = S.CanUse(link, class, math.max(level, minLevel or 0))
                 if ok then
-                    local g = LP.Gain(link, equipLoc, class, role, wornOf)
+                    local g = LP.Gain(link, equipLoc, class, role, wornOf, level)
                     if g and g > 0 then
                         list[#list + 1] = { id = it.id, link = link, gain = g, equipLoc = equipLoc, minLevel = minLevel or 0,
                                             quality = quality or 1, icon = icon, ilvl = ilvl or 0, name = name }
@@ -140,7 +141,7 @@ function LP.DadUpgrades(link, equipLoc, minLevel)
     for _, d in ipairs(C.Dads()) do
         if d.gear and d.class and S.CanUse(link, d.class, math.max(d.level or 1, minLevel or 0)) then
             local worn = function(slot) return d.gear[slot] or nil end
-            local g = LP.Gain(link, equipLoc, d.class, d.role or "damage", worn)
+            local g = LP.Gain(link, equipLoc, d.class, d.role or "damage", worn, d.level)
             if g and g > 0 then out[#out + 1] = { name = d.name, gain = g } end
         end
     end
@@ -169,7 +170,7 @@ function LP.ItemEntries(ids, class, level, role, wornOf)
             if not (gear and S) then e.state = "other"
             elseif not S.CanUse(link, class, math.max(level, minLevel or 0)) then e.state = "cannot"
             else
-                e.gain = LP.Gain(link, equipLoc, class, role, wornOf)
+                e.gain = LP.Gain(link, equipLoc, class, role, wornOf, level)
                 e.state = (e.gain and e.gain > 0) and "up" or "no"
             end
             if gear and S then e.dads = LP.DadUpgrades(link, equipLoc, minLevel) end

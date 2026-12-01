@@ -297,8 +297,8 @@ function C.Plan(link)
                         -- next to a two-hander an off-hand cannot be used: no score (decision 285)
                         e.lines[#e.lines + 1] = { d.name .. " wields a two-hander - no off-hand", 0.6, 0.63, 0.68 }
                     elseif sc and sc.WeightsOf(d.class, d.role) then
-                        e.score = sc.HandDelta and sc.HandDelta(link, equipLoc, worn, d.gear[16], d.gear[17], d.class, d.role)
-                            or sc.Delta(link, worn, d.class, d.role)
+                        e.score = sc.HandDelta and sc.HandDelta(link, equipLoc, worn, d.gear[16], d.gear[17], d.class, d.role, d.level)
+                            or sc.Delta(link, worn, d.class, d.role, d.level)
                         -- the score is in the item tooltip itself (decision 213), not in the dad's column
                         e.lines[#e.lines + 1] = { "Score for " .. d.name .. ": " .. sc.Format(e.score), 1, 1, 1, score = true }
                     else

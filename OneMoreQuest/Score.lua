@@ -12,9 +12,11 @@
 --     and German, so both clients work.
 --
 -- The weights are leveling values from the classic stat conversions (e.g. 1 strength = 2 attack
--- power for warriors, 14 attack power = 1 weapon DPS, 1% hit or crit worth 10 to 12 main stat
--- points). WoW Forever has one critical strike stat for melee and spells. They are a starting
--- point and can be tuned here.
+-- power for warriors, 14 attack power = 1 weapon DPS). WoW Forever has one critical strike stat for
+-- melee and spells. Hit and crit (1 = 1 %) depend on the level (decision 826): 1 % of little damage
+-- is little, so they come from SC.HITCRIT per level bracket, taken from the WoW Forever stat weights
+-- of RXPGuides (Speedrun profiles, converted to our main stat); hit is never worth less than crit.
+-- The values in SC.WEIGHTS are the level 50-60 ones.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -63,56 +65,107 @@ SC.ROLE_HINT = {
 local W = {}
 SC.WEIGHTS = W
 W.WARRIOR = {
-    damage = { STR = 1, AGI = 0.8, STA = 0.4, AP = 0.5, HIT = 10, CRIT = 12, HASTE = 8, DPS_M = 7, DPS_R = 0.5,
+    damage = { STR = 1, AGI = 0.8, STA = 0.4, AP = 0.5, HIT = 5.6, CRIT = 5.1, HASTE = 8, DPS_M = 7, DPS_R = 0.5,
                      ARMOR = 0.02, DEF = 0.3, DODGE = 4, PARRY = 4, BLOCK = 2, BLOCKVAL = 0.1, SPI = 0.05 },
     tank   = { STA = 1, STR = 0.6, AGI = 0.7, DEF = 1.5, DODGE = 12, PARRY = 10, BLOCK = 6, BLOCKVAL = 0.4, ARMOR = 0.07,
                HIT = 6, CRIT = 3, AP = 0.2, DPS_M = 2, HASTE = 3 },
 }
 W.PALADIN = {
-    damage = { STR = 1, AGI = 0.6, STA = 0.4, INT = 0.35, SPI = 0.1, AP = 0.5, SP = 0.3, HOLY = 0.25, HIT = 9, CRIT = 10,
+    damage = { STR = 1, AGI = 0.6, STA = 0.4, INT = 0.35, SPI = 0.1, AP = 0.5, SP = 0.3, HOLY = 0.25, HIT = 6.4, CRIT = 6.4,
                HASTE = 6, DPS_M = 7, MP5 = 0.8, ARMOR = 0.02, DEF = 0.2, DODGE = 3, PARRY = 3, BLOCK = 1 },
     heal   = { INT = 1, HEAL = 0.8, SP = 0.8, MP5 = 2, CRIT = 8, SPCRIT = 8, STA = 0.3, SPI = 0.1, HASTE = 4, ARMOR = 0.005 },
     tank   = { STA = 1, STR = 0.5, AGI = 0.6, INT = 0.3, SP = 0.5, HOLY = 0.4, DEF = 1.5, DODGE = 12, PARRY = 10, BLOCK = 6,
                BLOCKVAL = 0.4, ARMOR = 0.07, HIT = 5, CRIT = 3, MP5 = 1, DPS_M = 2 },
 }
 W.HUNTER = {
-    damage = { AGI = 1, RAP = 0.5, AP = 0.1, STR = 0.05, STA = 0.4, INT = 0.3, SPI = 0.05, HIT = 12, CRIT = 10, HASTE = 8,
+    damage = { AGI = 1, RAP = 0.5, AP = 0.1, STR = 0.05, STA = 0.4, INT = 0.3, SPI = 0.05, HIT = 4.2, CRIT = 4.2, HASTE = 8,
                DPS_R = 7, DPS_M = 0.5, MP5 = 0.5, ARMOR = 0.01, DODGE = 2 },
 }
 W.ROGUE = {
-    damage = { AGI = 1, STR = 0.5, AP = 0.5, STA = 0.4, HIT = 12, CRIT = 11, HASTE = 8, DPS_M = 8, DPS_R = 0.3,
+    damage = { AGI = 1, STR = 0.5, AP = 0.5, STA = 0.4, HIT = 6.9, CRIT = 6.3, HASTE = 8, DPS_M = 8, DPS_R = 0.3,
                ARMOR = 0.01, DODGE = 3, PARRY = 2 },
 }
 W.PRIEST = {
-    damage = { SP = 1, SPDMG = 1, SHADOW = 1, INT = 0.4, SPI = 0.4, STA = 0.4, SPHIT = 10, HIT = 0, SPCRIT = 6, CRIT = 6,
+    damage = { SP = 1, SPDMG = 1, SHADOW = 1, INT = 0.4, SPI = 0.4, STA = 0.4, SPHIT = 1.8, HIT = 0, SPCRIT = 1.7, CRIT = 1.7,
                HASTE = 8, MP5 = 1.5, HEAL = 0.1, DPS_R = 2, ARMOR = 0.005 },
     heal   = { HEAL = 1, SP = 1, INT = 0.6, SPI = 0.5, MP5 = 2, SPCRIT = 7, CRIT = 7, STA = 0.3, HASTE = 5, DPS_R = 0.5,
                ARMOR = 0.005 },
 }
 W.MAGE = {
-    damage = { SP = 1, SPDMG = 1, FIRE = 0.7, FROST = 0.7, ARCANE = 0.5, INT = 0.6, SPI = 0.2, STA = 0.4, SPHIT = 12,
-               SPCRIT = 9, CRIT = 9, HASTE = 9, MP5 = 1, DPS_R = 2, ARMOR = 0.005 },
+    damage = { SP = 1, SPDMG = 1, FIRE = 0.7, FROST = 0.7, ARCANE = 0.5, INT = 0.6, SPI = 0.2, STA = 0.4, SPHIT = 6.1,
+               SPCRIT = 5.5, CRIT = 5.5, HASTE = 9, MP5 = 1, DPS_R = 2, ARMOR = 0.005 },
 }
 W.WARLOCK = {
-    damage = { SP = 1, SPDMG = 1, SHADOW = 1, FIRE = 0.5, STA = 0.6, INT = 0.4, SPI = 0.3, SPHIT = 12, SPCRIT = 6,
-               CRIT = 6, HASTE = 9, MP5 = 0.8, DPS_R = 2, ARMOR = 0.005 },
+    damage = { SP = 1, SPDMG = 1, SHADOW = 1, FIRE = 0.5, STA = 0.6, INT = 0.4, SPI = 0.3, SPHIT = 1.8, SPCRIT = 1.7,
+               CRIT = 1.7, HASTE = 9, MP5 = 0.8, DPS_R = 2, ARMOR = 0.005 },
 }
 W.SHAMAN = {
-    damage = { STR = 1, AGI = 0.6, STA = 0.4, INT = 0.35, SPI = 0.05, AP = 0.5, SP = 0.3, NATURE = 0.25, HIT = 9,
-               CRIT = 10, HASTE = 6, DPS_M = 7, MP5 = 0.8, ARMOR = 0.02, BLOCK = 1 },
-    caster = { SP = 1, SPDMG = 1, NATURE = 1, FIRE = 0.6, FROST = 0.4, INT = 0.5, STA = 0.4, SPI = 0.1, SPHIT = 10,
-               SPCRIT = 9, CRIT = 9, HASTE = 8, MP5 = 1.5, ARMOR = 0.005 },
+    damage = { STR = 1, AGI = 0.6, STA = 0.4, INT = 0.35, SPI = 0.05, AP = 0.5, SP = 0.3, NATURE = 0.25, HIT = 6.4,
+               CRIT = 6.4, HASTE = 6, DPS_M = 7, MP5 = 0.8, ARMOR = 0.02, BLOCK = 1 },
+    caster = { SP = 1, SPDMG = 1, NATURE = 1, FIRE = 0.6, FROST = 0.4, INT = 0.5, STA = 0.4, SPI = 0.1, SPHIT = 6.1,
+               SPCRIT = 5.5, CRIT = 5.5, HASTE = 8, MP5 = 1.5, ARMOR = 0.005 },
     heal   = { HEAL = 1, SP = 1, INT = 0.7, SPI = 0.2, MP5 = 2.2, SPCRIT = 7, CRIT = 7, STA = 0.3, HASTE = 5, ARMOR = 0.005 },
 }
 W.DRUID = {
     -- on WoW Forever the weapon counts in cat and bear form (decision 205): weapon DPS like the other melee
-    damage = { STR = 1, AGI = 1, STA = 0.4, AP = 0.5, INT = 0.2, SPI = 0.05, HIT = 9, CRIT = 10, HASTE = 6, ARMOR = 0.02,
+    damage = { STR = 1, AGI = 1, STA = 0.4, AP = 0.5, INT = 0.2, SPI = 0.05, HIT = 4.4, CRIT = 4.0, HASTE = 6, ARMOR = 0.02,
                DODGE = 3, DPS_M = 7 },
     tank   = { STA = 1, AGI = 0.8, STR = 0.5, ARMOR = 0.1, DEF = 1.2, DODGE = 12, AP = 0.2, HIT = 5, CRIT = 3, DPS_M = 7 },
-    caster = { SP = 1, SPDMG = 1, NATURE = 1, ARCANE = 1, INT = 0.5, SPI = 0.3, STA = 0.4, SPHIT = 10, SPCRIT = 8,
-               CRIT = 8, HASTE = 8, MP5 = 1.5, HEAL = 0.1, ARMOR = 0.005 },
+    caster = { SP = 1, SPDMG = 1, NATURE = 1, ARCANE = 1, INT = 0.5, SPI = 0.3, STA = 0.4, SPHIT = 4.5, SPCRIT = 4.1,
+               CRIT = 4.1, HASTE = 8, MP5 = 1.5, HEAL = 0.1, ARMOR = 0.005 },
     heal   = { HEAL = 1, SP = 1, INT = 0.6, SPI = 0.5, MP5 = 2, SPCRIT = 6, CRIT = 6, STA = 0.3, HASTE = 5, ARMOR = 0.005 },
 }
+
+-- hit and crit per level bracket 1-9, 10-19, 20-29, 30-39, 40-49, 50-60 (decision 826), in main stat
+-- points per 1 %; from the WoW Forever stat weights of RXPGuides (Speedrun profiles; mage = frost, fire
+-- and arcane, warlock = affliction and destruction averaged). Healers and tanks have no such profile:
+-- their SC.WEIGHTS value counts at 50-60 and goes down with SC.LEVEL_CURVE (casters for healers, melee for tanks).
+local function br(...) return { ... } end
+SC.HITCRIT = {
+    WARRIOR = { damage = { HIT = br(0.46, 1.7, 2.6, 3.7, 4.6, 5.6), CRIT = br(0.42, 1.5, 2.4, 3.4, 4.2, 5.1) } },
+    ROGUE   = { damage = { HIT = br(0.49, 1.7, 3.0, 4.1, 5.3, 6.9), CRIT = br(0.45, 1.6, 2.7, 3.7, 4.8, 6.3) } },
+    HUNTER  = { damage = { HIT = br(0.34, 1.2, 2.1, 2.6, 3.3, 4.2), CRIT = br(0.33, 1.2, 2.1, 2.6, 3.2, 4.2) } },
+    PALADIN = { damage = { HIT = br(0.29, 1.1, 2.4, 4.3, 5.3, 6.4), CRIT = br(0.29, 1.1, 2.4, 4.3, 5.3, 6.4) } },
+    SHAMAN  = { damage = { HIT = br(0.29, 1.1, 2.4, 4.3, 5.3, 6.4), CRIT = br(0.29, 1.1, 2.4, 4.3, 5.3, 6.4) },
+                caster = { SPHIT = br(0.79, 1.2, 1.9, 3.3, 4.6, 6.1), SPCRIT = br(0.72, 1.1, 1.7, 3.0, 4.2, 5.5) } },
+    DRUID   = { damage = { HIT = br(0.46, 1.7, 2.6, 3.4, 3.5, 4.4), CRIT = br(0.42, 1.5, 2.4, 3.0, 3.2, 4.0) },
+                caster = { SPHIT = br(0.59, 0.92, 1.4, 2.5, 3.4, 4.5), SPCRIT = br(0.54, 0.83, 1.3, 2.3, 3.1, 4.1) } },
+    MAGE    = { damage = { SPHIT = br(0.79, 1.2, 1.9, 3.3, 4.6, 6.1), SPCRIT = br(0.72, 1.1, 1.7, 3.0, 4.2, 5.5) } },
+    PRIEST  = { damage = { SPHIT = br(0.24, 0.37, 0.56, 1.0, 1.4, 1.8), SPCRIT = br(0.21, 0.33, 0.51, 0.91, 1.3, 1.7) } },
+    WARLOCK = { damage = { SPHIT = br(0.24, 0.37, 0.56, 1.0, 1.4, 1.8), SPCRIT = br(0.22, 0.33, 0.51, 0.91, 1.3, 1.7) } },
+}
+-- share of the 50-60 value per bracket, for the roles without their own row
+SC.LEVEL_CURVE = { melee = br(0.08, 0.31, 0.47, 0.66, 0.83, 1), caster = br(0.13, 0.2, 0.31, 0.55, 0.76, 1) }
+SC.HITCRIT_KEYS = { HIT = true, CRIT = true, SPHIT = true, SPCRIT = true }
+
+function SC.Bracket(level)
+    level = tonumber(level)
+    if not level or level < 1 then return 6 end
+    return math.max(1, math.min(6, math.floor(level / 10) + 1))
+end
+
+-- the weight of hit or crit (key) for a class, role and level; nil for any other key
+function SC.LevelWeight(w, k, class, role, level)
+    if not SC.HITCRIT_KEYS[k] then return nil end
+    local b = SC.Bracket(level)
+    local r = SC.RoleOf(class, role)
+    local row = SC.HITCRIT[class or ""] and SC.HITCRIT[class or ""][r or ""]
+    if row then
+        -- casters: one crit stat on WoW Forever, so CRIT counts like spell crit
+        local list = row[k] or (k == "CRIT" and row.SPCRIT)
+        if list then return list[b] end
+        if (row.SPHIT or row.SPCRIT) and not row.HIT then return (w[k] or 0) * SC.LEVEL_CURVE.caster[b] end
+        return (w[k] or 0) * SC.LEVEL_CURVE.melee[b]
+    end
+    local curve = (r == "heal" or r == "caster") and SC.LEVEL_CURVE.caster or SC.LEVEL_CURVE.melee
+    return (w[k] or 0) * curve[b]
+end
+
+-- the level the score is made for: the given one, else my own
+local function levelOr(level)
+    if level then return level end
+    return UnitLevel and tonumber((UnitLevel("player"))) or nil
+end
 
 -- the game's stat keys -> our keys
 SC.API_KEYS = {
@@ -355,26 +408,25 @@ local function ranged(link)
     return equipLoc == "INVTYPE_RANGED" or equipLoc == "INVTYPE_RANGEDRIGHT" or equipLoc == "INVTYPE_THROWN"
 end
 
--- value of one item for a class and role
-function SC.Value(link, class, role)
+-- value of one item for a class and role at a level (default: my level; hit and crit depend on it, decision 826)
+function SC.Value(link, class, role, level)
     if not link then return 0 end
     local w = SC.WeightsOf(class, role)
     if not w then return 0 end
+    level = levelOr(level)
     local total = 0
     for k, v in pairs(SC.Stats(link)) do
         local weight
         if k == "DPS" then weight = ranged(link) and (w.DPS_R or 0) or (w.DPS_M or 0)
-        elseif k == "SPCRIT" then weight = w.SPCRIT or 0
-        elseif k == "SPHIT" then weight = w.SPHIT or 0
-        else weight = w[k] or 0 end
+        else weight = SC.LevelWeight(w, k, class, role, level) or w[k] or 0 end
         total = total + weight * v
     end
     return total
 end
 
 -- the score of link against the worn item: a whole number
-function SC.Delta(link, worn, class, role)
-    local d = SC.Value(link, class, role) - SC.Value(worn, class, role)
+function SC.Delta(link, worn, class, role, level)
+    local d = SC.Value(link, class, role, level) - SC.Value(worn, class, role, level)
     if d >= 0 then return math.floor(d + 0.5) end
     return -math.floor(-d + 0.5)
 end
@@ -390,13 +442,13 @@ function SC.IsTwoHand(link)
     local ok, _, _, _, loc = pcall(f, link)
     return ok and loc == "INVTYPE_2HWEAPON" or false
 end
-function SC.HandDelta(link, equipLoc, worn, mainHand, offHand, class, role)
+function SC.HandDelta(link, equipLoc, worn, mainHand, offHand, class, role, level)
     if SC.OFFHAND[equipLoc or ""] and SC.IsTwoHand(mainHand) then return nil, "twohand" end
     if equipLoc == "INVTYPE_2HWEAPON" then
-        local d = SC.Value(link, class, role) - SC.Value(mainHand, class, role) - SC.Value(offHand, class, role)
+        local d = SC.Value(link, class, role, level) - SC.Value(mainHand, class, role, level) - SC.Value(offHand, class, role, level)
         return d >= 0 and math.floor(d + 0.5) or -math.floor(-d + 0.5)
     end
-    return SC.Delta(link, worn, class, role)
+    return SC.Delta(link, worn, class, role, level)
 end
 
 function SC.Format(d)
