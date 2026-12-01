@@ -259,6 +259,7 @@ function R.ReadFights()
         local id = fightId(f)
         if id and not r.known[id] then
             local fight = r.f[id]
+            local listD = type(f) == "table" and num(f.durationSeconds) and f.durationSeconds > 0 and f.durationSeconds or nil
             if not (fight and fight.at and now - fight.at > R.RECOUNT) then
                 fight = fight or { v = {} }
                 fight.v = fight.v or {}
@@ -271,6 +272,7 @@ function R.ReadFights()
                         if sp then fight.sp[g] = sp; fight.ok[g] = over end
                     end
                     fight.at = fight.at or now
+                    if listD then fight.d = listD end
                     r.f[id] = fight
                     n = n + 1
                 end
@@ -285,7 +287,9 @@ end
 -- Encounters, deaths, pulls, jumps
 ----------------------------------------------------------------------
 local encBefore
+local encAt
 function R.OnEncounterStart()
+    encAt = GetTime()
     encBefore = {}
     for _, f in ipairs(listFights()) do local id = fightId(f); if id then encBefore[id] = true end end
 end
@@ -295,6 +299,7 @@ function R.OnEncounterEnd(...)
     local r = R.Current(true)
     if not r then return end
     if num(success) and success == 0 then r.wipes = (r.wipes or 0) + 1 end
+    if encAt then r.bt = (r.bt or 0) + math.max(0, GetTime() - encAt); encAt = nil end
     if num(success) and success == 1 then
         r.enc = r.enc or {}
         local id = select(1, ...)
@@ -337,6 +342,8 @@ function R.Watch()
         if #fighting == 1 then r.pulls[fighting[1]] = (r.pulls[fighting[1]] or 0) + 1 end
     end
     groupFighting = #fighting > 0
+    -- my own clock of the time in combat (decision 836: the meter may give no fight length)
+    if groupFighting then r.ct = (r.ct or 0) + R.PULL_TICK end
 end
 
 function R.OnJump()
@@ -580,20 +587,30 @@ end
 -- the game's DPS / HPS per fight (amountPerSecond), over several fights weighted by the fight length like the
 -- meter's overall view; a fight without a length counts as one second, without a game value amount / length
 function R.PerSecond(r, g, k, bossOnly)
-    local sum, time = 0, 0
+    -- every fight with numbers has its length: the game's per-second values weighted by length (= meter overall);
+    -- else (decision 836) the amount over my own clock of the time in combat (r.ct, boss fights r.bt)
+    local sum, time, amount, missing = 0, 0, 0, false
     for _, fight in pairs(r.f or {}) do
         if not bossOnly or fight.b then
-            local a = fight.v and fight.v[k] and fight.v[k][g]
-            local ps = fight.ps and fight.ps[k] and fight.ps[k][g]
-            local d = num(fight.d) and fight.d or nil
-            if ps or a then
-                local w = d or 1
-                sum = sum + (ps or (a or 0) / w) * w
+            local any = fight.v and (next(fight.v.dmg or {}) or next(fight.v.heal or {}))
+            if any then
+                local a = fight.v[k] and fight.v[k][g] or 0
+                local ps = fight.ps and fight.ps[k] and fight.ps[k][g]
+                local d = num(fight.d) and fight.d > 0 and fight.d or nil
+                amount = amount + a
+                if d then
+                    sum = sum + ((num(ps) and ps) or a / d) * d
+                    time = time + d
+                else missing = true end
             end
-            if fight.v and (next(fight.v.dmg or {}) or next(fight.v.heal or {})) then time = time + (d or 1) end
         end
     end
-    return time > 0 and math.floor(sum / time + 0.5) or 0
+    if missing or time <= 0 then
+        local own = bossOnly and r.bt or r.ct
+        if not (num(own) and own > 0) then return 0 end
+        return math.floor(amount / own + 0.5)
+    end
+    return math.floor(sum / time + 0.5)
 end
 
 function R.Meter(P, r)
@@ -892,7 +909,10 @@ function R.Probe()
                     if not plain(s.name) then sn = sn + 1 end
                     if not num(s.totalAmount) then sa = sa + 1 end
                 end
-                out[#out + 1] = string.format("  %s: %d sources, %d group members, secret guid %d, name %d, amount %d", t[1], src, known, sg, sn, sa)
+                local aps = 0
+                for _, x in ipairs(session.combatSources) do if num(x.amountPerSecond) then aps = aps + 1 end end
+                out[#out + 1] = string.format("  %s: %d sources, %d group members, secret guid %d, name %d, amount %d, per second %d, length %s/%s", t[1], src, known, sg, sn, sa, aps,
+                    tostring(session.durationSeconds), tostring(type(f) == "table" and f.durationSeconds))
             else
                 out[#out + 1] = "  " .. t[1] .. ": not readable"
             end
@@ -904,6 +924,13 @@ function R.Probe()
         for _, x in pairs(r.f) do fights = fights + 1; if x.b then boss = boss + 1 end end
         out[#out + 1] = string.format("this run: %d fights read (%d boss), %d group fights, %d members, %d wipes", fights, boss, r.fights or 0,
             (function() local k = 0 for _ in pairs(r.m) do k = k + 1 end return k end)(), r.wipes or 0)
+        local withD, withPs = 0, 0
+        for _, x in pairs(r.f) do
+            if num(x.d) then withD = withD + 1 end
+            if x.ps and x.ps.dmg and next(x.ps.dmg) then withPs = withPs + 1 end
+        end
+        out[#out + 1] = string.format("  fight length %d, game per second %d, my combat clock %ds, bosses %ds", withD, withPs,
+            math.floor(r.ct or 0), math.floor(r.bt or 0))
     end
     local s = R.Saved()
     if s then
