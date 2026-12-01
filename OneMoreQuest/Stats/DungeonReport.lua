@@ -630,13 +630,31 @@ function R.ReadOverall(r, runDur)
         local ok, session = pcall(C_DamageMeter.GetCombatSessionFromType, R.OVERALL, k[2])
         if not ok or type(session) ~= "table" or type(session.combatSources) ~= "table" then diag("overall.unreadable"); return nil end
         if not out.dur and num(session.durationSeconds) and session.durationSeconds > 0 then out.dur = session.durationSeconds end
-        local t = {}
+        local t, left = {}, {}
         for _, src in ipairs(session.combatSources) do
-            if type(src) == "table" then
+            if type(src) == "table" and num(src.totalAmount) then
                 local g = sourceGuid(r, src)
-                if g and r.m[g] and num(src.totalAmount) then
-                    t[g] = { a = src.totalAmount, ps = num(src.amountPerSecond) and src.amountPerSecond or nil }
+                local x = { a = src.totalAmount, ps = num(src.amountPerSecond) and src.amountPerSecond or nil, c = src.classFilename }
+                if g and r.m[g] and not t[g] then t[g] = x else left[#left + 1] = x end
+            end
+        end
+        -- GUID and name can be secret (or the group is gone): the class (never secret), with several of one class the
+        -- member whose own fight sum is nearest (decision 838)
+        if #left > 0 then
+            local sums = {}
+            for _, fight in pairs(r.f or {}) do
+                for g, a in pairs(fight.v and fight.v[k[1]] or {}) do sums[g] = (sums[g] or 0) + a end
+            end
+            table.sort(left, function(a, b) return a.a > b.a end)
+            for _, x in ipairs(left) do
+                local best, gap
+                for g, m in pairs(r.m) do
+                    if not t[g] and m.c and m.c == x.c then
+                        local d = math.abs((sums[g] or 0) - x.a)
+                        if not gap or d < gap then best, gap = g, d end
+                    end
                 end
+                if best then t[best] = x; diag("overall.byClass") else diag("overall.unmatched") end
             end
         end
         out[k[1]] = t
@@ -666,20 +684,38 @@ function R.Meter(P, r, o)
     -- the whole run straight from the meter's overall view (decision 837)
     if o then
         for _, k in ipairs({ { "dmg", 1 }, { "heal", 5 } }) do
-            local all = 0
+            local all, complete = 0, true
             for _, x in pairs(o[k[1]] or {}) do all = all + x.a end
+            for g, p in pairs(P) do
+                if (p[k[1]] or 0) > 0 and not (o[k[1]] and o[k[1]][g]) then complete = false end
+            end
             for g, row in pairs(out) do
                 local x = o[k[1]] and o[k[1]][g]
-                local ps = overallPS(x, o.dur)
-                if ps then
-                    row[k[2]] = ps
-                    row[k[2] + 1] = (x and all > 0) and math.floor(x.a / all * 100 + 0.5) or 0
-                end
+                local ps = x and overallPS(x, o.dur)
+                if ps then row[k[2]] = ps end
+                -- the share from the overall view only when every member with numbers is in it
+                if complete and all > 0 then row[k[2] + 1] = x and math.floor(x.a / all * 100 + 0.5) or 0 end
             end
         end
         r.overall = true
     end
     return out
+end
+
+-- lengths and names of all fights of the run from the meter's list (decision 838: fights read before a length
+-- was known, or read after the 30 s, still get it); "(!) <boss>" marks a boss fight
+function R.RefreshList(r)
+    for _, f in ipairs(listFights()) do
+        local id = fightId(f)
+        local fight = id and r.f[id]
+        if fight and type(f) == "table" then
+            if num(f.durationSeconds) and f.durationSeconds > 0 then fight.d = f.durationSeconds end
+            if str(f.name) then
+                fight.nm = f.name
+                if f.name:sub(1, 3) == "(!)" then fight.b = true; fight.enc = fight.enc or f.name:sub(4):gsub("^%s+", "") end
+            end
+        end
+    end
 end
 
 -- the length of the run: entering the dungeon until the clear (or now)
@@ -726,6 +762,7 @@ function R.Build(r, v)
         gold = dads > 0 and extra.gold / dads or 0, yards = dads > 0 and extra.yards / dads or 0, jumps = dads > 0 and extra.jumps / dads or 0 }
     local ctx = { tot = tot, n = n, avg = avg, deaths = deaths, fights = r.fights or 0, bossText = all > 0 and (down .. "/" .. all) or tostring(down) }
     local titles = R.Assign(P, ctx)
+    R.RefreshList(r)
     local meter = R.Meter(P, r, R.ReadOverall(r, R.Duration(r, v)))
     local list = {}
     for g, p in pairs(P) do
@@ -973,6 +1010,22 @@ function R.Probe()
             else
                 out[#out + 1] = "  " .. t[1] .. ": not readable"
             end
+        end
+    end
+    if C_DamageMeter and C_DamageMeter.GetCombatSessionFromType then
+        local ok, session = pcall(C_DamageMeter.GetCombatSessionFromType, R.OVERALL, 0)
+        if ok and type(session) == "table" and type(session.combatSources) == "table" then
+            local n, sg, sn, aps = 0, 0, 0, 0
+            for _, x in ipairs(session.combatSources) do
+                n = n + 1
+                if not str(x.sourceGUID) then sg = sg + 1 end
+                if not str(x.name) then sn = sn + 1 end
+                if num(x.amountPerSecond) then aps = aps + 1 end
+            end
+            out[#out + 1] = string.format("overall: %d sources, no guid %d, no name %d, per second %d, length %s", n, sg, sn, aps,
+                tostring(C_DamageMeter.GetSessionDurationSeconds and call(C_DamageMeter.GetSessionDurationSeconds, R.OVERALL)))
+        else
+            out[#out + 1] = "overall: not readable"
         end
     end
     local r = run()
