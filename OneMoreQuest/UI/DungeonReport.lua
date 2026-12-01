@@ -69,6 +69,12 @@ function U.NameText(p)
     return n
 end
 
+-- role logos of the group finder (UI-LFG-ICON-ROLES), the dad sign = the One More Quest minimap icon (decision 840)
+U.ROLE_TEX = "Interface\\LFGFrame\\UI-LFG-ICON-ROLES"
+U.ROLE_TC = { TANK = { 0, 19 / 64, 22 / 64, 41 / 64 }, HEALER = { 20 / 64, 39 / 64, 1 / 64, 20 / 64 },
+    DAMAGER = { 20 / 64, 39 / 64, 22 / 64, 41 / 64 } }
+U.DAD_ICON = "Interface\\GossipFrame\\AvailableQuestIcon"
+
 -- the header lines of a report
 function U.Header(rep)
     local boss
@@ -169,6 +175,18 @@ local function build()
             v:SetTextColor(1, 1, 1)
             c.rows[k] = { l, v }
         end
+        -- below the coloured column, on the dark screen: the role logo and, for a dad, the One More Quest sign (decision 840)
+        c.role = c:CreateTexture(nil, "ARTWORK")
+        c.role:SetSize(38, 38)
+        c.role:SetPoint("TOP", c, "BOTTOM", 0, -10)
+        c.dad = c:CreateTexture(nil, "ARTWORK")
+        c.dad:SetSize(26, 26)
+        c.dad:SetPoint("TOP", c.role, "BOTTOM", -16, -6)
+        c.dad:SetTexture(U.DAD_ICON)
+        c.dadText = font(c:CreateFontString(nil, "OVERLAY", "GameFontNormal"), BODY_FONT, 13)
+        c.dadText:SetPoint("LEFT", c.dad, "RIGHT", 2, 0)
+        c.dadText:SetText("Dad")
+        c.dadText:SetTextColor(1, 0.82, 0)
         c.facing, c.t = 0, 0
         c:SetScript("OnUpdate", function(self, dt) U.Animate(self, dt or 0) end)
         c:Hide()
@@ -193,6 +211,12 @@ local function fill(c, p, w, h, rep)
     c.title:SetText(OMQ.DungeonReport.TitleText(p.title))
     c.title:SetWidth(w - 16)
     c.pname:SetText(U.NameText(p))
+    local tc = U.ROLE_TC[p.role or ""]
+    if tc then
+        c.role:SetTexture(U.ROLE_TEX); c.role:SetTexCoord(tc[1], tc[2], tc[3], tc[4]); c.role:Show()
+    else c.role:Hide() end
+    c.role.r = tc and p.role or nil
+    if p.dad then c.dad:Show(); c.dadText:Show() else c.dad:Hide(); c.dadText:Hide() end
     local lines = U.MeterLines(p.m)
     for k, row in ipairs(c.rows) do
         local x = lines and lines[k]
@@ -243,7 +267,7 @@ function U.Show(rep)
     if type(sw) ~= "number" or sw <= 0 then sw = 1600 end
     if type(sh) ~= "number" or sh <= 0 then sh = 900 end
     local w = math.min(COL_W, math.floor((sw - 80 - GAP * (n - 1)) / n))
-    local h = math.floor(math.min(sh - 260, w * 2.1))
+    local h = math.floor(math.min(sh - 340, w * 2.1))
     local left = -((w * n + GAP * (n - 1)) / 2)
     for i, c in ipairs(f.cols) do
         local p = rep.p[i]

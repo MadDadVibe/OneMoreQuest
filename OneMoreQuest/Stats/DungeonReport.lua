@@ -439,6 +439,8 @@ function R.Sum(r)
         p.pulls = r.pulls[g] or 0
         local d = r.dad[g]
         if d then p.dad = true; p.gold, p.yards, p.jumps = d.gold, d.yards, d.jumps end
+        -- a dad = a player with One More Quest (his numbers came, he is me, or he greeted the group) (decision 840)
+        if d or g == me() or (OMQ.users and OMQ.users[g]) then p.omq = true end
         local best, bestA = nil, 0
         for id, a in pairs(p.spells) do if a > bestA or (a == bestA and best and id < best) then best, bestA = id, a end end
         p.top, p.topA = best, bestA
@@ -769,7 +771,7 @@ function R.Build(r, v)
     local list = {}
     for g, p in pairs(P) do
         local t = titles[g]
-        list[#list + 1] = { g = g, n = p.n, c = p.c, l = p.l, role = p.role, dad = p.dad, title = t.id, a = t.a, b = t.b, dmg = p.dmg, m = meter[g] }
+        list[#list + 1] = { g = g, n = p.n, c = p.c, l = p.l, role = p.role, dad = p.omq, title = t.id, a = t.a, b = t.b, dmg = p.dmg, m = meter[g] }
     end
     local rank = { TANK = 1, HEALER = 2, DAMAGER = 3 }
     table.sort(list, function(x, y)
@@ -819,7 +821,7 @@ OMQ:RegisterMessage("ET", function(f)
     local inst, i, g, id = tonumber(f[1]), tonumber(f[2]), f[3], f[4]
     if not (inst and i and i >= 1 and i <= 5 and str(g) and str(id) and BY_ID[id]) then return end
     leaderOf(inst).rows[i] = { g = g, title = id, a = f[5] or "", b = f[6] or "", n = f[7] ~= "" and f[7] or "?",
-        c = f[8] ~= "" and f[8] or nil, l = tonumber(f[9]) }
+        c = f[8] ~= "" and f[8] or nil, l = tonumber(f[9]), role = f[10] ~= "" and f[10] or nil, dad = f[11] == "1" or nil }
 end)
 
 -- the meter numbers of a column (decision 835): inst, column, then the nine numbers of R.Meter
@@ -840,7 +842,7 @@ function R.LeaderReport(rep)
     for i = 1, x.head.n do
         local row = x.rows[i]
         if not row then return nil end
-        list[i] = { g = row.g, n = row.n, c = row.c, l = row.l, title = row.title, a = row.a, b = row.b, m = x.meter and x.meter[i] }
+        list[i] = { g = row.g, n = row.n, c = row.c, l = row.l, role = row.role, dad = row.dad, title = row.title, a = row.a, b = row.b, m = x.meter and x.meter[i] }
     end
     return { id = rep.id, vt = rep.vt, nm = rep.nm, s = rep.s, t = rep.t, fights = rep.fights, down = x.head.down,
         all = x.head.all, deaths = x.head.deaths, wipes = x.head.wipes, p = list, synced = true, dur = x.head.dur or rep.dur,
@@ -851,7 +853,7 @@ function R.SendReport(rep)
     if not (OMQ.GetChannel and OMQ:GetChannel()) then return end
     OMQ:Send("EH", rep.id, rep.down, rep.all, rep.deaths, rep.wipes or 0, #rep.p, rep.dur or "")
     for i, p in ipairs(rep.p) do
-        OMQ:Send("ET", rep.id, i, p.g, p.title, (p.a or ""):sub(1, 70), (p.b or ""):sub(1, 50), (p.n or ""):sub(1, 40), p.c or "", p.l or "")
+        OMQ:Send("ET", rep.id, i, p.g, p.title, (p.a or ""):sub(1, 70), (p.b or ""):sub(1, 50), (p.n or ""):sub(1, 40), p.c or "", p.l or "", p.role or "", p.dad and 1 or "")
         if p.m then OMQ:Send("EM", rep.id, i, unpack(p.m)) end
     end
 end
@@ -1064,7 +1066,7 @@ function R.Sample()
         { "wreck", "34% of all damage", "142.8k damage" }, { "kick", "14 interrupts", "" }, { "pull", "first in 9 of 31 fights", "" } }
     local p = {}
     for i, x in ipairs(rows) do
-        p[i] = { g = (i == 1) and g or (g .. "-" .. i), sample = true, n = n, c = str(c) and c or "WARRIOR", role = x[4] or "DAMAGER", title = x[1], a = x[2], b = x[3] }
+        p[i] = { g = (i == 1) and g or (g .. "-" .. i), sample = true, dad = (i <= 2) or nil, n = n, c = str(c) and c or "WARRIOR", role = x[4] or "DAMAGER", title = x[1], a = x[2], b = x[3] }
     end
     return { nm = "Zul'Farrak", down = 8, all = 8, deaths = 0, wipes = 0, s = 3900, t = time(), p = p, sample = true }
 end
