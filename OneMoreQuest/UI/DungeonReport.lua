@@ -70,9 +70,20 @@ function U.NameText(p)
 end
 
 -- role logos of the group finder (UI-LFG-ICON-ROLES), the dad sign = the One More Quest minimap icon (decision 840)
-U.ROLE_TEX = "Interface\\LFGFrame\\UI-LFG-ICON-ROLES"
-U.ROLE_TC = { TANK = { 0, 19 / 64, 22 / 64, 41 / 64 }, HEALER = { 20 / 64, 39 / 64, 1 / 64, 20 / 64 },
-    DAMAGER = { 20 / 64, 39 / 64, 22 / 64, 41 / 64 } }
+-- (fix 841: the old texture sheet has another layout in Forever; plain role symbols as atlases, the large group
+-- finder ones first, else the party frame ones that Forever's own party frames use)
+U.ROLE_ATLAS = { TANK = { "groupfinder-icon-role-large-tank", "roleicon-tiny-tank" },
+    HEALER = { "groupfinder-icon-role-large-heal", "roleicon-tiny-healer" },
+    DAMAGER = { "groupfinder-icon-role-large-dps", "roleicon-tiny-dps" } }
+function U.RoleAtlas(role)
+    local list = U.ROLE_ATLAS[role or ""]
+    if not list then return nil end
+    for _, a in ipairs(list) do
+        local info = C_Texture and C_Texture.GetAtlasInfo and C_Texture.GetAtlasInfo(a)
+        if info then return a end
+    end
+    return list[#list]
+end
 U.DAD_ICON = "Interface\\GossipFrame\\AvailableQuestIcon"
 
 -- the header lines of a report
@@ -177,7 +188,7 @@ local function build()
         end
         -- below the coloured column, on the dark screen: the role logo and, for a dad, the One More Quest sign (decision 840)
         c.role = c:CreateTexture(nil, "ARTWORK")
-        c.role:SetSize(38, 38)
+        c.role:SetSize(76, 76)
         c.role:SetPoint("TOP", c, "BOTTOM", 0, -10)
         c.dad = c:CreateTexture(nil, "ARTWORK")
         c.dad:SetSize(26, 26)
@@ -211,11 +222,12 @@ local function fill(c, p, w, h, rep)
     c.title:SetText(OMQ.DungeonReport.TitleText(p.title))
     c.title:SetWidth(w - 16)
     c.pname:SetText(U.NameText(p))
-    local tc = U.ROLE_TC[p.role or ""]
-    if tc then
-        c.role:SetTexture(U.ROLE_TEX); c.role:SetTexCoord(tc[1], tc[2], tc[3], tc[4]); c.role:Show()
+    local atlas = U.RoleAtlas(p.role)
+    if atlas then
+        c.role:SetTexCoord(0, 1, 0, 1); c.role:SetAtlas(atlas); c.role:SetSize(76, 76); c.role:Show()
     else c.role:Hide() end
-    c.role.r = tc and p.role or nil
+    c.role.r = atlas and p.role or nil
+    c.role.atlas = atlas
     if p.dad then c.dad:Show(); c.dadText:Show() else c.dad:Hide(); c.dadText:Hide() end
     local lines = U.MeterLines(p.m)
     for k, row in ipairs(c.rows) do
@@ -267,7 +279,7 @@ function U.Show(rep)
     if type(sw) ~= "number" or sw <= 0 then sw = 1600 end
     if type(sh) ~= "number" or sh <= 0 then sh = 900 end
     local w = math.min(COL_W, math.floor((sw - 80 - GAP * (n - 1)) / n))
-    local h = math.floor(math.min(sh - 340, w * 2.1))
+    local h = math.floor(math.min(sh - 380, w * 2.1))
     local left = -((w * n + GAP * (n - 1)) / 2)
     for i, c in ipairs(f.cols) do
         local p = rep.p[i]
