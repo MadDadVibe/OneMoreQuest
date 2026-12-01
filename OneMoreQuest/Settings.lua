@@ -409,6 +409,14 @@ local function allSections()
                   OMQ.db.options.upgradeArrows = v and true or false
                   if OMQ.UpgradeArrows then OMQ.UpgradeArrows.All() end
               end },
+            -- decision 832: the dungeon map
+            { type = "check", label = "Dungeon map",
+              tip = "In a classic dungeon or raid the world map (M) shows the layout of the dungeon instead of the continent, with < > for its layers and a button back to the normal map. No position of you on it: the game gives none in dungeons. /omq dmap all shows every dungeon to check its layers.",
+              get = function() return OMQ.db.options.dungeonMap ~= false end,
+              set = function(v)
+                  OMQ.db.options.dungeonMap = v and true or false
+                  if OMQ.DungeonMap and OMQ.DungeonMap.Refresh then OMQ.DungeonMap.Refresh() end
+              end },
             -- decision 828: the end-of-dungeon report
             { type = "check", label = "End-of-dungeon report",
               tip = "When the last boss of a dungeon is dead: after about 10 seconds the whole screen shows every member of the group (also players without OMQ) as a 3D model on his class colour, with a title and the number that earned it. Click or Escape closes it; /omq report shows it again.",

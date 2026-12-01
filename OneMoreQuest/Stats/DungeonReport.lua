@@ -54,6 +54,7 @@ function R.Saved()
     s.cur = s.cur or {}
     s.last = s.last or {}
     s.diag = s.diag or {}
+    s.arch = s.arch or {}
     return s
 end
 
@@ -191,6 +192,8 @@ function R.Roster(r)
         if str(c) then m.c = c end
         local role = call(UnitGroupRolesAssigned, u)
         if str(role) and role ~= "NONE" then m.r = role end
+        local lvl = call(UnitLevel, u)
+        if num(lvl) and lvl > 0 then m.l = lvl end
         r.m[g] = m
     end
 end
@@ -211,17 +214,22 @@ end
 local function readType(r, id, t, fight)
     local ok, session = pcall(C_DamageMeter.GetCombatSessionFromID, id, typeId(t))
     if not ok or type(session) ~= "table" or type(session.combatSources) ~= "table" then diag("unreadable"); return false end
-    local v = {}
+    local v, ps = {}, {}
     for _, src in ipairs(session.combatSources) do
         if type(src) == "table" then
             local g = sourceGuid(r, src)
             local a = src.totalAmount
             if g and r.m[g] then
                 if num(a) then v[g] = a else diag("secretAmount") end
+                -- the game's own DPS / HPS of the fight (decision 835)
+                if num(src.amountPerSecond) then ps[g] = src.amountPerSecond end
             end
         end
     end
     fight.v[t[1]] = v
+    if t[1] == "dmg" or t[1] == "heal" then fight.ps = fight.ps or {}; fight.ps[t[1]] = ps end
+    -- the length of the fight (decision 835: DPS and HPS over the time in combat)
+    if num(session.durationSeconds) and session.durationSeconds > 0 then fight.d = session.durationSeconds end
     return true
 end
 
@@ -381,7 +389,7 @@ local function pct(x) return string.format("%d%%", math.floor(x * 100 + 0.5)) en
 function R.Sum(r)
     local P = {}
     for g, m in pairs(r.m) do
-        P[g] = { g = g, n = m.n or "?", c = m.c, r = m.r, spells = {}, over = 0, bossDmg = 0, bossDeaths = {} }
+        P[g] = { g = g, n = m.n or "?", c = m.c, r = m.r, l = m.l, spells = {}, over = 0, bossDmg = 0, bossHeal = 0, bossDeaths = {} }
         for _, t in ipairs(R.TYPES) do P[g][t[1]] = 0 end
     end
     for _, fight in pairs(r.f) do
@@ -395,6 +403,7 @@ function R.Sum(r)
         end
         if fight.b then
             for g, a in pairs(fight.v and fight.v.dmg or {}) do if P[g] then P[g].bossDmg = P[g].bossDmg + a end end
+            for g, a in pairs(fight.v and fight.v.heal or {}) do if P[g] then P[g].bossHeal = P[g].bossHeal + a end end
             local anyDied = next(died) ~= nil
             if anyDied then
                 for g, p in pairs(P) do
@@ -556,6 +565,57 @@ function R.Assign(P, ctx)
 end
 
 -- the report of a run: header numbers, players in group order (tank, healer, then the rest by damage)
+-- the time in combat of the run and of its boss fights (seconds)
+function R.Times(r)
+    local all, boss = 0, 0
+    for _, fight in pairs(r.f or {}) do
+        local d = num(fight.d) and fight.d or 0
+        all = all + d
+        if fight.b then boss = boss + d end
+    end
+    return all, boss
+end
+
+-- the meter rows under a player (decision 835): DPS / HPS over the time in combat, share of the group, kicks
+-- the game's DPS / HPS per fight (amountPerSecond), over several fights weighted by the fight length like the
+-- meter's overall view; a fight without a length counts as one second, without a game value amount / length
+function R.PerSecond(r, g, k, bossOnly)
+    local sum, time = 0, 0
+    for _, fight in pairs(r.f or {}) do
+        if not bossOnly or fight.b then
+            local a = fight.v and fight.v[k] and fight.v[k][g]
+            local ps = fight.ps and fight.ps[k] and fight.ps[k][g]
+            local d = num(fight.d) and fight.d or nil
+            if ps or a then
+                local w = d or 1
+                sum = sum + (ps or (a or 0) / w) * w
+            end
+            if fight.v and (next(fight.v.dmg or {}) or next(fight.v.heal or {})) then time = time + (d or 1) end
+        end
+    end
+    return time > 0 and math.floor(sum / time + 0.5) or 0
+end
+
+function R.Meter(P, r)
+    local sum = { dmg = 0, bossDmg = 0, heal = 0, bossHeal = 0 }
+    for _, p in pairs(P) do for k in pairs(sum) do sum[k] = sum[k] + (p[k] or 0) end end
+    local function share(a, k) return sum[k] > 0 and math.floor(a / sum[k] * 100 + 0.5) or 0 end
+    local out = {}
+    for g, p in pairs(P) do
+        out[g] = { R.PerSecond(r, g, "dmg"), share(p.dmg, "dmg"), R.PerSecond(r, g, "dmg", true), share(p.bossDmg, "bossDmg"),
+                   R.PerSecond(r, g, "heal"), share(p.heal, "heal"), R.PerSecond(r, g, "heal", true), share(p.bossHeal, "bossHeal"), p.kick or 0 }
+    end
+    return out
+end
+
+-- the length of the run: entering the dungeon until the clear (or now)
+function R.Duration(r, v)
+    local t0 = (v and v.t) or r.vt
+    if not num(t0) then return nil end
+    local t1 = num(r.doneT) and r.doneT or time()
+    return t1 >= t0 and math.floor(t1 - t0 + 0.5) or nil
+end
+
 function R.Build(r, v)
     r = r or run()
     if not r then return nil end
@@ -592,10 +652,11 @@ function R.Build(r, v)
         gold = dads > 0 and extra.gold / dads or 0, yards = dads > 0 and extra.yards / dads or 0, jumps = dads > 0 and extra.jumps / dads or 0 }
     local ctx = { tot = tot, n = n, avg = avg, deaths = deaths, fights = r.fights or 0, bossText = all > 0 and (down .. "/" .. all) or tostring(down) }
     local titles = R.Assign(P, ctx)
+    local meter = R.Meter(P, r)
     local list = {}
     for g, p in pairs(P) do
         local t = titles[g]
-        list[#list + 1] = { g = g, n = p.n, c = p.c, role = p.role, dad = p.dad, title = t.id, a = t.a, b = t.b, dmg = p.dmg }
+        list[#list + 1] = { g = g, n = p.n, c = p.c, l = p.l, role = p.role, dad = p.dad, title = t.id, a = t.a, b = t.b, dmg = p.dmg, m = meter[g] }
     end
     local rank = { TANK = 1, HEALER = 2, DAMAGER = 3 }
     table.sort(list, function(x, y)
@@ -604,7 +665,8 @@ function R.Build(r, v)
         return x.g < y.g
     end)
     return { id = r.id, vt = r.vt, nm = (v and v.nm) or r.nm or "Dungeon", down = down, all = all, deaths = deaths,
-        wipes = r.wipes or 0, clear = (r.clear or (v and v.done)) and true or nil, s = v and v.s or 0, t = time(), p = list, fights = r.fights or 0 }
+        wipes = r.wipes or 0, clear = (r.clear or (v and v.done)) and true or nil, s = v and v.s or 0,
+        dur = R.Duration(r, v), who = call(UnitName, "player"), key = r.key, t = time(), p = list, fights = r.fights or 0 }
 end
 
 function R.TitleText(id) local t = BY_ID[id]; return t and t.text or "the Companion" end
@@ -637,14 +699,24 @@ OMQ:RegisterMessage("EH", function(f)
     local inst = tonumber(f[1])
     if not inst then return end
     leaderOf(inst).head = { down = tonumber(f[2]) or 0, all = tonumber(f[3]) or 0, deaths = tonumber(f[4]) or 0,
-        wipes = tonumber(f[5]) or 0, n = tonumber(f[6]) or 0 }
+        wipes = tonumber(f[5]) or 0, n = tonumber(f[6]) or 0, dur = tonumber(f[7]) }
 end)
 
 OMQ:RegisterMessage("ET", function(f)
     local inst, i, g, id = tonumber(f[1]), tonumber(f[2]), f[3], f[4]
     if not (inst and i and i >= 1 and i <= 5 and str(g) and str(id) and BY_ID[id]) then return end
     leaderOf(inst).rows[i] = { g = g, title = id, a = f[5] or "", b = f[6] or "", n = f[7] ~= "" and f[7] or "?",
-        c = f[8] ~= "" and f[8] or nil }
+        c = f[8] ~= "" and f[8] or nil, l = tonumber(f[9]) }
+end)
+
+-- the meter numbers of a column (decision 835): inst, column, then the nine numbers of R.Meter
+OMQ:RegisterMessage("EM", function(f)
+    local inst, i = tonumber(f[1]), tonumber(f[2])
+    if not (inst and i and i >= 1 and i <= 5) then return end
+    local m = {}
+    for k = 1, 9 do m[k] = tonumber(f[k + 2]) or 0 end
+    leaderOf(inst).meter = leaderOf(inst).meter or {}
+    fromLeader[inst].meter[i] = m
 end)
 
 -- the leader's report for my report rep, when it came complete (nil otherwise)
@@ -655,17 +727,19 @@ function R.LeaderReport(rep)
     for i = 1, x.head.n do
         local row = x.rows[i]
         if not row then return nil end
-        list[i] = { g = row.g, n = row.n, c = row.c, title = row.title, a = row.a, b = row.b }
+        list[i] = { g = row.g, n = row.n, c = row.c, l = row.l, title = row.title, a = row.a, b = row.b, m = x.meter and x.meter[i] }
     end
     return { id = rep.id, vt = rep.vt, nm = rep.nm, s = rep.s, t = rep.t, fights = rep.fights, down = x.head.down,
-        all = x.head.all, deaths = x.head.deaths, wipes = x.head.wipes, p = list, synced = true }
+        all = x.head.all, deaths = x.head.deaths, wipes = x.head.wipes, p = list, synced = true, dur = x.head.dur or rep.dur,
+        who = rep.who, key = rep.key, clear = rep.clear }
 end
 
 function R.SendReport(rep)
     if not (OMQ.GetChannel and OMQ:GetChannel()) then return end
-    OMQ:Send("EH", rep.id, rep.down, rep.all, rep.deaths, rep.wipes or 0, #rep.p)
+    OMQ:Send("EH", rep.id, rep.down, rep.all, rep.deaths, rep.wipes or 0, #rep.p, rep.dur or "")
     for i, p in ipairs(rep.p) do
-        OMQ:Send("ET", rep.id, i, p.g, p.title, (p.a or ""):sub(1, 70), (p.b or ""):sub(1, 50), (p.n or ""):sub(1, 40), p.c or "")
+        OMQ:Send("ET", rep.id, i, p.g, p.title, (p.a or ""):sub(1, 70), (p.b or ""):sub(1, 50), (p.n or ""):sub(1, 40), p.c or "", p.l or "")
+        if p.m then OMQ:Send("EM", rep.id, i, unpack(p.m)) end
     end
 end
 
@@ -673,10 +747,34 @@ end
 -- When to show it
 ----------------------------------------------------------------------
 local doneAt, builtAt
+-- every report of every character is kept (decision 835); a run only once (the synced one replaces mine)
+function R.Archive(rep)
+    local s = R.Saved()
+    if not (s and rep and not rep.sample and rep.p and #rep.p > 0) then return false end
+    local g = me()
+    rep.me = rep.me or g
+    rep.who = rep.who or call(UnitName, "player")
+    for i, x in ipairs(s.arch) do
+        if x.me == rep.me and x.vt == rep.vt and x.id == rep.id then s.arch[i] = rep; return true end
+    end
+    table.insert(s.arch, rep)
+    return true
+end
+
+-- the archive, newest first
+function R.List()
+    local s = R.Saved()
+    local out = {}
+    for _, x in ipairs(s and s.arch or {}) do out[#out + 1] = x end
+    table.sort(out, function(a, b) return (a.t or 0) > (b.t or 0) end)
+    return out
+end
+
 function R.Show(rep, keep)
     local s = R.Saved()
     local g = me()
     if s and g then s.last[g] = rep end
+    R.Archive(rep)
     if not keep then R.pending = nil end
     OMQ:Fire("DUNGEON_REPORT", rep)
 end
@@ -709,6 +807,7 @@ function R.Tick()
     local now = GetTime()
     if not doneAt or r.doneVt ~= r.vt then
         doneAt, builtAt, r.doneVt, r.esN = now, nil, r.vt, 0
+        r.doneT = r.doneT or time()
         R.SendDadStats(r, v)
         return
     end

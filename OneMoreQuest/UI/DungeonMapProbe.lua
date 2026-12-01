@@ -23,22 +23,43 @@ D.TYPE_DUNGEON, D.TYPE_ORPHAN = 4, 6
 D.TILE, D.COLS, D.ROWS = 256, 4, 3
 D.FLOORS = 8
 
--- instance id, art folder in the game files, name for the report (folder names are the game's file paths)
+-- instance id, art folder in the game files, name for the report (folder names are the game's file paths),
+-- the map layers that really exist (checked by eye by MadDadVibe in /omq dmap all, decision 833)
 D.DUNGEONS = {
-    { 389, "Ragefire", "Ragefire Chasm" }, { 43, "WailingCaverns", "Wailing Caverns" },
-    { 36, "TheDeadmines", "The Deadmines" }, { 33, "ShadowfangKeep", "Shadowfang Keep" },
-    { 48, "BlackfathomDeeps", "Blackfathom Deeps" }, { 34, "TheStockade", "The Stockade" },
-    { 90, "Gnomeregan", "Gnomeregan" }, { 47, "RazorfenKraul", "Razorfen Kraul" },
-    { 189, "ScarletMonastery", "Scarlet Monastery" }, { 129, "RazorfenDowns", "Razorfen Downs" },
-    { 70, "Uldaman", "Uldaman" }, { 209, "ZulFarrak", "Zul'Farrak" }, { 349, "Maraudon", "Maraudon" },
-    { 109, "TheTempleofAtalhakkar", "Sunken Temple" }, { 230, "BlackrockDepths", "Blackrock Depths" },
-    { 229, "BlackrockSpire", "Blackrock Spire" }, { 429, "Diremaul", "Dire Maul" },
-    { 329, "Stratholme", "Stratholme" }, { 289, "Scholomance", "Scholomance" },
-    { 409, "MoltenCore", "Molten Core" }, { 249, "OnyxiasLair", "Onyxia's Lair" },
-    { 469, "BlackwingLair", "Blackwing Lair" }, { 309, "ZulGurub", "Zul'Gurub" },
-    { 509, "RuinsofAhnQiraj", "Ruins of Ahn'Qiraj" }, { 531, "AhnQiraj", "Temple of Ahn'Qiraj" },
-    { 533, "Naxxramas", "Naxxramas" },
+    { 389, "Ragefire", "Ragefire Chasm", { 1 } }, { 43, "WailingCaverns", "Wailing Caverns", { 1 } },
+    { 36, "TheDeadmines", "The Deadmines", { 1, 2 } }, { 33, "ShadowfangKeep", "Shadowfang Keep", { 1, 2, 3, 4, 5, 6, 7 } },
+    { 48, "BlackfathomDeeps", "Blackfathom Deeps", { 1, 2, 3 } }, { 34, "TheStockade", "The Stockade", { 1 } },
+    { 90, "Gnomeregan", "Gnomeregan", { 1, 2, 3, 4 } }, { 47, "RazorfenKraul", "Razorfen Kraul", { 1 } },
+    { 189, "ScarletMonastery", "Scarlet Monastery", { 1, 2, 3, 4 } }, { 129, "RazorfenDowns", "Razorfen Downs", { 1 } },
+    { 70, "Uldaman", "Uldaman", { 1, 2 } }, { 209, "ZulFarrak", "Zul'Farrak", { 0 } }, { 349, "Maraudon", "Maraudon", { 1, 2 } },
+    { 109, "TheTempleofAtalhakkar", "Sunken Temple", { 1 } }, { 230, "BlackrockDepths", "Blackrock Depths", { 1, 2 } },
+    { 229, "BlackrockSpire", "Blackrock Spire", { 1, 2, 3, 4, 5, 6, 7 } }, { 429, "Diremaul", "Dire Maul", { 0, 1, 2, 3, 4, 5, 6 } },
+    { 329, "Stratholme", "Stratholme", { 1, 2 } }, { 289, "Scholomance", "Scholomance", { 1, 2, 3, 4 } },
+    { 409, "MoltenCore", "Molten Core", { 1 } }, { 249, "OnyxiasLair", "Onyxia's Lair", { 1 } },
+    { 469, "BlackwingLair", "Blackwing Lair", { 1, 2, 3, 4 } }, { 309, "ZulGurub", "Zul'Gurub", { 0 } },
+    { 509, "RuinsofAhnQiraj", "Ruins of Ahn'Qiraj", { 0 } }, { 531, "AhnQiraj", "Temple of Ahn'Qiraj", { 1, 2, 3 } },
+    { 533, "Naxxramas", "Naxxramas", { 1, 2, 3, 4, 5, 6 } },
 }
+
+-- pictures for new Forever dungeons the client has no art for (decision 834): taken from Forever Dungeon Atlas by
+-- Trapdoor with the author's consent (MadDadVibe asked him); the pictures come from Icy Veins and Warcraft Tavern and
+-- are credited on the map. w/h = picture inside the texture, tw/th = texture size (power of two).
+D.IMG_PATH = "Interface\\AddOns\\OneMoreQuest\\Media\\DungeonMaps\\"
+D.IMAGES = {
+    { 2959, "CityOfDalaran", "City of Dalaran", w = 800, h = 416, tw = 1024, th = 512, credit = "Icy Veins",
+      note = "Left: the sewers. Right: the city." },
+    { 2970, "TheDrownedCity", "The Drowned City", w = 910, h = 512, tw = 1024, th = 512, credit = "Warcraft Tavern",
+      note = "Overhead view (no boss labels)." },
+    { 2998, "ExcavationSiteWetlands", "Excavation Site: Wetlands", w = 572, h = 360, tw = 1024, th = 512, credit = "Icy Veins" },
+    { 2999, "RuinsOfLordaeron", "Ruins of Lordaeron", w = 689, h = 678, tw = 1024, th = 1024, credit = "Icy Veins" },
+    { 3065, "HallOfThanes", "The Hall of Thanes", w = 445, h = 506, tw = 512, th = 512, credit = "Icy Veins" },
+}
+
+function D.Image(inst)
+    for _, m in ipairs(D.IMAGES) do if m[1] == inst then return m end end
+end
+
+function D.Credit(m) return "Map: " .. m.credit .. " (from Forever Dungeon Atlas)" end
 
 local function call(f, ...)
     if not f then return nil end
@@ -324,5 +345,6 @@ OMQ:RegisterCommand("dmap", function(arg)
         return
     end
     if cmd == "world" and tonumber(rest) then D.World(tonumber(rest)); return end
-    OMQ:Print("dungeon map: /omq dmap probe | show <name|instance id|uiMap id> [floor] | world <uiMap id>")
-end, "dungeon map test: 'probe' (what the client has), 'show <dungeon> [floor]', 'world <uiMap id>'")
+    if cmd == "all" and D.ShowAll then D.ShowAll(); return end
+    OMQ:Print("dungeon map: /omq dmap all | probe | show <name|instance id|uiMap id> [floor] | world <uiMap id>")
+end, "dungeon map: 'all' (every dungeon, check its layers), 'probe' (what the client has), 'show <dungeon> [floor]', 'world <uiMap id>'")

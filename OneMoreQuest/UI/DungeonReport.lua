@@ -33,6 +33,42 @@ function U.ClassColor(c)
     return 1, 1, 1
 end
 
+-- a run length: "34:12", "1:02:05"
+function U.Clock(sec)
+    sec = math.max(0, math.floor(tonumber(sec) or 0))
+    local h, m, s = math.floor(sec / 3600), math.floor(sec / 60) % 60, sec % 60
+    if h > 0 then return string.format("%d:%02d:%02d", h, m, s) end
+    return string.format("%d:%02d", m, s)
+end
+
+-- a number short: 950, 12.4k, 1.2M
+function U.Short(n)
+    n = tonumber(n) or 0
+    if n >= 1e6 then return string.format("%.1fM", n / 1e6) end
+    if n >= 1e4 then return string.format("%.1fk", n / 1e3) end
+    return tostring(math.floor(n + 0.5))
+end
+
+-- the five meter rows under a player (decision 835), nil without numbers
+U.METER = { { "Damage", 1, "DPS" }, { "Boss Damage", 3, "DPS" }, { "Healing", 5, "HPS" }, { "Boss Healing", 7, "HPS" }, { "Kicks", 9 } }
+function U.MeterLines(m)
+    if type(m) ~= "table" then return nil end
+    local out = {}
+    for i, x in ipairs(U.METER) do
+        local v = m[x[2]] or 0
+        if x[3] then out[i] = { x[1], string.format("%s %s (%d%%)", U.Short(v), x[3], m[x[2] + 1] or 0) }
+        else out[i] = { x[1], tostring(v) } end
+    end
+    return out
+end
+
+-- the name under a player: "Bob (58)"
+function U.NameText(p)
+    local n = p.n or "?"
+    if tonumber(p.l) then n = n .. " (" .. p.l .. ")" end
+    return n
+end
+
 -- the header lines of a report
 function U.Header(rep)
     local boss
@@ -43,7 +79,9 @@ function U.Header(rep)
     if (rep.deaths or 0) == 0 then deaths = "Flawless Dungeon Run"
     elseif rep.deaths == 1 then deaths = "1 Death in the Dungeon"
     else deaths = rep.deaths .. " Deaths in the Dungeon" end
-    return rep.nm or "Dungeon", boss, deaths, (rep.deaths or 0) == 0
+    local name = rep.nm or "Dungeon"
+    if rep.dur then name = name .. " (" .. U.Clock(rep.dur) .. ")" end
+    return name, boss, deaths, (rep.deaths or 0) == 0
 end
 
 -- what a column shows in the middle: "model" with the unit, or "icon" with a reason
@@ -51,7 +89,7 @@ function U.Look(p)
     if p.sample then return "model", "player" end
     local units = OMQ.DungeonReport and OMQ.DungeonReport.Units() or {}
     local u = units[p.g]
-    if not u then return "icon", nil, "left the group" end
+    if not u then return "icon", nil, p.archive and "" or "left the group" end
     local okC, con = pcall(UnitIsConnected or function() return true end, u)
     if okC and con == false then return "icon", nil, "offline" end
     local okV, vis = pcall(UnitIsVisible or function() return true end, u)
@@ -107,19 +145,30 @@ local function build()
         c.title:SetTextColor(1, 1, 1)
         c.model = CreateFrame("PlayerModel", nil, c)
         c.model:SetPoint("TOPLEFT", c, "TOPLEFT", 6, -70)
-        c.model:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -6, 110)
+        c.model:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -6, 196)
         c.icon = c:CreateTexture(nil, "ARTWORK")
         c.icon:SetSize(96, 96)
         c.icon:SetPoint("CENTER", c.model, "CENTER", 0, 0)
         c.why = font(c:CreateFontString(nil, "OVERLAY", "GameFontDisable"), BODY_FONT, 13, "")
         c.why:SetPoint("TOP", c.icon, "BOTTOM", 0, -8)
         c.pname = font(c:CreateFontString(nil, "OVERLAY", "GameFontHighlight"), BODY_FONT, 15)
-        c.pname:SetPoint("BOTTOM", c, "BOTTOM", 0, 82)
+        c.pname:SetPoint("BOTTOM", c, "BOTTOM", 0, 168)
         c.stat = font(c:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge"), BODY_FONT, 22)
         c.stat:SetPoint("TOP", c.pname, "BOTTOM", 0, -6)
         c.stat:SetTextColor(1, 1, 1)
         c.sub = font(c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), BODY_FONT, 12, "")
         c.sub:SetPoint("TOP", c.stat, "BOTTOM", 0, -4)
+        -- the meter rows (decision 835): label left, number right
+        c.rows = {}
+        for k = 1, #U.METER do
+            local l = font(c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), BODY_FONT, 12, "")
+            l:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", 14, 14 + (#U.METER - k) * 17)
+            l:SetTextColor(0.85, 0.8, 0.7)
+            local v = font(c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), BODY_FONT, 12, "")
+            v:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -14, 14 + (#U.METER - k) * 17)
+            v:SetTextColor(1, 1, 1)
+            c.rows[k] = { l, v }
+        end
         c.facing, c.t = 0, 0
         c:SetScript("OnUpdate", function(self, dt) U.Animate(self, dt or 0) end)
         c:Hide()
@@ -143,7 +192,12 @@ local function fill(c, p, w, h, rep)
     end
     c.title:SetText(OMQ.DungeonReport.TitleText(p.title))
     c.title:SetWidth(w - 16)
-    c.pname:SetText(p.n or "?")
+    c.pname:SetText(U.NameText(p))
+    local lines = U.MeterLines(p.m)
+    for k, row in ipairs(c.rows) do
+        local x = lines and lines[k]
+        row[1]:SetText(x and x[1] or ""); row[2]:SetText(x and x[2] or "")
+    end
     c.pname:SetTextColor(r, g, b)
     c.stat:SetText(p.a or "")
     c.stat:SetWidth(w - 16)
@@ -175,7 +229,7 @@ end
 
 function U.Show(rep)
     if not (rep and rep.p and #rep.p > 0) then return false end
-    if not rep.sample and OMQ.DungeonReport and not OMQ.DungeonReport.On() then return false end
+    if not (rep.sample or rep.archive) and OMQ.DungeonReport and not OMQ.DungeonReport.On() then return false end
     if InCombatLockdown and InCombatLockdown() then return false end
     build()
     local name, boss, deaths, flawless = U.Header(rep)
@@ -195,6 +249,7 @@ function U.Show(rep)
         local p = rep.p[i]
         if p and i <= n then
             c.idx = i
+            p.archive = rep.archive
             fill(c, p, w, h, rep)
             c:ClearAllPoints()
             c:SetPoint("TOPLEFT", f, "TOP", left + (i - 1) * (w + GAP), -190)
@@ -203,10 +258,11 @@ function U.Show(rep)
         end
     end
     -- not synced with the leader dad: a small note (decision 829)
-    f.hint:SetText(rep.own and ("Own numbers (no report from the other dads)  -  " .. U.HINT) or U.HINT)
+    if rep.archive then f.hint:SetText("Click or Escape to close  -  /omq reports lists all runs")
+    else f.hint:SetText(rep.own and ("Own numbers (no report from the other dads)  -  " .. U.HINT) or U.HINT) end
     f.rep = rep
     f:Show()
-    if PlaySound and SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST then pcall(PlaySound, SOUNDKIT.UI_EPICLOOT_TOAST) end
+    if not rep.archive and PlaySound and SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST then pcall(PlaySound, SOUNDKIT.UI_EPICLOOT_TOAST) end
     return true
 end
 
@@ -223,3 +279,114 @@ OMQ:On("DUNGEON_REPORT", function(rep)
     local ok, err = pcall(U.Show, rep)
     if not ok then OMQ:Error("dungeonreport ui", err) end
 end)
+
+----------------------------------------------------------------------
+-- The archive (decision 835): /omq reports lists every saved run of all my characters, newest first; a click shows it
+----------------------------------------------------------------------
+U.PAGE = 15
+local L
+local function archived(rep)
+    local x = {}
+    for k, v in pairs(rep) do x[k] = v end
+    x.p = {}
+    for i, p in ipairs(rep.p or {}) do
+        local q = {}
+        for k, v in pairs(p) do q[k] = v end
+        x.p[i] = q
+    end
+    x.archive, x.anim = true, nil
+    return x
+end
+U.Archived = archived
+
+-- one line of the list: date, character, dungeon (length), bosses, deaths
+function U.ListText(rep)
+    local when = (date and rep.t and date("%d.%m.%Y %H:%M", rep.t)) or "?"
+    local name = (rep.nm or "Dungeon") .. (rep.dur and (" (" .. U.Clock(rep.dur) .. ")") or "")
+    local boss = (rep.all or 0) > 0 and string.format("%d/%d", rep.down or 0, rep.all) or tostring(rep.down or 0)
+    local d = (rep.deaths or 0) == 0 and "flawless" or ((rep.deaths) .. (rep.deaths == 1 and " death" or " deaths"))
+    return when, rep.who or "?", name, boss .. " bosses", d
+end
+
+local function buildList()
+    if L then return L end
+    L = CreateFrame("Frame", "OneMoreQuestDungeonReports", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    L:SetSize(700, 120 + U.PAGE * 22)
+    L:SetPoint("CENTER")
+    L:SetFrameStrata("DIALOG")
+    L:EnableMouse(true)
+    L:SetMovable(true)
+    L:RegisterForDrag("LeftButton")
+    L:SetScript("OnDragStart", L.StartMoving)
+    L:SetScript("OnDragStop", L.StopMovingOrSizing)
+    if L.SetBackdrop then
+        L:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+            tile = true, tileSize = 16, edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+        L:SetBackdropColor(0.05, 0.04, 0.06, 0.95)
+    end
+    L:Hide()
+    L.title = font(L:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"), TITLE_FONT, 22)
+    L.title:SetPoint("TOP", L, "TOP", 0, -14)
+    L.title:SetText("Dungeon Reports")
+    L.title:SetTextColor(0.95, 0.76, 0.31)
+    local close = CreateFrame("Button", nil, L, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", L, "TOPRIGHT", -2, -2)
+    L.empty = font(L:CreateFontString(nil, "OVERLAY", "GameFontDisable"), BODY_FONT, 13, "")
+    L.empty:SetPoint("CENTER")
+    L.empty:SetText("No dungeon run saved yet")
+    local COLS = { { 12, 120 }, { 136, 100 }, { 240, 250 }, { 494, 90 }, { 588, 100 } }
+    L.rows = {}
+    for i = 1, U.PAGE do
+        local b = CreateFrame("Button", nil, L)
+        b:SetSize(676, 20)
+        b:SetPoint("TOPLEFT", L, "TOPLEFT", 12, -50 - (i - 1) * 22)
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(b)
+        hl:SetColorTexture(1, 0.8, 0.3, 0.15)
+        b.cells = {}
+        for k, c in ipairs(COLS) do
+            local t = font(b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), BODY_FONT, 12, "")
+            t:SetPoint("LEFT", b, "LEFT", c[1] - 12, 0)
+            t:SetWidth(c[2]); t:SetJustifyH("LEFT")
+            b.cells[k] = t
+        end
+        b:SetScript("OnClick", function(self) if self.rep then U.Show(archived(self.rep)) end end)
+        L.rows[i] = b
+    end
+    L.prev = CreateFrame("Button", nil, L, "UIPanelButtonTemplate")
+    L.prev:SetSize(60, 22); L.prev:SetPoint("BOTTOMLEFT", L, "BOTTOMLEFT", 14, 14); L.prev:SetText("<")
+    L.prev:SetScript("OnClick", function() U.List(L.page - 1) end)
+    L.next = CreateFrame("Button", nil, L, "UIPanelButtonTemplate")
+    L.next:SetSize(60, 22); L.next:SetPoint("BOTTOMRIGHT", L, "BOTTOMRIGHT", -14, 14); L.next:SetText(">")
+    L.next:SetScript("OnClick", function() U.List(L.page + 1) end)
+    L.pageText = font(L:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), BODY_FONT, 12, "")
+    L.pageText:SetPoint("BOTTOM", L, "BOTTOM", 0, 19)
+    if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestDungeonReports") end
+    return L
+end
+
+-- show page n of the archive (1 = newest)
+function U.List(n)
+    buildList()
+    local list = OMQ.DungeonReport.List()
+    local pages = math.max(1, math.ceil(#list / U.PAGE))
+    n = math.max(1, math.min(pages, tonumber(n) or 1))
+    L.page = n
+    for i, b in ipairs(L.rows) do
+        local rep = list[(n - 1) * U.PAGE + i]
+        b.rep = rep
+        if rep then
+            local cells = { U.ListText(rep) }
+            for k, t in ipairs(b.cells) do t:SetText(cells[k] or "") end
+            b:Show()
+        else b:Hide() end
+    end
+    L.empty:SetShown(#list == 0)
+    L.pageText:SetText(#list > 0 and string.format("%d runs  -  page %d/%d", #list, n, pages) or "")
+    if L.prev.SetEnabled then L.prev:SetEnabled(n > 1); L.next:SetEnabled(n < pages) end
+    L:Show()
+    return #list
+end
+function U.ListShown() return L ~= nil and L:IsShown() and true or false end
+
+OMQ:RegisterCommand("reports", function() U.List(1) end, "dungeon reports: every saved run of all your characters, a click shows it")
