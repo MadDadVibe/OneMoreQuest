@@ -47,6 +47,7 @@ All runs live in the run bar above the check bar; one run at a time, with a smal
 - **Group Check** before a dungeon: durability, bags, drinks, class items, distance to the entrance; switch between the dungeons of your level.
 - **Dungeon Check:** the dungeon quests of every dad with where they start and an arrow to the giver, rewards scored for you, class quests only for your class, the best boss loot for you (with boss levels) and the arrow to the entrance with how to get in. Covers the new Forever dungeons too (Drowned City, Krol'dok Stronghold, Alcaz Island Prison, Hyjal Summit and more).
 - **Dungeon window:** time, XP from mobs, coins looted, bosses and rares crossed out when dead, boss loot on hover; folds to one line.
+- **End-of-Dungeon Report:** after the last boss every group member as a cheering 3D model on their class colour, with a title and the stat behind it, bosses down and deaths; the same for all dads in the group.
 - **Dungeon XP card** when you leave: XP inside and XP per hour against your XP per hour outside.
 - **Threat meter:** everybody's threat on your target, in dungeons or also solo with your pet; as the tank you see who pulls the aggro off you.
 - **Upgrade arrows:** a green arrow on items that are an upgrade for you, a blue one for another dad, in bags, bank, loot, rolls, merchants and quest rewards.

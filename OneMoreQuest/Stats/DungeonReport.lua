@@ -1,0 +1,896 @@
+-- One More Quest: End-of-Dungeon Report, the numbers (decision 828)
+-- While I am in a 5-player dungeon (the visit of Stats/DungeonWin.lua) OMQ collects numbers about EVERY member of the
+-- group, also players without the addon:
+--   * the game's damage meter (C_DamageMeter): damage, healing, absorbs, interrupts, dispels, damage taken, avoidable
+--     damage taken, deaths, and the spells of each damage dealer. It is secret only while I am in combat, so every
+--     finished fight is read after the fight (again for 30 s, it may still grow) and kept here: a reset of the meter
+--     loses nothing. Fights inside an encounter are boss fights.
+--   * the group units: deaths (dead -> alive changes, in case the meter gives none) and who was in combat first
+--     when the group was not fighting (the puller).
+-- Dads add what only their own client knows (message ES): coins looted, yards walked, jumps.
+-- When the last boss is dead (the visit is done) the report waits 10 s, until nobody is in combat and everybody is
+-- alive (at most 60 s more), builds one title per player (each title once, the best score first) and fires
+-- DUNGEON_REPORT; UI/DungeonReport.lua shows it full screen. The dad with the lowest GUID sends his whole report
+-- (EH + ET, decision 829), so every dad sees the same titles and numbers; without it after 8 s each shows his own.
+-- Saved: OMQDB.dreport = { cur = { [guid] = run }, last = { [guid] = report }, diag = { counters } }
+local ADDON, OMQ = ...
+OMQ = _G.OneMoreQuest
+
+local R = {}
+OMQ.DungeonReport = R
+
+R.DELAY = 10            -- seconds after the last boss
+R.WAIT_ALIVE = 60       -- longest wait for dead members to be back on their feet
+R.RECOUNT = 30          -- a fight is read again for this long after its first reading
+R.PULL_TICK = 0.2
+
+local function call(f, ...)
+    if not f then return nil end
+    local r = { pcall(f, ...) }
+    if not r[1] then return nil end
+    return unpack(r, 2)
+end
+local function plain(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+local function num(v) return type(v) == "number" and plain(v) and v == v end
+local function str(v) return type(v) == "string" and plain(v) and v ~= "" end
+
+-- the damage meter types (names of Enum.DamageMeterType, numbers of the Forever API as fallback)
+R.TYPES = {
+    { "dmg", "DamageDone", 0 }, { "heal", "HealingDone", 2 }, { "absorb", "Absorbs", 4 },
+    { "kick", "Interrupts", 5 }, { "dispel", "Dispels", 6 }, { "taken", "DamageTaken", 7 },
+    { "avoid", "AvoidableDamageTaken", 8 }, { "deaths", "Deaths", 9 },
+}
+local function typeId(t)
+    local e = Enum and Enum.DamageMeterType
+    return (e and num(e[t[2]]) and e[t[2]]) or t[3]
+end
+
+function R.On() return not (OMQ.db and OMQ.db.options and OMQ.db.options.dungeonReport == false) end
+
+function R.Saved()
+    if not OMQDB then return nil end
+    local s = OMQDB.dreport
+    if type(s) ~= "table" then s = {}; OMQDB.dreport = s end
+    s.cur = s.cur or {}
+    s.last = s.last or {}
+    s.diag = s.diag or {}
+    return s
+end
+
+local function me()
+    local g = call(UnitGUID, "player")
+    return plain(g) and g or nil
+end
+
+local function diag(k, n)
+    local s = R.Saved()
+    if s then s.diag[k] = (s.diag[k] or 0) + (n or 1) end
+end
+
+----------------------------------------------------------------------
+-- The group
+----------------------------------------------------------------------
+R.UNITS = { "player", "party1", "party2", "party3", "party4" }
+
+-- guid -> unit of everybody in the group now
+function R.Units()
+    local out = {}
+    for _, u in ipairs(R.UNITS) do
+        if u == "player" or call(UnitExists, u) then
+            local g = call(UnitGUID, u)
+            if str(g) then out[g] = u end
+        end
+    end
+    return out
+end
+
+local function shortName(n)
+    if not str(n) then return nil end
+    return n:match("^[^%-]+") or n
+end
+
+----------------------------------------------------------------------
+-- The run (one per dungeon visit)
+----------------------------------------------------------------------
+local function run()
+    local s, g = R.Saved(), me()
+    return s and g and s.cur[g] or nil
+end
+R.Run = run
+
+local function listFights()
+    if not (C_DamageMeter and C_DamageMeter.GetAvailableCombatSessions) then return {} end
+    local list = call(C_DamageMeter.GetAvailableCombatSessions)
+    return type(list) == "table" and list or {}
+end
+local function fightId(f)
+    local id = type(f) == "table" and (f.sessionID or f.id) or f
+    return num(id) and id or nil
+end
+
+-- the boss kill statistics (statistics tab, "boss" categories): id -> count (decision 831)
+function R.StatSnap()
+    local list = OMQ.Tally and OMQ.Tally._BossStats and OMQ.Tally._BossStats()
+    if type(list) ~= "table" then return nil end
+    local out = {}
+    for _, e in ipairs(list) do
+        if num(e.id) then out[e.id] = { v = num(e.v) and e.v or 0, nm = e.name } end
+    end
+    return out
+end
+
+-- a known boss of this dungeon that is not its final boss (its statistic never means "clear")
+local function minorBoss(key, name)
+    local W = OMQ.DungeonWin
+    if not (W and key and str(name)) then return false end
+    local fin = OMQ.DungeonWinExtra and OMQ.DungeonWinExtra.final and OMQ.DungeonWinExtra.final[key]
+    local low = name:lower()
+    for _, b in ipairs((W.Bosses(key))) do
+        local bn = W.Name and W.Name(b.npc)
+        if b.npc ~= fin and str(bn) and low:find(bn:lower(), 1, true) then return true end
+    end
+    return false
+end
+
+-- compare the statistics with the snapshot of the run start: a boss kill count that went up while I am in
+-- this dungeon is the end boss (Forever counts the dungeon bosses there) -> the dungeon is clear
+function R.CheckStats(r)
+    r = r or run()
+    if not (r and r.st0) or r.clear then return false end
+    local now = R.StatSnap()
+    if not now then return false end
+    for id, e in pairs(now) do
+        local was = r.st0[id]
+        if was and e.v > was.v and not minorBoss(r.key, e.nm) then
+            r.clear, r.clearBy = true, e.nm
+            diag("stat clear")
+            return true
+        end
+        if not was then r.st0[id] = { v = e.v, nm = e.nm } end
+    end
+    return false
+end
+
+local function newRun(v)
+    local s, g = R.Saved(), me()
+    if not (s and g) then return nil end
+    local r = { vt = v.t, id = v.id, key = v.key, nm = v.nm, m = {}, f = {}, known = {}, pulls = {}, fights = 0,
+        dp = {}, dad = {}, jumps = 0, wipes = 0 }
+    -- fights that were there before the dungeon never count
+    for _, f in ipairs(listFights()) do local id = fightId(f); if id then r.known[id] = true end end
+    local M = OMQ.Measure and OMQ.Measure:Session()
+    r.y0 = M and num(M.yards) and M.yards or 0
+    r.enc, r.st0 = {}, R.StatSnap()
+    s.cur[g] = r
+    return r
+end
+
+-- the run of the visit I am in now (a new visit = a new run)
+function R.Current(create)
+    local W = OMQ.DungeonWin
+    local v = W and W.Inside()
+    if not v then return nil end
+    local r = run()
+    if r and r.vt == v.t and r.id == v.id then
+        r.key, r.nm = v.key or r.key, v.nm or r.nm
+        return r, v
+    end
+    if not create then return nil end
+    return newRun(v), v
+end
+
+-- everybody seen in the group during the run
+function R.Roster(r)
+    r = r or R.Current(true)
+    if not r then return end
+    for g, u in pairs(R.Units()) do
+        local m = r.m[g] or {}
+        local n = call(UnitName, u)
+        if str(n) then m.n = n end
+        local _, c = call(UnitClass, u)
+        if str(c) then m.c = c end
+        local role = call(UnitGroupRolesAssigned, u)
+        if str(role) and role ~= "NONE" then m.r = role end
+        r.m[g] = m
+    end
+end
+
+-- the member of a damage meter source: its GUID, else me, else a member of the same name
+local function sourceGuid(r, src)
+    local g = src.sourceGUID or src.GUID or src.guid
+    if str(g) then return g end
+    if plain(src.isLocalPlayer) and src.isLocalPlayer then return me() end
+    local n = shortName(src.name)
+    if n then
+        for mg, m in pairs(r.m) do if shortName(m.n) == n then return mg end end
+    end
+    diag("secretSource")
+    return nil
+end
+
+local function readType(r, id, t, fight)
+    local ok, session = pcall(C_DamageMeter.GetCombatSessionFromID, id, typeId(t))
+    if not ok or type(session) ~= "table" or type(session.combatSources) ~= "table" then diag("unreadable"); return false end
+    local v = {}
+    for _, src in ipairs(session.combatSources) do
+        if type(src) == "table" then
+            local g = sourceGuid(r, src)
+            local a = src.totalAmount
+            if g and r.m[g] then
+                if num(a) then v[g] = a else diag("secretAmount") end
+            end
+        end
+    end
+    fight.v[t[1]] = v
+    return true
+end
+
+-- the spells of one damage dealer in one fight: { [spellID] = amount }, overkill
+local function readSpells(id, g)
+    if not C_DamageMeter.GetCombatSessionSourceFromID then return nil end
+    local ok, src = pcall(C_DamageMeter.GetCombatSessionSourceFromID, id, typeId(R.TYPES[1]), g)
+    if not ok or type(src) ~= "table" or type(src.combatSpells) ~= "table" then return nil end
+    local out, over = {}, 0
+    for _, sp in ipairs(src.combatSpells) do
+        if type(sp) == "table" and num(sp.spellID) and num(sp.totalAmount) then
+            out[sp.spellID] = (out[sp.spellID] or 0) + sp.totalAmount
+            if num(sp.overkillAmount) then over = over + sp.overkillAmount end
+        end
+    end
+    return out, over
+end
+
+-- read every finished fight of the run (never in combat: then the meter is secret)
+function R.ReadFights()
+    local r = R.Current(true)
+    if not (r and C_DamageMeter and C_DamageMeter.GetCombatSessionFromID) then return 0 end
+    if call(UnitAffectingCombat, "player") or call(InCombatLockdown) then return 0 end
+    R.Roster(r)
+    local now, n = time(), 0
+    for _, f in ipairs(listFights()) do
+        local id = fightId(f)
+        if id and not r.known[id] then
+            local fight = r.f[id]
+            if not (fight and fight.at and now - fight.at > R.RECOUNT) then
+                fight = fight or { v = {} }
+                fight.v = fight.v or {}
+                local any = false
+                for _, t in ipairs(R.TYPES) do if readType(r, id, t, fight) then any = true end end
+                if any then
+                    fight.sp, fight.ok = {}, {}
+                    for g in pairs(fight.v.dmg or {}) do
+                        local sp, over = readSpells(id, g)
+                        if sp then fight.sp[g] = sp; fight.ok[g] = over end
+                    end
+                    fight.at = fight.at or now
+                    r.f[id] = fight
+                    n = n + 1
+                end
+            end
+        end
+    end
+    if n > 0 then diag("read", n) end
+    return n
+end
+
+----------------------------------------------------------------------
+-- Encounters, deaths, pulls, jumps
+----------------------------------------------------------------------
+local encBefore
+function R.OnEncounterStart()
+    encBefore = {}
+    for _, f in ipairs(listFights()) do local id = fightId(f); if id then encBefore[id] = true end end
+end
+
+function R.OnEncounterEnd(...)
+    local _, name, _, _, success = ...
+    local r = R.Current(true)
+    if not r then return end
+    if num(success) and success == 0 then r.wipes = (r.wipes or 0) + 1 end
+    if num(success) and success == 1 then
+        r.enc = r.enc or {}
+        local id = select(1, ...)
+        r.enc[(num(id) and id) or (str(name) and name) or (#r.enc + 1)] = str(name) and name or true
+        for _, d in ipairs({ 3, 10 }) do
+            C_Timer.After(d, function()
+                local ok, err = pcall(R.CheckStats, r)
+                if not ok then OMQ:Error("dungeonreport", err) end
+            end)
+        end
+    end
+    for _, f in ipairs(listFights()) do
+        local id = fightId(f)
+        if id and not r.known[id] and not (encBefore and encBefore[id]) then
+            r.f[id] = r.f[id] or { v = {} }
+            r.f[id].b = true
+            if str(name) then r.f[id].enc = name end
+        end
+    end
+    encBefore = nil
+end
+
+local wasDead, groupFighting = {}, false
+function R.Watch()
+    local r = R.Current(true)
+    if not r then groupFighting = false; return end
+    local units = R.Units()
+    local fighting = {}
+    for g, u in pairs(units) do
+        local dead = call(UnitIsDeadOrGhost, u)
+        if plain(dead) then
+            if dead and not wasDead[g] then r.dp[g] = (r.dp[g] or 0) + 1 end
+            wasDead[g] = dead and true or nil
+        end
+        local c = call(UnitAffectingCombat, u)
+        if plain(c) and c and not (plain(dead) and dead) then fighting[#fighting + 1] = g end
+    end
+    if #fighting > 0 and not groupFighting then
+        r.fights = (r.fights or 0) + 1
+        if #fighting == 1 then r.pulls[fighting[1]] = (r.pulls[fighting[1]] or 0) + 1 end
+    end
+    groupFighting = #fighting > 0
+end
+
+function R.OnJump()
+    local r = R.Current(false)
+    if r then r.jumps = (r.jumps or 0) + 1 end
+end
+
+----------------------------------------------------------------------
+-- Dad numbers (message ES): instance id, guid, coins, yards, jumps
+----------------------------------------------------------------------
+function R.MyDadStats(r, v)
+    local M = OMQ.Measure and OMQ.Measure:Session()
+    local y = M and num(M.yards) and math.max(0, M.yards - (r.y0 or 0)) or 0
+    return { gold = v and v.gold or 0, yards = math.floor(y), jumps = r.jumps or 0 }
+end
+
+function R.SendDadStats(r, v)
+    local g = me()
+    if not (g and OMQ.GetChannel and OMQ:GetChannel()) then return end
+    local d = R.MyDadStats(r, v)
+    OMQ:Send("ES", r.id, g, d.gold, d.yards, d.jumps)
+end
+
+OMQ:RegisterMessage("ES", function(f)
+    local r = R.Current(false) or run()
+    local inst, g = tonumber(f[1]), f[2]
+    if not (r and inst == r.id and str(g)) then return end
+    r.dad[g] = { gold = tonumber(f[3]) or 0, yards = tonumber(f[4]) or 0, jumps = tonumber(f[5]) or 0 }
+end)
+
+----------------------------------------------------------------------
+-- Building the report
+----------------------------------------------------------------------
+local function spellName(id)
+    local n = C_Spell and C_Spell.GetSpellName and call(C_Spell.GetSpellName, id)
+    if not str(n) and GetSpellInfo then n = call(GetSpellInfo, id) end
+    return str(n) and n or ("Spell " .. tostring(id))
+end
+
+function R.Short(n)
+    n = n or 0
+    if n >= 1000000 then return string.format("%.1fM", n / 1000000) end
+    if n >= 10000 then return string.format("%.1fk", n / 1000) end
+    if n >= 1000 then return string.format("%.1fk", n / 1000) end
+    return tostring(math.floor(n + 0.5))
+end
+local function pct(x) return string.format("%d%%", math.floor(x * 100 + 0.5)) end
+
+-- the sums of the run per player
+function R.Sum(r)
+    local P = {}
+    for g, m in pairs(r.m) do
+        P[g] = { g = g, n = m.n or "?", c = m.c, r = m.r, spells = {}, over = 0, bossDmg = 0, bossDeaths = {} }
+        for _, t in ipairs(R.TYPES) do P[g][t[1]] = 0 end
+    end
+    for _, fight in pairs(r.f) do
+        local died = {}
+        for g, a in pairs(fight.v and fight.v.deaths or {}) do if P[g] and a > 0 then died[g] = true end end
+        for _, t in ipairs(R.TYPES) do
+            for g, a in pairs(fight.v and fight.v[t[1]] or {}) do
+                -- deaths: one per fight at most (the meter's number is not proven to be a count)
+                if P[g] then P[g][t[1]] = P[g][t[1]] + (t[1] == "deaths" and (a > 0 and 1 or 0) or a) end
+            end
+        end
+        if fight.b then
+            for g, a in pairs(fight.v and fight.v.dmg or {}) do if P[g] then P[g].bossDmg = P[g].bossDmg + a end end
+            local anyDied = next(died) ~= nil
+            if anyDied then
+                for g, p in pairs(P) do
+                    if not died[g] and (fight.v.dmg and fight.v.dmg[g] or fight.v.heal and fight.v.heal[g]) then
+                        local others = 0
+                        for _ in pairs(died) do others = others + 1 end
+                        p.stood = p.stood or {}
+                        p.stood[#p.stood + 1] = { enc = fight.enc, n = others }
+                    end
+                end
+            end
+        end
+        for g, sp in pairs(fight.sp or {}) do
+            if P[g] then for id, a in pairs(sp) do P[g].spells[id] = (P[g].spells[id] or 0) + a end end
+        end
+        for g, o in pairs(fight.ok or {}) do if P[g] then P[g].over = P[g].over + o end end
+    end
+    for g, p in pairs(P) do
+        p.deaths = math.max(p.deaths or 0, r.dp[g] or 0)
+        p.pulls = r.pulls[g] or 0
+        local d = r.dad[g]
+        if d then p.dad = true; p.gold, p.yards, p.jumps = d.gold, d.yards, d.jumps end
+        local best, bestA = nil, 0
+        for id, a in pairs(p.spells) do if a > bestA or (a == bestA and best and id < best) then best, bestA = id, a end end
+        p.top, p.topA = best, bestA
+    end
+    return P
+end
+
+-- roles: the game's role, else from the numbers (most damage taken = tank, most of the healing = healer)
+local function roles(P, tot)
+    local tank, healer
+    for g, p in pairs(P) do
+        if p.r == "TANK" then tank = g elseif p.r == "HEALER" then healer = g end
+    end
+    if not tank and tot.taken > 0 then
+        local best
+        for g, p in pairs(P) do if not best or p.taken > P[best].taken then best = g end end
+        if best and P[best].taken / tot.taken >= 0.4 then tank = best end
+    end
+    if not healer and tot.heal > 0 then
+        local best
+        for g, p in pairs(P) do if not best or p.heal > P[best].heal then best = g end end
+        if best and best ~= tank and P[best].heal / tot.heal >= 0.5 then healer = best end
+    end
+    for g, p in pairs(P) do p.role = (g == tank and "TANK") or (g == healer and "HEALER") or "DAMAGER" end
+end
+
+-- the catalog: test(p, ctx) returns a score (1 = just enough) or nil, the stat text and a small line under it.
+-- Every title is meant to be funny or cool; none says that somebody was bad (as in Titles.lua).
+R.CATALOG = {
+    { id = "wreck", text = "the Wrecking Ball", test = function(p, c)
+        local s = c.tot.dmg > 0 and p.dmg / c.tot.dmg or 0
+        if s >= 0.30 then return s * c.n, pct(s) .. " of all damage", R.Short(p.dmg) .. " damage" end
+    end },
+    { id = "boss", text = "the Boss Slayer", test = function(p, c)
+        local s = c.tot.bossDmg > 0 and p.bossDmg / c.tot.bossDmg or 0
+        if s >= 0.30 then return s * c.n * 1.05, pct(s) .. " of boss damage", R.Short(p.bossDmg) .. " on bosses" end
+    end },
+    { id = "trick", text = "One-Trick Hero", test = function(p, c)
+        if not p.top or p.dmg <= 0 or c.tot.dmg <= 0 or p.dmg / c.tot.dmg < 0.10 then return nil end
+        local s = p.topA / p.dmg
+        if s >= 0.60 then return 1 + (s - 0.6) * 5, spellName(p.top) .. ": " .. pct(s) .. " of the damage", R.Short(p.topA) .. " damage" end
+    end },
+    { id = "over", text = "the Overkiller", test = function(p, c)
+        if p.over >= 1000 and c.avg.over > 0 then return p.over / c.avg.over * 0.8, R.Short(p.over) .. " overkill damage", "more than needed" end
+    end },
+    { id = "wall", text = "the Brick Wall", test = function(p, c)
+        local s = c.tot.taken > 0 and p.taken / c.tot.taken or 0
+        if p.role == "TANK" and s >= 0.35 then return s * c.n, pct(s) .. " of all damage taken", "Tank" end
+    end },
+    { id = "angel", text = "the Guardian Angel", test = function(p, c)
+        local s = c.tot.heal > 0 and p.heal / c.tot.heal or 0
+        if p.role == "HEALER" and p.heal > 0 then return 1 + s * c.n, R.Short(p.heal) .. " healing", pct(s) .. " of all healing" end
+    end },
+    { id = "bubble", text = "Bubble Wrap", test = function(p, c)
+        local s = c.tot.absorb > 0 and p.absorb / c.tot.absorb or 0
+        if p.absorb >= 500 and s >= 0.4 then return s * c.n * 0.9, R.Short(p.absorb) .. " absorbed", "shields up" end
+    end },
+    { id = "medic", text = "Self-Made Medic", test = function(p, c)
+        local s = c.tot.heal > 0 and p.heal / c.tot.heal or 0
+        if p.role ~= "HEALER" and s >= 0.10 then return s * 10, R.Short(p.heal) .. " healing on the side", pct(s) .. " of all healing" end
+    end },
+    { id = "kick", text = "the Silencer", test = function(p, c)
+        if p.kick >= 3 and c.avg.kick > 0 then return p.kick / c.avg.kick, p.kick .. " interrupts", "" end
+    end },
+    { id = "dispel", text = "the Cleanser", test = function(p, c)
+        if p.dispel >= 3 and c.avg.dispel > 0 then return p.dispel / c.avg.dispel, p.dispel .. " dispels", "" end
+    end },
+    { id = "dodge", text = "the Dodger", test = function(p, c)
+        if p.role == "TANK" or c.n < 3 or c.tot.avoid <= 0 then return nil end
+        local s = p.avoid / c.tot.avoid
+        if s <= 0.05 then return 1.2 + (0.05 - s) * 4, "only " .. pct(s) .. " of the avoidable damage", "light on the feet" end
+    end },
+    { id = "stand", text = "Last One Standing", test = function(p, c)
+        if not p.stood then return nil end
+        local best
+        for _, s in ipairs(p.stood) do if not best or s.n > best.n then best = s end end
+        return 1.5 + best.n * 0.2, best.enc and ("survived " .. best.enc) or "survived a boss fight", best.n == 1 and "1 other fell" or (best.n .. " others fell")
+    end },
+    { id = "untouch", text = "the Untouchable", test = function(p, c)
+        if p.deaths == 0 and c.deaths > 0 then return 1.3, "0 deaths, group had " .. c.deaths, "" end
+    end },
+    { id = "phoenix", text = "the Phoenix", test = function(p)
+        if p.deaths >= 2 then return p.deaths * 0.6, "fell " .. p.deaths .. "x, got up " .. p.deaths .. "x", "" end
+    end },
+    { id = "pull", text = "the Pull Magnet", test = function(p, c)
+        if p.pulls >= 3 and c.fights > 0 and p.pulls / c.fights >= 0.25 and c.avg.pulls > 0 then
+            return p.pulls / c.avg.pulls * 0.9, "first in " .. p.pulls .. " of " .. c.fights .. " fights", ""
+        end
+    end },
+    { id = "gold", text = "Gold Digger", test = function(p, c)
+        if p.dad and (p.gold or 0) >= 100 and c.avg.gold > 0 then
+            return p.gold / c.avg.gold * 0.8, (OMQ.DungeonWin and OMQ.DungeonWin.Gold(p.gold) or tostring(p.gold)) .. " looted", ""
+        end
+    end },
+    { id = "legs", text = "Marathon Legs", test = function(p, c)
+        if p.dad and (p.yards or 0) >= 500 and c.avg.yards > 0 then return p.yards / c.avg.yards * 0.8, R.Short(p.yards) .. " yards walked", "" end
+    end },
+    { id = "bunny", text = "the Bunny", test = function(p, c)
+        if p.dad and (p.jumps or 0) >= 30 and c.avg.jumps > 0 then return p.jumps / c.avg.jumps * 0.8, p.jumps .. " jumps", "" end
+    end },
+}
+-- the emote in the full screen view (animation ids of the game's AnimationData; decision 829): every player cheers,
+-- whatever his title (MadDadVibe, 2026-12-01); /omq report anim tries the others
+R.ANIM = { STAND = 0, BOW = 66, WAVE = 67, CHEER = 68, DANCE = 69, LAUGH = 70, RUDE = 73, ROAR = 74, KNEEL = 75,
+    CHICKEN = 78, APPLAUD = 80, SHOUT = 81, FLEX = 82, SHY = 83, POINT = 84, SALUTE = 113 }
+function R.Anim() return R.ANIM.CHEER end
+R.FALLBACK = { id = "mate", text = "the Companion" }
+local BY_ID = { mate = R.FALLBACK }
+for i, t in ipairs(R.CATALOG) do t.order = i; BY_ID[t.id] = t end
+R.ById = BY_ID
+
+-- one title per player: the highest score of the group first, each title once
+function R.Assign(P, ctx)
+    local cand = {}
+    for g, p in pairs(P) do
+        for _, t in ipairs(R.CATALOG) do
+            local ok, score, a, b = pcall(t.test, p, ctx)
+            if ok and num(score) and score >= 1 then cand[#cand + 1] = { g = g, t = t, s = score, a = a, b = b } end
+        end
+    end
+    table.sort(cand, function(x, y)
+        if x.s ~= y.s then return x.s > y.s end
+        if x.t.order ~= y.t.order then return x.t.order < y.t.order end
+        return x.g < y.g
+    end)
+    local usedT, out = {}, {}
+    for _, c in ipairs(cand) do
+        if not out[c.g] and not usedT[c.t.id] then
+            usedT[c.t.id] = true
+            out[c.g] = { id = c.t.id, a = c.a, b = c.b or "" }
+        end
+    end
+    for g in pairs(P) do
+        if not out[g] then out[g] = { id = "mate", a = (ctx.bossText ~= "0" and (ctx.bossText .. " bosses together") or "the whole run together"), b = "" } end
+    end
+    return out
+end
+
+-- the report of a run: header numbers, players in group order (tank, healer, then the rest by damage)
+function R.Build(r, v)
+    r = r or run()
+    if not r then return nil end
+    local W = OMQ.DungeonWin
+    v = v or (W and W.Visit())
+    local P = R.Sum(r)
+    local tot, n = { bossDmg = 0 }, 0
+    for _, t in ipairs(R.TYPES) do tot[t[1]] = 0 end
+    local extra = { over = 0, pulls = 0, gold = 0, yards = 0, jumps = 0 }
+    local dads = 0
+    for _, p in pairs(P) do
+        n = n + 1
+        for k in pairs(tot) do tot[k] = tot[k] + (p[k] or 0) end
+        extra.over, extra.pulls = extra.over + p.over, extra.pulls + p.pulls
+        if p.dad then dads = dads + 1; extra.gold = extra.gold + (p.gold or 0); extra.yards = extra.yards + (p.yards or 0); extra.jumps = extra.jumps + (p.jumps or 0) end
+    end
+    if n == 0 then return nil end
+    roles(P, tot)
+    local deaths = 0
+    for _, p in pairs(P) do deaths = deaths + p.deaths end
+    local down, all = 0, 0
+    if W and v and v.key then
+        for _, b in ipairs((W.Bosses(v.key))) do
+            if v.dead and v.dead[b.npc] then down = down + 1 end
+            if not b.opt then all = all + 1 end
+        end
+    end
+    -- no boss list for this dungeon: the boss fights the game reported as won (decision 831)
+    local encN = 0
+    for _ in pairs(r.enc or {}) do encN = encN + 1 end
+    if all == 0 then down = math.max(down, encN) end
+    if all > 0 then all = math.max(all, down) end
+    local avg = { over = extra.over / n, pulls = extra.pulls / n, kick = tot.kick / n, dispel = tot.dispel / n,
+        gold = dads > 0 and extra.gold / dads or 0, yards = dads > 0 and extra.yards / dads or 0, jumps = dads > 0 and extra.jumps / dads or 0 }
+    local ctx = { tot = tot, n = n, avg = avg, deaths = deaths, fights = r.fights or 0, bossText = all > 0 and (down .. "/" .. all) or tostring(down) }
+    local titles = R.Assign(P, ctx)
+    local list = {}
+    for g, p in pairs(P) do
+        local t = titles[g]
+        list[#list + 1] = { g = g, n = p.n, c = p.c, role = p.role, dad = p.dad, title = t.id, a = t.a, b = t.b, dmg = p.dmg }
+    end
+    local rank = { TANK = 1, HEALER = 2, DAMAGER = 3 }
+    table.sort(list, function(x, y)
+        if rank[x.role] ~= rank[y.role] then return rank[x.role] < rank[y.role] end
+        if x.dmg ~= y.dmg then return x.dmg > y.dmg end
+        return x.g < y.g
+    end)
+    return { id = r.id, vt = r.vt, nm = (v and v.nm) or r.nm or "Dungeon", down = down, all = all, deaths = deaths,
+        wipes = r.wipes or 0, clear = (r.clear or (v and v.done)) and true or nil, s = v and v.s or 0, t = time(), p = list, fights = r.fights or 0 }
+end
+
+function R.TitleText(id) local t = BY_ID[id]; return t and t.text or "the Companion" end
+
+----------------------------------------------------------------------
+-- The leader's report (decision 829): the dad with the lowest GUID sends his whole report, the others show exactly
+-- that one. EH: instance id, bosses down, bosses, deaths, wipes, number of players.
+-- ET: instance id, column, guid, title id, stat text, small line, name, class. Sent three times (0, 2, 4 s: a message
+-- can be locked in an instance); the others wait up to 8 s for a complete one, else they show their own.
+----------------------------------------------------------------------
+function R.Leader()
+    local mine = me()
+    if not mine then return false end
+    local units = R.Units()
+    for g in pairs(OMQ.users or {}) do
+        if units[g] and g < mine then return false end
+    end
+    return true
+end
+
+local fromLeader = {}          -- inst -> { head = {...}, rows = { [i] = row }, at }
+local function leaderOf(inst)
+    local x = fromLeader[inst]
+    if not x then x = { rows = {} }; fromLeader[inst] = x end
+    x.at = GetTime()
+    return x
+end
+
+OMQ:RegisterMessage("EH", function(f)
+    local inst = tonumber(f[1])
+    if not inst then return end
+    leaderOf(inst).head = { down = tonumber(f[2]) or 0, all = tonumber(f[3]) or 0, deaths = tonumber(f[4]) or 0,
+        wipes = tonumber(f[5]) or 0, n = tonumber(f[6]) or 0 }
+end)
+
+OMQ:RegisterMessage("ET", function(f)
+    local inst, i, g, id = tonumber(f[1]), tonumber(f[2]), f[3], f[4]
+    if not (inst and i and i >= 1 and i <= 5 and str(g) and str(id) and BY_ID[id]) then return end
+    leaderOf(inst).rows[i] = { g = g, title = id, a = f[5] or "", b = f[6] or "", n = f[7] ~= "" and f[7] or "?",
+        c = f[8] ~= "" and f[8] or nil }
+end)
+
+-- the leader's report for my report rep, when it came complete (nil otherwise)
+function R.LeaderReport(rep)
+    local x = rep and fromLeader[rep.id]
+    if not (x and x.head and x.head.n > 0 and GetTime() - x.at < 300) then return nil end
+    local list = {}
+    for i = 1, x.head.n do
+        local row = x.rows[i]
+        if not row then return nil end
+        list[i] = { g = row.g, n = row.n, c = row.c, title = row.title, a = row.a, b = row.b }
+    end
+    return { id = rep.id, vt = rep.vt, nm = rep.nm, s = rep.s, t = rep.t, fights = rep.fights, down = x.head.down,
+        all = x.head.all, deaths = x.head.deaths, wipes = x.head.wipes, p = list, synced = true }
+end
+
+function R.SendReport(rep)
+    if not (OMQ.GetChannel and OMQ:GetChannel()) then return end
+    OMQ:Send("EH", rep.id, rep.down, rep.all, rep.deaths, rep.wipes or 0, #rep.p)
+    for i, p in ipairs(rep.p) do
+        OMQ:Send("ET", rep.id, i, p.g, p.title, (p.a or ""):sub(1, 70), (p.b or ""):sub(1, 50), (p.n or ""):sub(1, 40), p.c or "")
+    end
+end
+
+----------------------------------------------------------------------
+-- When to show it
+----------------------------------------------------------------------
+local doneAt, builtAt
+function R.Show(rep, keep)
+    local s = R.Saved()
+    local g = me()
+    if s and g then s.last[g] = rep end
+    if not keep then R.pending = nil end
+    OMQ:Fire("DUNGEON_REPORT", rep)
+end
+
+local function everybodyAlive()
+    for _, u in pairs(R.Units()) do
+        local d = call(UnitIsDeadOrGhost, u)
+        if plain(d) and d then return false end
+    end
+    return true
+end
+
+local function anyFighting()
+    for _, u in pairs(R.Units()) do
+        local c = call(UnitAffectingCombat, u)
+        if plain(c) and c then return true end
+    end
+    return false
+end
+
+R.LEADER_WAIT = 8
+R.RESEND = { 2, 4 }            -- the leader sends his report again after these seconds
+R.ES_AGAIN = { 3, 6 }          -- the dad numbers are sent again after these seconds
+
+function R.Tick()
+    local r, v = R.Current(true)
+    if not r then return end
+    R.Roster(r)
+    if not (v.done or r.clear) or r.shown then return end
+    local now = GetTime()
+    if not doneAt or r.doneVt ~= r.vt then
+        doneAt, builtAt, r.doneVt, r.esN = now, nil, r.vt, 0
+        R.SendDadStats(r, v)
+        return
+    end
+    local n = r.esN or 0
+    if R.ES_AGAIN[n + 1] and now - doneAt >= R.ES_AGAIN[n + 1] then r.esN = n + 1; R.SendDadStats(r, v) end
+    if builtAt then
+        local rep = R.pending
+        if not rep then return end
+        if rep.leader then
+            local k = rep.sent or 1
+            if R.RESEND[k] and now - builtAt >= R.RESEND[k] then rep.sent = k + 1; R.SendReport(rep) end
+            if not rep.showed then rep.showed = true; R.Show(rep, true) end
+            if not R.RESEND[rep.sent or 1] then r.shown = true; R.pending = nil end
+            return
+        end
+        local synced = R.LeaderReport(rep)
+        if synced then r.shown = true; R.Show(synced); return end
+        if now - builtAt >= R.LEADER_WAIT then
+            rep.own = true
+            r.shown = true
+            R.Show(rep)
+        end
+        return
+    end
+    if now - doneAt < R.DELAY or anyFighting() or call(InCombatLockdown) then return end
+    if not everybodyAlive() and now - doneAt < R.DELAY + R.WAIT_ALIVE then return end
+    R.ReadFights()
+    local rep = R.Build(r, v)
+    if not rep then r.shown = true; return end
+    builtAt = now
+    R.pending = rep
+    if R.Leader() then
+        rep.leader = true
+        rep.synced = next(OMQ.users or {}) ~= nil or nil
+        rep.sent = 1
+        R.SendReport(rep)
+    end
+end
+
+-- after a fight: read it a few times while the meter may still add to it
+local lastStat = 0
+local function afterFight()
+    -- the statistics once more after a fight (an end boss without ENCOUNTER_END), at most every 20 s
+    local r = run()
+    if r and not r.clear and GetTime() - lastStat >= 20 then
+        lastStat = GetTime()
+        C_Timer.After(3, function()
+            local ok, err = pcall(R.CheckStats, r)
+            if not ok then OMQ:Error("dungeonreport", err) end
+        end)
+    end
+    for _, d in ipairs({ 1, 5, 15, R.RECOUNT }) do
+        C_Timer.After(d, function()
+            local ok, err = pcall(R.ReadFights)
+            if not ok then OMQ:Error("dungeonreport", err) end
+        end)
+    end
+end
+
+----------------------------------------------------------------------
+-- Commands
+----------------------------------------------------------------------
+-- what the damage meter gives now (to check in the game what is secret)
+function R.Probe()
+    local out = {}
+    local avail = C_DamageMeter and C_DamageMeter.IsDamageMeterAvailable and call(C_DamageMeter.IsDamageMeterAvailable)
+    out[#out + 1] = "damage meter: " .. (C_DamageMeter and ("there, available " .. tostring(avail)) or "missing")
+    local list = listFights()
+    out[#out + 1] = "fights in the meter: " .. #list .. (call(UnitAffectingCombat, "player") and " (in combat: secret now)" or "")
+    local f = list[#list]
+    local id = fightId(f)
+    if id and C_DamageMeter.GetCombatSessionFromID then
+        local units = R.Units()
+        for _, t in ipairs(R.TYPES) do
+            local ok, session = pcall(C_DamageMeter.GetCombatSessionFromID, id, typeId(t))
+            if ok and type(session) == "table" and type(session.combatSources) == "table" then
+                local src, sg, sn, sa, known = 0, 0, 0, 0, 0
+                for _, s in ipairs(session.combatSources) do
+                    src = src + 1
+                    local g = s.sourceGUID or s.GUID or s.guid
+                    if not plain(g) then sg = sg + 1 elseif units[g] then known = known + 1 end
+                    if not plain(s.name) then sn = sn + 1 end
+                    if not num(s.totalAmount) then sa = sa + 1 end
+                end
+                out[#out + 1] = string.format("  %s: %d sources, %d group members, secret guid %d, name %d, amount %d", t[1], src, known, sg, sn, sa)
+            else
+                out[#out + 1] = "  " .. t[1] .. ": not readable"
+            end
+        end
+    end
+    local r = run()
+    if r then
+        local fights, boss = 0, 0
+        for _, x in pairs(r.f) do fights = fights + 1; if x.b then boss = boss + 1 end end
+        out[#out + 1] = string.format("this run: %d fights read (%d boss), %d group fights, %d members, %d wipes", fights, boss, r.fights or 0,
+            (function() local k = 0 for _ in pairs(r.m) do k = k + 1 end return k end)(), r.wipes or 0)
+    end
+    local s = R.Saved()
+    if s then
+        local d = {}
+        for k, n in pairs(s.diag) do d[#d + 1] = k .. " " .. n end
+        table.sort(d)
+        out[#out + 1] = "counters: " .. (#d > 0 and table.concat(d, ", ") or "none")
+    end
+    return out
+end
+
+-- a sample report with the own character in every column
+function R.Sample()
+    local g = me() or "Player-0"
+    local _, c = call(UnitClass, "player")
+    local n = call(UnitName, "player") or "Dad"
+    local rows = {
+        { "wall", "61% of all damage taken", "Tank", "TANK" }, { "angel", "48.2k healing", "34% of all healing", "HEALER" },
+        { "wreck", "34% of all damage", "142.8k damage" }, { "kick", "14 interrupts", "" }, { "pull", "first in 9 of 31 fights", "" } }
+    local p = {}
+    for i, x in ipairs(rows) do
+        p[i] = { g = (i == 1) and g or (g .. "-" .. i), sample = true, n = n, c = str(c) and c or "WARRIOR", role = x[4] or "DAMAGER", title = x[1], a = x[2], b = x[3] }
+    end
+    return { nm = "Zul'Farrak", down = 8, all = 8, deaths = 0, wipes = 0, s = 3900, t = time(), p = p, sample = true }
+end
+
+OMQ:RegisterCommand("report", function(arg)
+    if arg == "probe" then
+        OMQ:Print("dungeon report probe")
+        for _, l in ipairs(R.Probe()) do print("  " .. l) end
+        return
+    end
+    if arg == "test" then OMQ:Fire("DUNGEON_REPORT", R.Sample()); return end
+    local a = arg and arg:match("^anim%s*(%S*)")
+    if a then
+        local id = tonumber(a) or R.ANIM[a:upper()]
+        if not id then
+            local names = {}
+            for k, n in pairs(R.ANIM) do names[#names + 1] = k:lower() .. " " .. n end
+            table.sort(names)
+            OMQ:Print("dungeon report: /omq report anim <id or name>, " .. table.concat(names, ", "))
+            return
+        end
+        local rep = R.Sample()
+        rep.anim = id
+        OMQ:Fire("DUNGEON_REPORT", rep)
+        return
+    end
+    if arg == "now" then
+        R.ReadFights()
+        local rep = R.Build()
+        if rep then OMQ:Fire("DUNGEON_REPORT", rep) else OMQ:Print("dungeon report: no dungeon run yet") end
+        return
+    end
+    local s, g = R.Saved(), me()
+    local rep = s and g and s.last[g]
+    if rep then OMQ:Fire("DUNGEON_REPORT", rep) else OMQ:Print("dungeon report: none yet ('now' builds one of the current run, 'test' a sample)") end
+end, "dungeon report: the last one again ('now': of the current run, 'test': a sample, 'anim <id>': the sample with one emote, 'probe': what the damage meter gives)")
+
+----------------------------------------------------------------------
+-- Wiring
+----------------------------------------------------------------------
+local frame = CreateFrame("Frame")
+for _, e in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE" }) do frame:RegisterEvent(e) end
+frame:SetScript("OnEvent", function(_, event, ...)
+    if not R.ready then return end
+    local ok, err = pcall(function(...)
+        if event == "ENCOUNTER_START" then R.OnEncounterStart(...)
+        elseif event == "ENCOUNTER_END" then R.OnEncounterEnd(...)
+        elseif event == "PLAYER_REGEN_ENABLED" then if R.Current(true) then afterFight() end
+        else local r = R.Current(false); if r then R.Roster(r) end end
+    end, ...)
+    if not ok then OMQ:Error("dungeonreport", err) end
+end)
+
+OMQ:On("READY", function()
+    R.ready = true
+    if hooksecurefunc and type(_G.JumpOrAscendStart) == "function" then
+        hooksecurefunc("JumpOrAscendStart", function() pcall(R.OnJump) end)
+    end
+    C_Timer.NewTicker(R.PULL_TICK, function()
+        local ok, err = pcall(R.Watch)
+        if not ok then OMQ:Error("dungeonreport", err) end
+    end)
+    C_Timer.NewTicker(1, function()
+        local ok, err = pcall(R.Tick)
+        if not ok then OMQ:Error("dungeonreport", err) end
+    end)
+end)

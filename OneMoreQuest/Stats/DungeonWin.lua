@@ -63,7 +63,11 @@ local function nameKey(name)
             if d.name and d.key then DQ_NAMES[d.name:lower()] = d.key end
         end
     end
-    return str(name) and DQ_NAMES[name:lower()] or nil
+    if not str(name) then return nil end
+    local low = name:lower()
+    -- localized names of new Forever dungeons (decision 831)
+    local dn = OMQ.DungeonWinExtra and OMQ.DungeonWinExtra.dnames
+    return DQ_NAMES[low] or (dn and dn[low]) or nil
 end
 
 function W.Title(key)
@@ -424,6 +428,9 @@ function W.Dead(npc, share, name)
     if not mine or v.dead[npc] then return false end
     v.dead[npc] = time()
     if W.Left(v) == 0 then v.done = true end
+    -- the end boss of a dungeon with skippable bosses ends it too (decision 831)
+    local fin = extra().final
+    if fin and fin[v.key] == npc then v.done = true end
     if share and OMQ.GetChannel and OMQ:GetChannel() then OMQ:Send("DW", v.id, npc) end
     changed()
     return true

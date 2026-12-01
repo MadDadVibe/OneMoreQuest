@@ -21,6 +21,14 @@ OMQ.DungeonLoot.dal = { { 247126, 273032 }, { 245999, 273031 }, { 246017, 273046
 OMQ.DungeonLoot.gnom = { { 7361, 9445, 274043, 274042 }, { 7079, 9452, 9453, 9454 }, { 6235, 9446, 9447, 9448 }, { 6229, 9449, 9450, 274068 }, { 7800, 9458, 9459, 9461, 9492 }, { 6228, 9455, 9456, 9457 } }
 OMQ.DungeonLoot.rfk = { { 6168, 274155, 274149, 274152 }, { 4424, 6681, 274158, 274159, 252820 }, { 4428, 2816, 6685, 6682 }, { 4420, 6687, 6686, 274161, 251379, 252821 }, { 4422, 6691, 6690, 274160, 251378 }, { 4421, 6693, 6694, 6692, 273103 }, { 4425, 6695, 6697, 6696 }, { 4842, 6689, 6688 } }
 OMQ.DungeonLoot.dm = { { 644, 872, 5187, 273289, 251362, 251364, 253906 }, { 3586, 5443, 5444 }, { 642, 1937, 2169, 285292 }, { 643, 5194, 5195, 273293, 273092, 251360, 251364, 253902 }, { 1763, 1156, 5199, 273297, 252777, 252778, 252780, 252782, 253904, 253906, 273086 }, { 646, 7230, 5192, 5196, 284715, 251362, 252779, 252780, 252781, 252782 }, { 647, 5201, 10403, 5200 }, { 639, 5193, 5202, 10399, 5191, 2874, 252799, 252800, 252801, 252803, 253938, 253948 }, { 645, 5198, 5197, 273298, 251360, 252778, 252779, 253910, 253912, 273102 } }
+-- Blackmaw Hold and Shaper's Terrace (decision 831): bosses, NPC ids and boss loot after the Wowhead Forever dungeon
+-- guides and Warcraft Tavern, 2026-12-01 (order as Wowhead lists them; the last boss ends the dungeon, see final below)
+OMQ.DungeonLoot.bmh = { { 247195, 280064, 280062, 280063 }, { 247206, 280058, 280057, 280056 }, { 247198, 280061, 280059, 280060 },
+    { 247231, 280072, 280073, 280071 }, { 247207, 280067, 280066, 280065 }, { 247209, 280070, 280069, 280068 },
+    { 247234, 280076, 280075, 280074 }, { 269104, 280079, 280080 }, { 247412, 280081, 280082 }, { 269111, 280078, 280077 } }
+OMQ.DungeonLoot.shp = { { 253201, 280010, 280011, 280009 }, { 262297, 280026, 280027 }, { 261974, 280028, 280029 },
+    { 261813, 280016, 280017, 280015 }, { 262081, 280031, 280032 }, { 261812, 280019, 280018, 280020 }, { 272561 },
+    { 261811, 280013, 280014, 280012 }, { 262127, 280045, 280022, 280021 }, { 261809, 280024, 280025, 280023, 273116, 273128 } }
 OMQ.QuestStarts = OMQ.QuestStarts or {}
 local S = OMQ.QuestStarts
 S[5724] = { 5724, "Returning the Lost Satchel", "Grimtotem Satchel", nil, 0, 0.0, 0.0, "inside" }
@@ -174,12 +182,22 @@ OMQ.DungeonWinExtra = {
               [258966] = "Slavecrusher Grox", [258972] = "Twilight Commander Zarmok", [259281] = "War Handler Ashka",
               [258964] = "Nar'gurk", [264773] = "Bossman Toof", [258968] = "Overlord Mugg",
               [255997] = "Tidemistress Ca'zass", [255391] = "Overseer Wrex", [256236] = "The Questioner",
-              [257016] = "Katerina the Cleaner", [255702] = "Blazeroar", [255707] = "Zarla Ober" },
-    rare = { [264177] = true, [264172] = true },
-    opt = { [270887] = true, [264773] = true },
+              [257016] = "Katerina the Cleaner", [255702] = "Blazeroar", [255707] = "Zarla Ober",
+              [247195] = "Withermaw", [247206] = "Impaan the Imprisoner", [247198] = "Bonesnout the Unbroken",
+              [247231] = "Unbound Spirit", [247207] = "Blackmaw Behemoth", [247209] = "Elder Shaman Bloodmane",
+              [247234] = "Varrox Bleakhoof", [269104] = "Moontouched Wanderer", [247412] = "Mopes", [269111] = "Gortek the Apprentice",
+              [253201] = "Titanosaur", [262297] = "Snowtalon", [261974] = "Cinder", [261813] = "Venomridge", [262081] = "Bolt",
+              [261812] = "Thunderhoof", [272561] = "Vitrix", [261811] = "Tor'Rel", [262127] = "Direhorn Matriarch", [261809] = "Nanaya" },
+    rare = { [264177] = true, [264172] = true, [269104] = true, [247412] = true, [269111] = true },
+    opt = { [270887] = true, [264773] = true, [272561] = true },
+    -- the end boss of a dungeon whose other bosses may be skipped: its death ends the dungeon (decision 831)
+    final = { bmh = 247234, shp = 261809 },
+    -- dungeon names of a German client (the English ones come from OMQ.Dungeons)
+    dnames = { ["die schwarzschlundfeste"] = "bmh", ["schwarzschlundfeste"] = "bmh" },
     alias = { [270882] = 258905, [270883] = 258924, [270884] = 260042, [270885] = 260202, [269586] = 260202,
               [260274] = 260243, [267852] = 260243, [269466] = 260243, [270886] = 260243,
-              [263886] = 270887, [273738] = 270887, [270888] = 264177, [255707] = 255702 },
+              [263886] = 270887, [273738] = 270887, [270888] = 264177, [255707] = 255702,
+              [247996] = 247207, [253218] = 261811 },
 }
 -- the creature id a boss is counted under (its alias resolved)
 function OMQ.BossNpc(id)

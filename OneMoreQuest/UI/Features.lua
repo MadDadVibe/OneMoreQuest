@@ -36,6 +36,7 @@ FE.SECTIONS = {
         "Upgrade arrows: a green arrow on items that are an upgrade for you, a blue one for another dad, in bags, bank, loot, rolls, merchants and quest rewards",
         "Dungeon window: in every dungeon the time, the XP from mobs, the coins looted and the bosses and rares with a red X when dead; hover over a boss for its loot, fold it to one line",
         "Dungeon XP: when you leave a dungeon, a card shows the XP you got inside and its XP per hour against your XP per hour outside",
+        "End-of-dungeon report: after the last boss every member of the group stands on screen as a 3D model with a title and the best number of the run",
         "Progress Check: the milestones of your class, the dungeons and, on request, the quest zones by level; a click on a zone leads to its quest hub",
         "BiS Check: the pre-raid best-in-slot items of your spec (Pre-Raid BiS or Realistic) and where each comes from; click an item to put it on a shopping list or get the arrow there, and see which dungeons and quests are worth it at your level",
     } },
