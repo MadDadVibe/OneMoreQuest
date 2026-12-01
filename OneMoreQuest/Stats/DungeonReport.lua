@@ -611,7 +611,9 @@ function R.PerSecond(r, g, k, bossOnly)
             end
         end
     end
-    if missing or time <= 0 then
+    -- fights without a length (the meter's list keeps only the newest ones) are left out (decision 839); only
+    -- when no fight has one, my own clock
+    if time <= 0 then
         local own = bossOnly and r.bt or r.ct
         if not (num(own) and own > 0) then return 0 end
         return math.floor(amount / own + 0.5)
