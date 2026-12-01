@@ -98,6 +98,7 @@ function M:Evaluate()
                             else
                                 cur.text, cur.icon, cur.color = a.text, a.icon or cur.icon, a.color or cur.color
                                 cur.cast, cur.unit, cur.go, cur.open, cur.macro = a.cast, a.unit, a.go, a.open, a.macro
+                                cur.click = a.click
                                 cur.useItem, cur.weapon, cur.weaponSlots = a.useItem, a.weapon, a.weaponSlots
                                 cur.silence = a.silence
                                 cur.tipLines, cur.tipLink = a.tipLines, a.tipLink
@@ -669,6 +670,7 @@ function M:Render()
             card.weapon = a.weapon and a.useItem or false
             card.wSlots = a.weapon and a.weaponSlots or false
             card.open = a.open or false
+            card.click = a.click or false
             card.tipLines = a.tipLines or false
             card.tipLink = a.tipLink or false
             if card.SetAttribute and not (InCombatLockdown and InCombatLockdown()) then
@@ -686,6 +688,11 @@ function M:Render()
                     card:SetAttribute("item1", a.useItem)
                     -- always on me, also with a friendly target selected (a scroll would go to the target)
                     card:SetAttribute("unit1", "player")
+                elseif a.click and not moveMode then
+                    -- a game button clicked by the secure template: a window opened from addon code would carry
+                    -- OMQ's taint into the action bars (fix 827, the talent card)
+                    card:SetAttribute("type1", "click")
+                    card:SetAttribute("clickbutton1", a.click)
                 else
                     card:SetAttribute("type1", nil)
                 end
@@ -710,6 +717,7 @@ function M:Render()
             card.cast = false
             card.macro = false
             card.open = false
+            card.click = false
             card.weapon, card.wShow = false, false
             M.RefreshWeapons(card)
             if card.SetAttribute and not (InCombatLockdown and InCombatLockdown()) then card:SetAttribute("type1", nil) end

@@ -1592,23 +1592,16 @@ function M.UnspentTalents(report)
     return best, exact
 end
 
--- opens the talent tree: WoW Forever's player spells frame, older clients' talent frame (decision 234)
-function M.OpenTalents()
-    local P = PlayerSpellsUtil
-    local tries = {
-        P and P.OpenToClassTalentsTab or false,
-        P and P.ToggleClassTalentOrSpecFrame or false,
-        ToggleTalentFrame or false,
-    }
-    for _, fn in ipairs(tries) do
-        if type(fn) == "function" then
-            local ok, err = pcall(fn)
-            if ok then return true end
-            M.talentOpenError = tostring(err)
-        end
+-- the game's own talent button (micro menu); the talent card clicks it through its secure template (fix 827):
+-- opening the talent window from addon code ran its OnShow (MultiActionBar_ShowAllGrids) with OMQ's taint,
+-- the multi bars kept that taint until a reload and threw the SetCooldown "secret values" error in combat
+M.TALENT_BUTTONS = { "TalentMicroButton", "PlayerSpellsMicroButton" }
+function M.TalentButton()
+    for _, name in ipairs(M.TALENT_BUTTONS) do
+        local b = _G[name]
+        if type(b) == "table" and b.Click then return b end
     end
-    OMQ:Print("Could not open the talent tree" .. (M.talentOpenError and (": " .. M.talentOpenError) or "") .. " - press N")
-    return false
+    return nil
 end
 
 M:Register({
@@ -1621,7 +1614,8 @@ M:Register({
                 text = exact == false and "You have unspent talent points"
                     or (n .. " unspent talent point" .. (n == 1 and "" or "s")),
                 icon = "Interface\\Icons\\Ability_Marksmanship", color = GOLD,
-                open = M.OpenTalents,          -- a click opens the talent tree (decision 234)
+                -- a click opens the talent tree (decision 234) through the game's own button (fix 827)
+                click = M.TalentButton(),
             } }
         end
     end,

@@ -85,6 +85,8 @@ W.APIS = {
     { nil, "SetOverrideBindingItem" }, { nil, "SetOverrideBindingMacro" }, { nil, "ClearOverrideBindings" },
     { nil, "SetBinding" }, { nil, "SetBindingClick" }, { nil, "SaveBindings" },
     { nil, "UseInventoryItem" }, { nil, "UseItemByName" }, { "C_Item", "UseItemByName" },
+    -- fix 827: windows opened from addon code (the spellbook/talent window shows the bar grids in its OnShow)
+    { nil, "ShowUIPanel" }, { nil, "HideUIPanel" }, { nil, "ToggleFrame" },
 }
 
 function W.HookAll()
@@ -112,7 +114,8 @@ W.BUTTONS = { "ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightBu
     "MultiBarLeftButton", "MultiBar5Button", "MultiBar6Button", "MultiBar7Button" }
 W.BUTTON_FIELDS = { "action", "spellID", "cooldown", "chargeCooldown", "lossOfControlCooldown", "enableLOCCooldown",
     "bar", "index", "flyoutID", "isFlyoutAction" }
-W.BAR_FIELDS = { "numButtonsShowable", "actionButtons", "shownButtonContainers", "noSpacers", "isShowingGrid" }
+W.BAR_FIELDS = { "numButtonsShowable", "actionButtons", "shownButtonContainers", "noSpacers", "isShowingGrid",
+    "showAllButtons" }
 W.GLOBALS = { "ActionButton_UpdateCooldown", "ActionButton_ApplyCooldown", "ActionBarButtonEventsFrame" }
 W.GAMEPAD = "GamepadMainActionBarFrame"
 
@@ -174,6 +177,15 @@ function W.Scan()
             for _, k in ipairs(W.BAR_FIELDS) do
                 local a = taintOf(bar, k)
                 if a then out[#out + 1] = { name = bn .. "." .. k, addon = a } end
+            end
+            -- fix 827: the entries of the shown containers list; once one carries taint, every later
+            -- UpdateShownButtons (wipe) is tainted too and its SetShown is blocked in combat
+            local list = rawget(bar, "shownButtonContainers")
+            if type(list) == "table" then
+                for i = 1, #list do
+                    local a = taintOf(list, i)
+                    if a then out[#out + 1] = { name = bn .. ".shownButtonContainers[" .. i .. "]", addon = a }; break end
+                end
             end
         end
     end
