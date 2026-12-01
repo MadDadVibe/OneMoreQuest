@@ -273,6 +273,12 @@ function R.ReadFights()
                     end
                     fight.at = fight.at or now
                     if listD then fight.d = listD end
+                    -- the meter names an encounter "(!) <boss>" (decision 837)
+                    local nm = type(f) == "table" and f.name
+                    if str(nm) then
+                        fight.nm = nm
+                        if nm:sub(1, 3) == "(!)" then fight.b = true; fight.enc = fight.enc or strtrim and strtrim(nm:sub(4)) or nm:sub(5) end
+                    end
                     r.f[id] = fight
                     n = n + 1
                 end
@@ -613,7 +619,42 @@ function R.PerSecond(r, g, k, bossOnly)
     return math.floor(sum / time + 0.5)
 end
 
-function R.Meter(P, r)
+-- the meter's "Overall" view (decision 837): with damageMeterResetOnNewInstance it is exactly this dungeon run.
+-- g -> { a = amount, ps = the game's per second }, dur = its length; nil when unreadable or older than the run
+R.OVERALL = 0
+function R.ReadOverall(r, runDur)
+    if not (C_DamageMeter and C_DamageMeter.GetCombatSessionFromType) then return nil end
+    local dur = C_DamageMeter.GetSessionDurationSeconds and call(C_DamageMeter.GetSessionDurationSeconds, R.OVERALL)
+    local out = { dur = num(dur) and dur > 0 and dur or nil }
+    for _, k in ipairs({ { "dmg", 0 }, { "heal", 2 } }) do
+        local ok, session = pcall(C_DamageMeter.GetCombatSessionFromType, R.OVERALL, k[2])
+        if not ok or type(session) ~= "table" or type(session.combatSources) ~= "table" then diag("overall.unreadable"); return nil end
+        if not out.dur and num(session.durationSeconds) and session.durationSeconds > 0 then out.dur = session.durationSeconds end
+        local t = {}
+        for _, src in ipairs(session.combatSources) do
+            if type(src) == "table" then
+                local g = sourceGuid(r, src)
+                if g and r.m[g] and num(src.totalAmount) then
+                    t[g] = { a = src.totalAmount, ps = num(src.amountPerSecond) and src.amountPerSecond or nil }
+                end
+            end
+        end
+        out[k[1]] = t
+    end
+    -- the overall view began before this run (no reset on entering): never take it
+    if out.dur and num(runDur) and out.dur > runDur + 30 then diag("overall.older"); return nil end
+    return out
+end
+
+-- one row value from the overall view: the game's per second, else amount / overall length
+local function overallPS(x, dur)
+    if not x then return 0 end
+    if num(x.ps) then return math.floor(x.ps + 0.5) end
+    if dur then return math.floor(x.a / dur + 0.5) end
+    return nil
+end
+
+function R.Meter(P, r, o)
     local sum = { dmg = 0, bossDmg = 0, heal = 0, bossHeal = 0 }
     for _, p in pairs(P) do for k in pairs(sum) do sum[k] = sum[k] + (p[k] or 0) end end
     local function share(a, k) return sum[k] > 0 and math.floor(a / sum[k] * 100 + 0.5) or 0 end
@@ -621,6 +662,22 @@ function R.Meter(P, r)
     for g, p in pairs(P) do
         out[g] = { R.PerSecond(r, g, "dmg"), share(p.dmg, "dmg"), R.PerSecond(r, g, "dmg", true), share(p.bossDmg, "bossDmg"),
                    R.PerSecond(r, g, "heal"), share(p.heal, "heal"), R.PerSecond(r, g, "heal", true), share(p.bossHeal, "bossHeal"), p.kick or 0 }
+    end
+    -- the whole run straight from the meter's overall view (decision 837)
+    if o then
+        for _, k in ipairs({ { "dmg", 1 }, { "heal", 5 } }) do
+            local all = 0
+            for _, x in pairs(o[k[1]] or {}) do all = all + x.a end
+            for g, row in pairs(out) do
+                local x = o[k[1]] and o[k[1]][g]
+                local ps = overallPS(x, o.dur)
+                if ps then
+                    row[k[2]] = ps
+                    row[k[2] + 1] = (x and all > 0) and math.floor(x.a / all * 100 + 0.5) or 0
+                end
+            end
+        end
+        r.overall = true
     end
     return out
 end
@@ -669,7 +726,7 @@ function R.Build(r, v)
         gold = dads > 0 and extra.gold / dads or 0, yards = dads > 0 and extra.yards / dads or 0, jumps = dads > 0 and extra.jumps / dads or 0 }
     local ctx = { tot = tot, n = n, avg = avg, deaths = deaths, fights = r.fights or 0, bossText = all > 0 and (down .. "/" .. all) or tostring(down) }
     local titles = R.Assign(P, ctx)
-    local meter = R.Meter(P, r)
+    local meter = R.Meter(P, r, R.ReadOverall(r, R.Duration(r, v)))
     local list = {}
     for g, p in pairs(P) do
         local t = titles[g]
@@ -1006,8 +1063,22 @@ frame:SetScript("OnEvent", function(_, event, ...)
     if not ok then OMQ:Error("dungeonreport", err) end
 end)
 
+-- the meter starts anew in every dungeon, so its overall view is the run (decision 837); once per account, a dad
+-- who turns it off again later keeps it off
+function R.MeterReset()
+    local s = R.Saved()
+    if not (s and R.On() and GetCVar and SetCVar) or s.resetSet then return false end
+    s.resetSet = true
+    if tostring(call(GetCVar, "damageMeterResetOnNewInstance")) == "0" then
+        call(SetCVar, "damageMeterResetOnNewInstance", "1")
+        return true
+    end
+    return false
+end
+
 OMQ:On("READY", function()
     R.ready = true
+    pcall(R.MeterReset)
     if hooksecurefunc and type(_G.JumpOrAscendStart) == "function" then
         hooksecurefunc("JumpOrAscendStart", function() pcall(R.OnJump) end)
     end
