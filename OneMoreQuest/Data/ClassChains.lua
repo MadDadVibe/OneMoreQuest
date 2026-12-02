@@ -133,7 +133,7 @@ T[#T + 1] = {key="air",name="Call of Air (Air Totem)",class="SHAMAN",minLevel=30
             {title="Call of Air",quests={both={1531,1532}},from={{1454,38,37.7},{1456,25.2,20.5}},to={1441,53.5,42.6},fromText="talk to Searn Firewarder or Xanis Flameweaver",toText="turn it in at Prate Cloudseer",minLevel=30},
         }},
         { races={1,3,4,7,11,95},faction="Alliance", steps={
-            {title="Call of Air",quests={both={94789}},from={1455,47.1,13.8},to={{1417,59.8,27.6},{1455,47.1,13.8}},fromText="talk to Eldrun Stormbreaker",toText="turn it in at Veyric Thunderhame",minLevel=30},
+            {title="Call of Air",quests={both={94789}},from={1455,47.1,13.8},to={1417,59.8,27.6},fromText="talk to Eldrun Stormbreaker",toText="turn it in at Veyric Thunderhame",minLevel=30},
         }},
 }}
 T[#T + 1] = {key="tempest",name="The Tempest's Weapons",class="SHAMAN",minLevel=30,rewards={280604}, variants={
@@ -146,11 +146,11 @@ T[#T + 1] = {key="tempest",name="The Tempest's Weapons",class="SHAMAN",minLevel=
             {title="The Tempest's Weapons",quests={both={79442}},from={1441,46.1,51.7},to={1416,80.5,66.9},fromText="talk to Rau Cliffrunner",toText="turn it in at Bath'rah the Windwatcher",minLevel=30},
         }},
         { races={1,3,4,7,11,95},faction="Alliance", steps={
-            {title="Call of Air",quests={both={94789}},from={1455,47.1,13.8},to={{1417,59.8,27.6},{1455,47.1,13.8}},fromText="talk to Eldrun Stormbreaker",toText="turn it in at Veyric Thunderhame",minLevel=30},
-            {title="Elemental Aid",quests={both={96264}},from={{1417,59.8,27.6},{1455,47.1,13.8}},to={{1417,59.8,27.6},{1455,47.1,13.8}},fromText="talk to Veyric Thunderhame",toText="turn it in at Veyric Thunderhame",minLevel=30},
-            {title="Storm, Earth, and Fire",quests={both={79358}},from={{1417,59.8,27.6},{1455,47.1,13.8}},to={{1417,59.8,27.6},{1455,47.1,13.8}},fromText="talk to Veyric Thunderhame",toText="turn it in at Veyric Thunderhame",minLevel=30},
-            {title="Heed My Call",quests={both={96135}},from={{1417,59.8,27.6},{1455,47.1,13.8}},to={{1417,59.8,27.6},{1455,47.1,13.8}},fromText="talk to Veyric Thunderhame",toText="turn it in at Veyric Thunderhame",minLevel=30},
-            {title="The Tempest's Weapons",quests={both={96016}},from={{1417,59.8,27.6},{1455,47.1,13.8}},to={1416,80.5,66.9},fromText="talk to Veyric Thunderhame",toText="turn it in at Bath'rah the Windwatcher",minLevel=30},
+            {title="Call of Air",quests={both={94789}},from={1455,47.1,13.8},to={1417,59.8,27.6},fromText="talk to Eldrun Stormbreaker",toText="turn it in at Veyric Thunderhame",minLevel=30},
+            {title="Elemental Aid",quests={both={96264}},from={1417,59.8,27.6},to={1417,59.8,27.6},fromText="talk to Veyric Thunderhame",toText="turn it in at Veyric Thunderhame",minLevel=30},
+            {title="Storm, Earth, and Fire",quests={both={79358}},from={1417,59.8,27.6},to={1417,59.8,27.6},fromText="talk to Veyric Thunderhame",toText="turn it in at Veyric Thunderhame",minLevel=30},
+            {title="Heed My Call",quests={both={96135}},from={1417,59.8,27.6},to={1417,59.8,27.6},fromText="talk to Veyric Thunderhame",toText="turn it in at Veyric Thunderhame",minLevel=30},
+            {title="The Tempest's Weapons",quests={both={96016}},from={1417,59.8,27.6},to={1416,80.5,66.9},fromText="talk to Veyric Thunderhame",toText="turn it in at Bath'rah the Windwatcher",minLevel=30},
         }},
 }}
 T[#T + 1] = {key="whirlwind",name="Whirlwind Weapon",class="WARRIOR",minLevel=30,rewards={6975,6976,6977}, variants={
@@ -283,7 +283,7 @@ T[#T + 1] = {key="taming",name="Taming the Beast (first pet)",class="HUNTER",min
             {title="Taming the Beast",quests={both={94978}},from={2521,59.6,72.6},to={2521,59.6,72.6},fromText="talk to Quel'ana Quickgale",toText="turn it in at Quel'ana Quickgale",minLevel=10},
             {title="Taming the Beast",quests={both={94979}},from={2521,59.6,72.6},to={2521,59.6,72.6},fromText="talk to Quel'ana Quickgale",toText="turn it in at Quel'ana Quickgale",minLevel=10},
             {title="Taming the Beast",quests={both={94013}},from={2521,59.6,72.6},to={2521,59.6,72.6},fromText="talk to Quel'ana Quickgale",toText="turn it in at Quel'ana Quickgale",minLevel=10},
-            {title="Training the Beast",quests={both={94050}},from={2521,59.6,72.6},to={2521,59.7,72.8},fromText="talk to Quel'ana Quickgale",toText="turn it in at Quel'dora Quickgale",minLevel=10},
+            {title="Training the Beast",quests={both={94050}},from={2521,59.6,72.6},to={2521,59.9,72.9},fromText="talk to Quel'ana Quickgale",toText="turn it in at Quel'dora Quickgale",minLevel=10},
         }},
         { races={3,7},faction="Alliance", steps={
             {title="Taming the Beast",quests={both={6064}},from={1426,45.8,53},to={1426,45.8,53},fromText="talk to Grif Wildheart",toText="turn it in at Grif Wildheart",minLevel=10},
