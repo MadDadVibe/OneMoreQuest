@@ -1270,6 +1270,22 @@ local function build()
     panel.Segment = segment                            -- the gold limit buttons of the Upgrades tab (decision 637)
     panel.modeHint = fs(box, "GameFontHighlightSmall", 0.72, 0.74, 0.79)
     panel.modeHint:SetPoint("LEFT", panel.selBtn, "RIGHT", 12, 0); panel.modeHint:SetWidth(130)
+    -- decision 845 (MadDadVibe): the flip helper's Sell tab has its own 2 h | 8 h | 24 h switch in place of the hint;
+    -- it writes the game's own choice (cvar auctionHouseDurationDropdown), so both switches always say the same
+    panel.durBtns = {}
+    for i, label in ipairs({ "2 h", "8 h", "24 h" }) do
+        local b = segment(label, i, 232 + (i - 1) * 43, function() AH.SetFlipDuration(i) end)
+        b:SetSize(42, 26)
+        b:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:AddLine("Flip auction length")
+            GameTooltip:AddLine("Flips are posted for this many hours (the same as the game's own duration switch).", 1, 1, 1, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        b:Hide()
+        panel.durBtns[i] = b
+    end
 
     -- fast mode
     fastUI = CreateFrame("Frame", nil, panel)
@@ -1460,6 +1476,12 @@ function AH.SetView(v, auto)
     AH.Pump()
 end
 
+-- decision 845: the flip length switch of the Sell tab sets the game's own choice; the Refresh comes with CVAR_UPDATE
+function AH.SetFlipDuration(i)
+    local set = (C_CVar and C_CVar.SetCVar) or SetCVar
+    if set then pcall(set, "auctionHouseDurationDropdown", tostring(i)) end
+    AH.Refresh()
+end
 function AH.Refresh()
     AH.UpdateWheel()                                    -- fix 773
     if not panel or not panel:IsShown() then return end
@@ -1486,6 +1508,7 @@ function AH.Refresh()
     if not fstats and FL and FL.HideStats then FL.HideStats() end
     if fbuy or fblack or fstats then                             -- the flip helper's Buy and Blacklist tabs (fix 753)
         for _, b in ipairs({ panel.fastBtn, panel.selBtn, panel.fillBtn, panel.oneBtn }) do b:Hide() end
+        for _, b in ipairs(panel.durBtns) do b:Hide() end
         panel.modeHint:Hide()
         if S then S.Hide() end
         if U then U.Hide() end
@@ -1500,7 +1523,10 @@ function AH.Refresh()
     panel.shopBtn.text:SetText(nLists > 0 and string.format("Shopping |cff66d17a(%d)|r", nLists) or "Shopping")
     for _, b in ipairs({ panel.fastBtn, panel.selBtn }) do b:SetShown(not buy and not shop and not upg and not rep) end
     for _, b in ipairs({ panel.fillBtn, panel.oneBtn }) do b:SetShown(buy) end
-    panel.modeHint:SetShown(not shop and not upg and not rep)
+    local flipSell = AH.helper == "flip" and not buy and not shop and not upg and not rep   -- decision 845
+    local cur = flipSell and OMQ.Flip and OMQ.Flip.SwitchIndex and OMQ.Flip.SwitchIndex() or 0
+    for _, b in ipairs(panel.durBtns) do if flipSell then b:Show() else b:Hide() end; paint(b, b.mode == cur) end
+    if not shop and not upg and not rep and not flipSell then panel.modeHint:Show() else panel.modeHint:Hide() end
     if not shop and S then S.Hide() end
     if not upg and U then U.Hide() end
     if not rep and T then T.Hide() end
