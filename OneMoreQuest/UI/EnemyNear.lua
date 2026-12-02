@@ -9,6 +9,8 @@
 -- are secret only for units that are not player controlled - enemy players are. Every value is still checked.
 -- Nameplates of enemies must be on: OMQ switches the game's "nameplateShowEnemies" on outside combat and gives
 -- the old value back when the warning is switched off.
+-- Decision 847: each card also says how often this player killed me, how often my group and I killed him and how
+-- often he killed the other dads (the numbers of the PvP counter, UI/PvPCount.lua), right on the card.
 -- Options: options.enemyWarn, options.enemySound, options.enemyShare (all on by default). /omq enemy.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -23,7 +25,7 @@ E.SHOW = 10             -- seconds a warning row stays (longer while the mouse i
 E.FADE = 1
 E.ROWS = 3
 E.DANGER = 5            -- levels above mine: red with a skull
-E.W, E.ROW_H, E.ROW_GAP, E.TOP = 420, 28, 30, -200   -- card size and place (rows and click buttons alike)
+E.W, E.ROW_H, E.ROW_GAP, E.TOP = 540, 28, 30, -200   -- card size and place (rows and click buttons alike)
 E.SCAN = 1              -- seconds between nameplate scans
 E.CVAR = "nameplateShowEnemies"
 E.SOUND = { kit = "RAID_WARNING", id = 8959 }
@@ -87,7 +89,10 @@ function E.Read(unit)
     local _, class = plain(UnitClass, unit)
     local level = plain(UnitLevel, unit)
     if type(level) ~= "number" then level = nil end
-    return { key = key, name = name, level = level, class = type(class) == "string" and class or nil, faction = faction }
+    local guid = plain(UnitGUID, unit)
+    if type(guid) ~= "string" or not guid:find("^Player%-") then guid = nil end
+    return { key = key, name = name, level = level, class = type(class) == "string" and class or nil, faction = faction,
+        guid = guid }
 end
 
 ----------------------------------------------------------------------
@@ -120,6 +125,30 @@ function E.Who(e)
     local s = "|c" .. E.ClassHex(e.class) .. e.name .. "|r"
     if inner ~= "" then s = s .. " (" .. inner .. ")" end
     return s
+end
+
+-- decision 847: the PvP numbers of an enemy for his card: (text, guid); the guid comes from the unit or, for a
+-- sighting of a group member without one, from the name
+function E.TallyGuid(c)
+    local K = OMQ.PvPCount
+    if not K then return nil end
+    if c.guid then return c.guid end
+    return K.GuidByName and K.GuidByName(c.name) or nil
+end
+function E.Tally(c)
+    local K = OMQ.PvPCount
+    if not (K and K.Counts and K.CardText) then return nil end
+    if c.sample then return K.CardText(c.sample[1], c.sample[2], c.sample[3]) end
+    local g = E.TallyGuid(c)
+    if not g then return nil end
+    local k, d, b = K.Counts(g)
+    return K.CardText(k, d, b)
+end
+function E.RefreshTally()
+    for i = 1, E.ROWS do
+        local c = E.slots[i]
+        if c then c.tally = E.Tally(c) end
+    end
 end
 
 function E.Text(e)
@@ -184,6 +213,9 @@ local function makeButton(i)
         if not (c and GameTooltip) then return end
         GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
         GameTooltip:SetText(c.full or "?")
+        local g = E.TallyGuid(c)
+        local lines = g and OMQ.PvPCount and OMQ.PvPCount.LinesFor and OMQ.PvPCount.LinesFor(g)
+        for _, l in ipairs(lines or {}) do GameTooltip:AddLine(l) end
         GameTooltip:AddLine("Left click: target him and ping him for the group.", 0.8, 0.8, 0.8, true)
         GameTooltip:AddLine("Right click: close the card.", 0.8, 0.8, 0.8, true)
         GameTooltip:Show()
@@ -231,9 +263,14 @@ local function build()
         skull:SetPoint("RIGHT", r, "RIGHT", -8, 0)
         skull:SetTexture(E.SKULL)
         r.skull = skull
+        -- decision 847: the PvP numbers right on the card, the name text ends left of them
+        local tally = r:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        tally:SetPoint("RIGHT", skull, "LEFT", -6, 0)
+        tally:SetJustifyH("RIGHT")
+        r.tally = tally
         local text = r:CreateFontString(nil, "OVERLAY", "GameFontNormal")
         text:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-        text:SetPoint("RIGHT", skull, "LEFT", -6, 0)
+        text:SetPoint("RIGHT", tally, "LEFT", -8, 0)
         text:SetJustifyH("LEFT")
         r.text = text
         r:Hide()
@@ -280,6 +317,7 @@ local function paint()
             local text = c.text
             if c.full and not E.Clickable(i) and locked() then text = text .. " |cff888888(click after combat)|r" end
             r.text:SetText(text)
+            r.tally:SetText(c.tally or "")
             if danger then r.text:SetTextColor(1, 0.25, 0.2) else r.text:SetTextColor(1, 0.82, 0) end
             if danger then r.edge:SetVertexColor(1, 0.1, 0.1) else r.edge:SetVertexColor(1, 0.6, 0.1) end
             r.icon:SetTexture(E.ICONS[c.faction] or E.SKULL)
@@ -314,8 +352,10 @@ end
 function E.ShowCard(e)
     build()
     local i = freeRow()
-    E.slots[i] = { text = E.Text(e), faction = e.faction, danger = E.Danger(e.level), at = now(), key = e.key,
-        full = e.full or e.key }
+    local c = { text = E.Text(e), faction = e.faction, danger = E.Danger(e.level), at = now(), key = e.key,
+        full = e.full or e.key, guid = e.guid, name = e.name, sample = e.sample }
+    c.tally = E.Tally(c)
+    E.slots[i] = c
     holder:Show()
     E.Arm()
     paint()
@@ -372,6 +412,7 @@ function E.Sighted(e, by)
     s.name, s.faction = e.name, e.faction
     s.level = e.level or s.level
     s.class = e.class or s.class
+    s.guid = e.guid or s.guid
     if by then
         -- my own sighting keeps counting longer than a shared one
         if not s.at or s.shared then s.at, s.shared, s.by = t, true, by end
@@ -380,7 +421,7 @@ function E.Sighted(e, by)
     end
     if s.warnedAt and t - s.warnedAt < E.REPEAT then return false end
     s.warnedAt = t
-    E.ShowCard({ key = s.key, name = s.name, level = s.level, class = s.class, faction = s.faction, by = by })
+    E.ShowCard({ key = s.key, name = s.name, level = s.level, class = s.class, faction = s.faction, by = by, guid = s.guid })
     E.PlaySound()
     if not by then E.Share(s) end
     E.UpdateBadge()
@@ -436,12 +477,14 @@ end
 
 function E.Share(s)
     if not E.ShareOn() or not OMQ.GetChannel or not OMQ:GetChannel() then return false end
-    return OMQ:Send("EN", s.key, s.name, s.level or "", s.class or "", s.faction, myMap()) and true or false
+    return OMQ:Send("EN", s.key, s.name, s.level or "", s.class or "", s.faction, myMap(), s.guid or "") and true or false
 end
 
 OMQ:RegisterMessage("EN", function(f, sender)
     if not E.ShareOn() then return end
     local key, name, level, class, faction, map = f[1], f[2], tonumber(f[3]), f[4], f[5], tonumber(f[6])
+    local guid = f[7]                                                   -- decision 847, older clients send none
+    if type(guid) ~= "string" or not guid:find("^Player%-[%w%-]+$") then guid = nil end
     if not key or key == "" or not name or not E.FACTIONS[faction] or faction == E.MyFaction() then return end
     if not (E.SafeName(key) and E.SafeName(name)) then return end      -- review H4
     if class and class ~= "" and not class:find("^%u+$") then class = "" end
@@ -450,7 +493,7 @@ OMQ:RegisterMessage("EN", function(f, sender)
     if me and me.name == who then return end
     local here = myMap()
     if map and map ~= 0 and here ~= 0 and map ~= here then return end
-    E.Sighted({ key = key, name = name, level = level, class = class ~= "" and class or nil, faction = faction }, who)
+    E.Sighted({ key = key, name = name, level = level, class = class ~= "" and class or nil, faction = faction, guid = guid }, who)
 end)
 
 ----------------------------------------------------------------------
@@ -573,7 +616,8 @@ function E.Test()
     local lvl = E.MyLevel()
     local mine = E.MyFaction()
     local other = mine == "Horde" and "Alliance" or "Horde"
-    E.ShowCard({ key = "test2", name = "Grimgor", level = lvl + 6, class = "WARRIOR", faction = other, by = "Willi" })
+    E.ShowCard({ key = "test2", name = "Grimgor", level = lvl + 6, class = "WARRIOR", faction = other, by = "Willi",
+        sample = { 3, 2, 1 } })
     E.ShowCard({ key = "test1", name = "Testname", level = math.max(1, lvl), class = "ROGUE", faction = other })
     E.PlaySound()
     E.testUntil = now() + E.SHOW

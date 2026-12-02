@@ -25,7 +25,7 @@ K.RANGE = 75              -- yards a group member may be away for his kill to co
 K.MAX = 2000              -- players kept (oldest go first)
 K.SEND_MAX = 60           -- entries of my list sent to the dads (newest first)
 K.PART = 5                -- entries per message
-K.GAP = 22                -- pixels right of the health bar, past the level number
+K.GAP = 48                -- pixels right of the health bar, well past the level number (decision 847: 22 was hidden)
 K.FONT_SIZE = 14
 K.GREEN = "40ff40"
 K.RED = "ff4040"
@@ -139,6 +139,51 @@ function K.Counts(guid)
         end
     end
     return e and e.k or 0, e and e.d or 0, blue, who
+end
+
+-- decision 847: the guid of an enemy player known only by his name (a sighting of a group member): my own
+-- entries first, then the dads' lists; nil when the name is unknown or belongs to two players
+function K.GuidByName(name)
+    local s = store()
+    if not (s and str(name)) then return nil end
+    local found
+    for g, e in pairs(s.p) do
+        if e.n == name then if found and found ~= g then return nil end; found = g end
+    end
+    if found then return found end
+    for _, dad in pairs(s.dads) do
+        for g, x in pairs(type(dad.e) == "table" and dad.e or {}) do
+            if x.n == name then if found and found ~= g then return nil end; found = g end
+        end
+    end
+    return found
+end
+
+-- decision 847: the numbers in words for the enemy warning card, in the order "he killed me, we killed him,
+-- he killed dads"; nil when all are 0
+function K.CardText(k, d, b)
+    local parts = {}
+    if (d or 0) > 0 then parts[#parts + 1] = ("|cff%skilled you %d|r"):format(K.RED, d) end
+    if (k or 0) > 0 then parts[#parts + 1] = ("|cff%swe killed %d|r"):format(K.GREEN, k) end
+    if (b or 0) > 0 then parts[#parts + 1] = ("|cff%skilled dads %d|r"):format(K.BLUE, b) end
+    if #parts == 0 then return nil end
+    return table.concat(parts, "  ")
+end
+
+-- the tooltip lines for a guid (nameplate tooltip and the enemy warning card)
+function K.LinesFor(g)
+    local k, d, b, who = K.Counts(g)
+    if k + d + b == 0 then return nil end
+    local lines = {}
+    if d > 0 then lines[#lines + 1] = ("|cff%sKilled you: %d|r"):format(K.RED, d) end
+    if k > 0 then lines[#lines + 1] = ("|cff%sKilled by you or your group: %d|r"):format(K.GREEN, k) end
+    if b > 0 then
+        local parts = {}
+        for n, c in pairs(who) do parts[#parts + 1] = ("%s %d"):format(n, c) end
+        table.sort(parts)
+        lines[#lines + 1] = ("|cff%sKilled dads: %s|r"):format(K.BLUE, table.concat(parts, ", "))
+    end
+    return lines
 end
 
 function K.Text(g, r, b)
@@ -527,6 +572,7 @@ function K.Paint(unit)
 end
 
 function K.RefreshAll()
+    if OMQ.EnemyNear and OMQ.EnemyNear.RefreshTally then pcall(OMQ.EnemyNear.RefreshTally) end
     for u in pairs(plates) do K.Paint(u) end
     for u in pairs(labels) do if not plates[u] and u ~= "target" then release(u) end end
 end
@@ -539,18 +585,7 @@ function K.TooltipLines(unit)
     if not K.Enabled() then return nil end
     local g = hostilePlayer(unit)
     if not g then return nil end
-    local k, d, b, who = K.Counts(g)
-    if k + d + b == 0 then return nil end
-    local lines = {}
-    if k > 0 then lines[#lines + 1] = ("|cff%sKilled by you or your group: %d|r"):format(K.GREEN, k) end
-    if d > 0 then lines[#lines + 1] = ("|cff%sKilled you: %d|r"):format(K.RED, d) end
-    if b > 0 then
-        local parts = {}
-        for n, c in pairs(who) do parts[#parts + 1] = ("%s %d"):format(n, c) end
-        table.sort(parts)
-        lines[#lines + 1] = ("|cff%sKilled dads: %s|r"):format(K.BLUE, table.concat(parts, ", "))
-    end
-    return lines
+    return K.LinesFor(g)
 end
 local function onTooltip(tt)
     if not tt or tt ~= GameTooltip then return end
