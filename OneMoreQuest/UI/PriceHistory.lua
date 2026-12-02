@@ -9,6 +9,9 @@
 --     search box with up to 10 matches (items that have a history), below the graph of the last 14 days - the
 --     price as a gold line with a point per day, the quantity on offer as grey bars behind it, the vendor price as
 --     a dashed line; hovering a day shows date, price, quantity and the change to the day before.
+-- Search history (decision 844): a small clock icon right of the search box (it replaced the hint text) opens
+-- the last 10 items looked at (picked from the search or opened with Alt + click), newest first; a click jumps to
+-- that item. Kept for all characters in OMQDB.priceHistRecent (item ids).
 -- Storage: OMQDB.priceHist[realm][itemID] = "day:avg:n:qty,..." (base 36, days ascending), compact because a scan
 -- holds about 14,000 items. The neutral auction houses are never scanned, so they never enter the history.
 local ADDON, OMQ = ...
@@ -23,6 +26,7 @@ H.MIN_DAYS = 3              -- days with data each week needs for the growth
 H.CHUNK = 1500              -- items written per frame after a scan (no freeze with 14,000 items)
 H.MAX_HITS = 10
 H.MIN_CHARS = 2
+H.MAX_RECENT = 10          -- items in the search history
 H.NAME_BATCH = 150          -- item names asked from the game per second while the window is open
 
 local GOLD = { 0.89, 0.71, 0.29 }
@@ -210,6 +214,23 @@ function H.Prune()
 end
 
 ----------------------------------------------------------------------
+-- Search history (pure, tested): item ids, newest first, no doubles
+----------------------------------------------------------------------
+function H.Recent()
+    OMQDB = OMQDB or {}
+    if type(OMQDB.priceHistRecent) ~= "table" then OMQDB.priceHistRecent = {} end
+    return OMQDB.priceHistRecent
+end
+function H.Remember(id)
+    id = tonumber(id)
+    if not id then return end
+    local r = H.Recent()
+    for i = #r, 1, -1 do if r[i] == id then table.remove(r, i) end end
+    table.insert(r, 1, id)
+    while #r > H.MAX_RECENT do table.remove(r) end
+end
+
+----------------------------------------------------------------------
 -- Search
 ----------------------------------------------------------------------
 local function lower(s) return (string.lower(s or "")) end
@@ -292,8 +313,8 @@ end
 ----------------------------------------------------------------------
 local W, GH = 560, 230                 -- window width, graph height
 local GX, GW = 60, W - 80              -- graph left and width
-local win, box, hitRows, graph, sub, head, info, emptyFs
-local selected, hits = nil, {}
+local win, box, hitRows, graph, sub, head, info, emptyFs, recentBtn
+local selected, hits, recentMode = nil, {}, false
 local pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {} }
 H._view = {}
 H._pool = pool
@@ -379,7 +400,8 @@ local function untip() if GameTooltip then GameTooltip:Hide() end end
 
 function H.Select(id)
     selected = id
-    hits = {}
+    H.Remember(id)
+    hits, recentMode = {}, false
     H.RenderHits()
     if box and box.ClearFocus then box:ClearFocus() end
     H.Render()
@@ -388,8 +410,30 @@ function H.Selected() return selected end
 
 function H.SetSearch(text)
     if box and box.GetText and box:GetText() ~= text and box.SetText then box:SetText(text or "") end
-    hits = H.Search(text)
+    hits, recentMode = H.Search(text), false
     H.RenderHits()
+end
+
+-- the clock icon: shows the search history in the match list (a second click closes it)
+function H.ToggleRecent()
+    if recentMode then hits, recentMode = {}, false; H.RenderHits(); return end
+    hits = {}
+    for _, id in ipairs(H.Recent()) do
+        hits[#hits + 1] = { id = id, name = H.Names()[id] or itemName(id) or ("item " .. id) }
+    end
+    if #hits == 0 then hits[1] = { name = "No searches yet" } end
+    recentMode = true
+    if box and box.ClearFocus then box:ClearFocus() end
+    H.RenderHits()
+end
+function H.RecentShown() return recentMode end
+function H.RecentTip(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Search history")
+    GameTooltip:AddLine("Click: the last " .. H.MAX_RECENT .. " items you looked at.", 1, 1, 1)
+    GameTooltip:AddLine("Alt + click an item anywhere opens it here too.", 0.62, 0.62, 0.62)
+    GameTooltip:Show()
 end
 
 function H.RenderHits()
@@ -399,9 +443,9 @@ function H.RenderHits()
         local r, h = hitRows[i], hits[i]
         r.hit = h
         if h then
-            local icon = GetItemIcon and GetItemIcon(h.id)
-            if (not icon) and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(h.id) end
-            r.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+            local icon = h.id and GetItemIcon and GetItemIcon(h.id)
+            if (not icon) and h.id and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(h.id) end
+            if h.id then r.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark"); r.icon:Show() else r.icon:Hide() end
             r.name:SetText(h.name)
             r:Show()
             H._view.hits[i] = h.name
@@ -444,10 +488,19 @@ local function build()
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     box:SetScript("OnEnterPressed", function(self) if hits[1] then H.Select(hits[1].id) else self:ClearFocus() end end)
     H._box = box
-    local hint = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hint:SetPoint("LEFT", box, "RIGHT", 10, 0)
-    hint:SetTextColor(0.62, 0.62, 0.62)
-    hint:SetText("Search an item, or Alt + click an item")
+    -- search history icon (instead of the old hint text)
+    recentBtn = CreateFrame("Button", "OneMoreQuestHistoryRecent", win)
+    recentBtn:SetSize(22, 22)
+    recentBtn:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    recentBtn.icon = recentBtn:CreateTexture(nil, "ARTWORK")
+    recentBtn.icon:SetAllPoints()
+    recentBtn.icon:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_01")
+    recentBtn.hl = recentBtn:CreateTexture(nil, "HIGHLIGHT")
+    recentBtn.hl:SetAllPoints(); recentBtn.hl:SetColorTexture(1, 1, 1, 0.2)
+    recentBtn:SetScript("OnClick", function() H.ToggleRecent() end)
+    recentBtn:SetScript("OnEnter", H.RecentTip)
+    recentBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    H._recentBtn = recentBtn
 
     head = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     head:SetPoint("TOPLEFT", 14, -70)
@@ -486,7 +539,7 @@ local function build()
         r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(16, 16); r.icon:SetPoint("LEFT", 2, 0)
         r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         r.name:SetPoint("LEFT", 22, 0); r.name:SetWidth(266); r.name:SetJustifyH("LEFT")
-        r:SetScript("OnClick", function(self) if self.hit then H.Select(self.hit.id) end end)
+        r:SetScript("OnClick", function(self) if self.hit and self.hit.id then H.Select(self.hit.id) end end)
         r:Hide()
         hitRows[i] = r
     end
@@ -501,7 +554,7 @@ local function build()
         C_Timer.After(0.5, function()
             pending = false
             if not win:IsShown() then return end
-            if box and box.GetText and #hits < H.MAX_HITS then hits = H.Search(box:GetText()); H.RenderHits() end
+            if box and box.GetText and not recentMode and #hits < H.MAX_HITS then hits = H.Search(box:GetText()); H.RenderHits() end
             H.Render()
         end)
     end)
@@ -634,14 +687,14 @@ end
 function H:Open(id)
     if not win then build() end
     win:Show()
-    if id then selected = id; if box and box.SetText then box:SetText("") end; hits = {}; H.RenderHits() end
+    if id then selected = id; H.Remember(id); if box and box.SetText then box:SetText("") end; hits, recentMode = {}, false; H.RenderHits() end
     H.Render()
     if not nameTicker then nameTicker = true; askNames() end
 end
 function H:Close() if win then win:Hide() end end
 -- tests only: forget the built window so the next Open builds it again
 function H._Reset()
-    win, box, hitRows, graph = nil, nil, nil, nil
+    win, box, hitRows, graph, recentBtn, recentMode = nil, nil, nil, nil, nil, false
     pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {} }
     H._pool = pool
 end
