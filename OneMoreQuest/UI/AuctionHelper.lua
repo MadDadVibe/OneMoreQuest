@@ -1565,7 +1565,7 @@ function AH.Refresh()
             local unit = next_.price or 0
             local qty = next_.commodity and (next_.qty or 1) or 1
             f.post.gain:SetText(qty > 1 and (money(unit) .. " each") or "")
-            if next_.flip and OMQ.Flip and OMQ.Flip.PostHours then          -- a bought flip (decision 726)
+            if next_.flip and OMQ.Flip and OMQ.Flip.PostHours then          -- a bought flip (decision 726; 842: the game's switch)
                 f.post.gain:SetText(string.format("|cff66ccfflip|r - %d hours", OMQ.Flip.PostHours()))
             end
             f.post.stack:SetText(money(unit * qty))
@@ -1788,7 +1788,7 @@ local ev = CreateFrame("Frame")
 for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED",
                      "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "AUCTION_HOUSE_AUCTION_CREATED", "AUCTION_HOUSE_POST_WARNING",
                      "AUCTION_HOUSE_POST_ERROR", "BAG_UPDATE_DELAYED", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
-                     "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" }) do
+                     "AUCTION_HOUSE_BROWSE_RESULTS_ADDED", "CVAR_UPDATE" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, a1)
@@ -1796,6 +1796,8 @@ ev:SetScript("OnEvent", function(_, event, a1)
         if event == "AUCTION_HOUSE_SHOW" then AH.Open()
         elseif event == "AUCTION_HOUSE_CLOSED" then AH.Close()
         elseif not AH.open then return
+        elseif event == "CVAR_UPDATE" then                -- decision 842: the game's 2/8/24 h switch -> "flip - N hours"
+            if a1 == "auctionHouseDurationDropdown" then AH.Refresh() end
         elseif (event == "COMMODITY_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_UPDATED"
                 or event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED")
                and (AH.Manual() or (asking and asking.resend)) then

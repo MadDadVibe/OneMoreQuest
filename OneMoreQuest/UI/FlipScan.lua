@@ -936,7 +936,7 @@ function F.Result(id, sold, got, name, at)
     it.fees = (it.fees or 0) + (x.dep or 0)                -- decision 732: the deposit of an unsold auction is lost
     x.dep = nil
     x.unsold = (x.unsold or 0) + 1
-    local h = x.durs and table.remove(x.durs, 1) or F.DAY_HOURS   -- decision 761: the hours this auction ran
+    local h = x.durs and table.remove(x.durs, 1) or F.PostHours()   -- decision 761: the hours this auction ran (842: unknown = the switch)
     x.ahHours = (x.ahHours or 0) + (tonumber(h) or 0)
     if F.UNSOLD_HOURS then
         if x.ahHours >= F.UNSOLD_HOURS then x.released = true; return false end   -- to the vendor now
@@ -2012,7 +2012,7 @@ end
 F.HOURS_TO_SELL = { { 0, 2 }, { 2, 4 }, { 4, 6 }, { 6, 8 }, { 8, 10 }, { 10, 15 }, { 15, 20 }, { 20, 30 }, { 30, 40 }, { 40, 60 }, { 60 } }
 function F.ReturnHours(t)                                   -- the length of an auction that came back at t
     local d = F.DAY_HOURS or 2
-    if F.PostHours((t or 0) - d * 3600) == d then return d end
+    if F.HistHours((t or 0) - d * 3600) == d then return d end
     return F.NIGHT_HOURS or 8
 end
 -- at a sale: the summed hours of the returns of this item (per piece) + the selling auction from the post log
@@ -2048,7 +2048,7 @@ function F.SaleHours()
                     local last = soldAt[tostring(id) .. ":" .. e.t]
                     if not last then
                         est = true
-                        local len = lastBack[id] and F.PostHours(lastBack[id]) or F.ReturnHours(e.t)
+                        local len = lastBack[id] and F.HistHours(lastBack[id]) or F.ReturnHours(e.t)
                         last = lastBack[id] and math.min((e.t - lastBack[id]) / 3600, len) or len / 2
                     end
                     h = (acc[id] or 0) + last
@@ -2354,12 +2354,28 @@ function F.ToggleReport()
     F.reportOffset = 0; report:Show(); F.PaintReport()
 end
 F._report = function() return report end
-F.DAY_HOURS, F.NIGHT_HOURS = 2, 8                         -- fix 759: both can be chosen in the options
-function F.PostHours(utc)
+-- decision 842 (MadDadVibe): no day/night options any more - a flip runs as long as the game's own 2/8/24 h switch in
+-- the Sell tab says (it keeps its choice in the cvar auctionHouseDurationDropdown, 1 = 2 h, 2 = 8 h, 3 = 24 h)
+F.DAY_HOURS, F.NIGHT_HOURS = 2, 8                         -- only for older records: decision 726 posted 2 h by day, 8 h at night
+function F.HistHours(utc)                                  -- how long a flip posted at utc ran before decision 842
     local h, m = F.BerlinClock(utc)
     if (h == 23 and m >= 59) or h < 8 then return F.NIGHT_HOURS end
     return F.DAY_HOURS
 end
+function F.SwitchIndex()                                   -- the duration index chosen in the game's Sell tab (1-3)
+    local get = (C_CVar and C_CVar.GetCVar) or GetCVar
+    local ok, v = false, nil
+    if get then ok, v = pcall(get, "auctionHouseDurationDropdown") end
+    v = ok and tonumber(v) or nil
+    if v and v >= 1 and v <= 3 then return math.floor(v) end
+    return 2                                               -- nothing chosen yet: 8 h, like the other sales
+end
+function F.IndexHours(i)                                   -- hours of a duration index, read from the game's own names
+    local s = ({ AUCTION_DURATION_ONE, AUCTION_DURATION_TWO, AUCTION_DURATION_THREE })[i]
+    local n = type(s) == "string" and tonumber(s:match("(%d+)")) or nil
+    return n or ({ 2, 8, 24 })[i] or 8
+end
+function F.PostHours() return F.IndexHours(F.SwitchIndex()) end
 -- the game's duration index for so many hours: read from its own names ("2 Hours", "8 Stunden"), else 1 = short, 2 = medium
 function F.DurationIndex(hours)
     for i, s in ipairs({ AUCTION_DURATION_ONE or false, AUCTION_DURATION_TWO or false, AUCTION_DURATION_THREE or false }) do
@@ -2367,7 +2383,7 @@ function F.DurationIndex(hours)
     end
     return ({ [8] = 2, [24] = 3 })[hours] or 1
 end
-function F.PostDuration(utc) return F.DurationIndex(F.PostHours(utc)) end
+function F.PostDuration() return F.SwitchIndex() end
 
 -- the random suffix number in an item link ("item:id:enchant:gem1:gem2:gem3:gem4:suffix:..."), nil without one
 function F.LinkSuffix(link)
@@ -3152,8 +3168,6 @@ F.CFG = {   -- key = { default in the options' unit, how it becomes the rule }
     repostGain = { 20, function(v) F.REPOST_GAIN = 1 + v / 100 end },
     unsoldHours = { 16, function(v) F.UNSOLD_HOURS = v; if F.RecheckUnsold then F.RecheckUnsold() end end },   -- decision 761; fix 790
     expireHours = { 48, function(v) F.EXPIRE_HOURS = v end },
-    dayHours = { 2, function(v) F.DAY_HOURS = v end },
-    nightHours = { 8, function(v) F.NIGHT_HOURS = v end },
 }
 F.SUFFIX_OFF = { channeler = true, hierophant = true, champion = true, defender = true, healer = true }   -- off by default
 local function cfg()
@@ -3183,6 +3197,7 @@ function F.SetSuffix(key, on)
     F.OFF[key] = (not on) or nil
 end
 function F.ApplyCfg()
+    local c = cfg(); c.dayHours, c.nightHours = nil, nil     -- decision 842: the old day/night options are gone
     for key, def in pairs(F.CFG) do def[2](F.Cfg(key)) end
     F.OFF = {}
     for _, s in ipairs(F.SUFFIXES) do if not F.SuffixOn(s.key) then F.OFF[s.key] = true end end

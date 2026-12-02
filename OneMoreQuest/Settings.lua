@@ -127,7 +127,7 @@ end
 -- fix 759 (MadDadVibe): the Flip Helper's own options; the values are kept for all characters in OMQDB.flip.cfg
 local FLIP_DEFAULT = { minProfit = 5000, gap10 = 20, vendorPct = 125, maxBuy = 10000, maxBuyHigh = 15000, snackPct = 10,
     snackAdd = 500, maxHeld = 2, sell10 = 30, sellMinCap = 9900, sellMaxCap = 42000, jewelBonus = 10000, repostGain = 20, unsoldHours = 16,
-    expireHours = 48, dayHours = 2, nightHours = 8 }
+    expireHours = 48 }
 local FLIP_SUFFIXES = {
     { "sorcerer", "of the Sorcerer" }, { "bandit", "of the Bandit" }, { "knight", "of the Knight" }, { "beast", "of the Beast" },
     { "elder", "of the Elder" }, { "channeler", "of the Channeler" }, { "hierophant", "of the Hierophant" },
@@ -155,16 +155,10 @@ local function silver(c)
     return s .. "s"
 end
 local function factor(v) return string.format("%.1fx", v / 10) end
-local HOURS = { 2, 8, 24 }
 local function flipItems(enabled)
     local function step(key, label, min, max, by, tip, fmt, unit)
         return { type = "step", label = label, min = min, max = max, by = by, unit = unit, fmt = fmt, tip = tip, unlock = "auction",
                  get = function() return flipGet(key) end, set = function(v) flipSet(key, v) end }
-    end
-    local function hours(key, label, tip)
-        return { type = "segment", label = label, options = { "2 h", "8 h", "24 h" }, tip = tip, unlock = "auction",
-                 get = function() local h = flipGet(key); for i, x in ipairs(HOURS) do if x == h then return i end end; return 1 end,
-                 set = function(i) flipSet(key, HOURS[i]) end }
     end
     local out = { enabled,
         step("minProfit", "Minimum profit per flip", 0, 50000, 500, "A flip is only bought when it should earn at least this much after the auction house cut. A single offer is reckoned with the sell limit.", silver),
@@ -182,8 +176,6 @@ local function flipItems(enabled)
         step("repostGain", "Relist when price x% more than buy in", 0, 200, 5, "A flip back unsold is posted again when it still brings this much more than it cost.", nil, "%"),
         step("unsoldHours", "Unsold auction hours until vendor", 2, 96, 2, "The hours of all auctions of a flip that came back unsold are added up; at this many it goes to the vendor or is disenchanted (whichever brings more).", nil, "h"),
         step("expireHours", "Expires after hours without relist", 6, 168, 6, "A flip not posted again for this many hours (real time) goes to the vendor or is disenchanted.", nil, "h"),
-        hours("dayHours", "Post duration day", "How long flips are posted during the day."),
-        hours("nightHours", "Post duration night", "How long flips are posted at night."),
     }
     for _, sx in ipairs(FLIP_SUFFIXES) do
         local key = sx[1]
