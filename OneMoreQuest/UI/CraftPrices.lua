@@ -1002,7 +1002,10 @@ function P.TooltipLines(id, count, shift)
     local paidIn = F and F.Owns and F.Owns(id) and F.PaidAny and F.PaidAny(id) or nil
     local flipNow = F and F.StatusText and F.StatusText(id) or nil   -- decision 775: where the flip stands
     local flipLast = F and F.Owns and F.Owns(id) and F.VerdictText and F.VerdictText(id) or nil   -- decision 780: its last decision
-    if not a and not sell and not deText and not vendor and not paidIn and not flipNow and not flipLast then return nil end
+    local histSold, histVend                                -- decision 846: the flip history, only while the flipper is on
+    if F and F.HistoryText then histSold, histVend = F.HistoryText(id, sell) end
+    if not a and not sell and not deText and not vendor and not paidIn and not flipNow and not flipLast
+        and not histSold and not histVend then return nil end
     local head = "OMQ"
     if a then
         local live = store().items[id] and store().items[id].t
@@ -1022,6 +1025,8 @@ function P.TooltipLines(id, count, shift)
     if paidIn then rows[#rows + 1] = { "Buy in:", money(paidIn), C.buy } end   -- fix 742: never the "best" one
     if flipNow then rows[#rows + 1] = { "Flip:", flipNow, C.buy } end
     if flipLast then rows[#rows + 1] = { "Flip last:", flipLast, C.buy } end
+    if histSold then rows[#rows + 1] = { "Flip sold:", histSold, C.buy } end
+    if histVend then rows[#rows + 1] = { "Flip vendor:", histVend, C.buy } end
     local best
     for _, r in ipairs(rows) do if r[4] and r[4] > 0 and (not best or r[4] > best[4]) then best = r end end
     if best then best[3] = C.best end

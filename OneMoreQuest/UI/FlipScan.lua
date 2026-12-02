@@ -891,8 +891,64 @@ function F.Note(id, kind, c, name)
     elseif kind == "s" then it.s, it.got = it.s + 1, it.got + c
     elseif kind == "u" then it.u = it.u + 1
     elseif kind == "v" then it.v, it.got = it.v + 1, it.got + c
+        it.vg = (it.vg or 0) + c                           -- decision 846: the vendor money on its own (history tooltip)
     elseif kind == "d" then it.d, it.got = (it.d or 0) + 1, it.got + c end   -- decision 745: disenchanted (its value)
     it.t = stamp()
+end
+-- decision 846 (MadDadVibe): the flip history of an item for the item tooltip, only while the flipper is on.
+-- Purely visual, no buy rule reads it. Returns the "Flip sold:" text and the "Flip vendor:" text (each nil when empty).
+-- Sold: the last sale prices (the money of the sale mail, after the cut) newest first, older sales without a price
+-- (before 1.15.0) as a count, and how often it came back unsold. Vendor: how often a flip of it went to the vendor or
+-- the enchanter, the vendor price, and "blacklisted" when it is on the blacklist as a done flip.
+F.HIST_PRICES = 4
+function F.HistoryText(id, vendorEach)
+    if type(id) ~= "number" or isSecret(id) or not F.Enabled() then return nil end
+    local d = db()
+    local prices, old, back = {}, 0, 0
+    for i = #(d.times or {}), 1, -1 do
+        local e = d.times[i]
+        if e.id == id then
+            if e.s == 1 then
+                if e.m then prices[#prices + 1] = e.m else old = old + 1 end
+            else back = back + 1 end
+        end
+    end
+    local it = items()[id]
+    local sold = #prices + old
+    if it and (it.s or 0) > sold then old = old + it.s - sold; sold = it.s end   -- sales from before the time log
+    if it and (it.u or 0) > back then back = it.u end
+    local soldText
+    if sold > 0 or back > 0 then
+        local parts, sum = {}, 0
+        for i, m in ipairs(prices) do
+            sum = sum + m
+            if i <= F.HIST_PRICES then parts[#parts + 1] = money(m) end
+        end
+        local t = string.format("%dx", sold)
+        if #parts > 0 then
+            t = t .. ": " .. table.concat(parts, ", ") .. (#prices > F.HIST_PRICES and ", ..." or "")
+            if #prices > 1 then t = t .. "  (avg " .. money(math.floor(sum / #prices + 0.5)) .. ")" end
+        end
+        if back > 0 then t = t .. string.format(", %dx back unsold", back) end
+        soldText = t
+    end
+    local v, de = it and it.v or 0, it and it.d or 0
+    local black
+    for _, b in pairs(d.black or {}) do
+        if b.id == id and b.done then black = b; break end
+    end
+    if black and v + de == 0 then
+        if type(black.why) == "string" and black.why:find("disenchanted") then de = 1 else v = 1 end   -- before 846 not counted
+    end
+    local vendText
+    if v + de > 0 then
+        local each = it and it.vg and v > 0 and math.floor(it.vg / v + 0.5) or tonumber(vendorEach)
+        local parts = {}
+        if v > 0 then parts[#parts + 1] = string.format("%dx vendor", v) .. (each and each > 0 and (" " .. money(each)) or "") end
+        if de > 0 then parts[#parts + 1] = string.format("%dx disenchanted", de) end
+        vendText = table.concat(parts, ", ") .. (black and ", blacklisted" or "")
+    end
+    return soldText, vendText
 end
 -- the result mail of a flip auction (AH.ScanMail via AH.Result); true when the helper's own unsold rule must not count it
 -- decision 762 (MadDadVibe): every sale and every unsold return with its exact time (the mail's arrival), for the Time view
