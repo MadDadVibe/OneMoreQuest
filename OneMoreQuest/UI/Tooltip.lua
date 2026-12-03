@@ -180,8 +180,13 @@ function Tooltip:Render()
                 line(string.format("%s has %s, older than your %s - send the new zip", v.name, v.version, OMQ.version), 0.89, 0.71, 0.29)
             end
         end
+        -- decision 851: the auction scan going out or coming in (the ring around the icon)
+        if st.send then line(string.format("Sending your auction scan to the guild: %d%%%s", math.floor(st.send.frac * 100),
+            st.send.paused and " (paused: combat/instance)" or ""), 0.25, 0.6, 1) end
+        if st.recv then line(string.format("Getting %s's auction scan: %d%%", tostring(st.recv.from or "a dad"),
+            math.floor(st.recv.frac * 100)), 0.3, 0.95, 0.4) end
         if st.dads > 0 then line(st.dads == 1 and "1 dad in your group" or (st.dads .. " dads in your group"), GREY[1], GREY[2], GREY[3]) end
-        if st.paused or st.voting or #st.differs > 0 or st.dads > 0 then y = y - 4 end
+        if st.paused or st.voting or #st.differs > 0 or st.dads > 0 or st.send or st.recv then y = y - 4 end
     end
 
     -- member names

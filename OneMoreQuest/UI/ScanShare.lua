@@ -19,6 +19,8 @@
 --     before, a scan was offered only once, at its end, and a dad who came later never got it.
 --     /omq share: status, log (send/receive with reasons), ping (which guild members run OMQ, which version, how
 --     old their prices are), send (offer my scan now), get (ask for scans, the 2 hour rule off for one minute).
+--   * Decision 851: while a scan goes out or comes in, a ring around the minimap icon fills up clockwise (blue =
+--     sending, green = receiving, both at once: blue outside, green inside), S.Progress, UI/Minimap.lua.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -433,6 +435,21 @@ function S.Check()
         S.Log("transfer of %s's scan silent for %d s: %d/%d parts came", tostring(inc.name), S.WAIT, inc.got, inc.total)
         S.Take(true)
     end
+end
+
+-- decision 851: progress for the ring around the minimap icon. send/recv = nil or { done, total, frac, paused }
+function S.Progress()
+    local r = {}
+    local paused = busyPlace()
+    local o = S.out
+    if o and o.sending and o.parts and #o.parts > 0 then
+        r.send = { done = o.pos or 0, total = #o.parts, frac = math.min(1, (o.pos or 0) / #o.parts), paused = paused }
+    end
+    local inc = S.inc
+    if inc and (inc.total or 0) > 0 then
+        r.recv = { done = inc.got or 0, total = inc.total, frac = math.min(1, (inc.got or 0) / inc.total), from = inc.name }
+    end
+    return r
 end
 
 -- the source of the stored prices for the tooltip: nil (my own scan) or the dad's name

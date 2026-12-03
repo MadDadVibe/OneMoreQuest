@@ -13,6 +13,8 @@ local button
 --   paused   alerts snoozed or switched off: grey icon with a "z"
 --   voting   a vote runs and I have not voted: the icon pulses
 --   differs  group members run another version: small amber dot
+--   share    an auction scan goes out or comes in over the guild: a ring around the icon fills up clockwise,
+--            blue = sending, green = receiving, both at once: blue outside, green inside (decision 851)
 ----------------------------------------------------------------------
 local M = {}
 OMQ.Minimap = M
@@ -27,6 +29,11 @@ function M:State()
     elseif OMQ.Master and not OMQ:Master("alerts") then
         st.paused = true
         st.pausedText = "Alerts are switched off"
+    end
+    local SS = OMQ.ScanShare
+    if SS and SS.Progress then
+        local ok, p = pcall(SS.Progress)
+        if ok and type(p) == "table" then st.send, st.recv = p.send, p.recv end
     end
     st.voting = OMQ.Vote and OMQ.Vote.NeedsMyVote and OMQ.Vote:NeedsMyVote() or false
     local me = OMQ:GetSelf()
@@ -189,6 +196,66 @@ local function createButton()
     if OMQ.db.minimap.hidden then button:Hide() end
 end
 
+
+----------------------------------------------------------------------
+-- Decision 851: progress ring around the icon while an auction scan is shared over the guild. RING_N segments on a
+-- circle, lit clockwise from 12 o'clock; the rest is a dark track. Blue = sending, green = receiving.
+----------------------------------------------------------------------
+M.RING_N = 40
+M.RING_COLORS = { send = { 0.25, 0.6, 1 }, recv = { 0.3, 0.95, 0.4 } }
+local function makeRing(radius, thick)
+    local ring = { segs = {}, radius = radius }
+    local n = M.RING_N
+    local len = 2 * math.pi * radius / n + 0.7
+    for i = 1, n do
+        local a = math.rad(90 - (i - 0.5) * 360 / n)
+        local t = button:CreateTexture(nil, "OVERLAY", nil, 3)
+        t:SetTexture("Interface\\Buttons\\WHITE8X8")
+        t:SetSize(len, thick)
+        t:SetPoint("CENTER", button, "CENTER", math.cos(a) * radius, math.sin(a) * radius)
+        if t.SetRotation then pcall(t.SetRotation, t, a - math.pi / 2) end
+        t:Hide()
+        ring.segs[i] = t
+    end
+    return ring
+end
+-- p = nil (ring hidden) or { frac, paused }; color = { r, g, b }
+local function paintRing(ring, p, color)
+    if not ring then return end
+    ring.lit = 0
+    for i, t in ipairs(ring.segs) do
+        if not p then
+            t:Hide()
+        else
+            if i <= math.floor((p.frac or 0) * #ring.segs + 0.0001) then
+                t:SetVertexColor(color[1], color[2], color[3], 1)
+                ring.lit = ring.lit + 1
+            else
+                t:SetVertexColor(0.05, 0.06, 0.08, 0.75)
+            end
+            t:SetAlpha(p.paused and 0.45 or 1)
+            t:Show()
+        end
+    end
+    ring.shown = p and true or false
+    ring.alpha = p and (p.paused and 0.45 or 1) or 0
+end
+M._PaintRing = paintRing
+function M:PaintRings(st)
+    if not button then return end
+    if not M.rings then
+        M.rings = { one = makeRing(13, 3), outer = makeRing(15, 2.5), inner = makeRing(11.5, 2.5) }
+    end
+    local R, C = M.rings, M.RING_COLORS
+    if st.send and st.recv then
+        paintRing(R.one, nil); paintRing(R.outer, st.send, C.send); paintRing(R.inner, st.recv, C.recv)
+    else
+        paintRing(R.outer, nil); paintRing(R.inner, nil)
+        local p = st.send or st.recv
+        paintRing(R.one, p, st.send and C.send or C.recv)
+    end
+end
+
 OMQ:On("READY", createButton)
 
 function M:Apply()
@@ -204,6 +271,8 @@ function M:Apply()
     if st.paused then button.z:Show() else button.z:Hide() end
     if #st.differs > 0 then button.dot:Show() else button.dot:Hide() end
     if not st.voting then button.glow:SetAlpha(0) end
+    local ok, err = pcall(M.PaintRings, M, st)
+    if not ok and OMQ.Error then OMQ:Error("minimap ring", err) end
 end
 
 function M:SetHidden(hidden)
