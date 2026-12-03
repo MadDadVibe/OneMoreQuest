@@ -1,5 +1,5 @@
 -- One More Quest: icon bar for guidance.
--- Only the meeting point button is always visible. Hovering it slides out the
+-- Only the main icon is always visible: the meeting point button, or the icon picked by Shift + left click. Hovering it slides out the
 -- other icons; every click folds the menu in again. One click starts the arrow
 -- towards the nearest place of that kind; clicking the active icon cancels it.
 -- The meeting point button sets a point for the whole group. Right next to it
@@ -121,6 +121,13 @@ end
 
 local function click(k)
     if moveMode then return end
+    local current = buttons[1] and buttons[1].kind
+    if OMQ:MainIconClick("guide", k.id, current) then         -- Shift + left click: the main icon of this bar
+        suppressed = true
+        B:Rebuild()                                          -- the main icon moves to the front
+        setExpanded(false)
+        return
+    end
     if k.id == "meet" then
         OMQ.Guide:SetMeetingPoint()
     elseif k.id == "group" then
@@ -164,6 +171,7 @@ local function makeButton()
         else
             GameTooltip:AddLine(OMQ.Guide:Kind() == k.id and "Click: cancel" or "Click: show the way", 0.8, 0.8, 0.8)
         end
+        OMQ:MainIconTip(GameTooltip, "guide", k.id, buttons[1] and buttons[1].kind)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -194,6 +202,7 @@ function B:Rebuild()
     local sig = {}
     for _, k in ipairs(profs) do items[#items + 1] = k; sig[#sig + 1] = k.id end
     profSignature = table.concat(sig, ",")
+    OMQ:MainIconFirst("guide", items)        -- the main icon (Shift + left click) stands first and stays shown
     for i, k in ipairs(items) do
         local b = buttons[i]
         if not b then b = makeButton(); buttons[i] = b end
@@ -244,7 +253,7 @@ function B:IsExpanded() return expanded end
 function B:Frame() return frame end
 function B:IsFlipped() return flipped end
 function B:AnchorLeft() return anchorLeft end       -- left edge of the meeting point icon area
-function B:AnchorButton() return buttons[1] end     -- the meeting point button (always shown)
+function B:AnchorButton() return buttons[1] end     -- the main icon's button (always shown): meeting point or Shift-click pick
 function B:Count() return count end
 function B:ItemId(i) return buttons[i] and buttons[i].kind end
 function B:Button(i) return buttons[i] end

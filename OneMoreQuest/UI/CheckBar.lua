@@ -11,7 +11,7 @@ local SIZE, GAP, PAD = 34, 3, 4        -- 20 % larger than before (decision 193)
 local CB = {}
 OMQ.CheckBar = CB
 CB.HEIGHT = SIZE + PAD * 2              -- the run bar sits on top of it (decision 602)
-CB.COLLAPSED = 1                       -- only the Group Check is always shown (decision 302: no One more quest icon)
+CB.COLLAPSED = 1                       -- only the main icon is always shown: Group Check, or the one picked by Shift + left click
 
 local frame, buttons = nil, {}       -- buttons[id] = button (created once)
 local items = {}                      -- the items shown now (the runs and dungeons are in the run bar, 602)
@@ -49,23 +49,30 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Rhythm", show = function() return OMQ.Rhythm and OMQ.Rhythm:Unlocked() end },
 }
 
+local mainId = "ready"                -- the icon shown when collapsed (Shift + left click picks it, OMQ:MainIcon)
 local badges = {}                     -- small numbers on an icon: badges.old = grey quests in the log (601)
 local function currentItems()
     local list = {}
     for _, it in ipairs(ITEMS) do if not it.show or it.show() then list[#list + 1] = it end end
     -- the runs and the dungeon buttons live in the run bar above (UI/RunBar.lua, decision 602)
+    local _, main = OMQ:MainIconFirst("check", list)     -- the main icon stands first (Shift + left click)
+    mainId = main or "ready"
     return list
 end
 
 local makeButton
 
--- the grey quest number also sits on the always shown Group Check icon while the bar is collapsed, so the
+-- the grey quest number also sits on the always shown main icon while the bar is collapsed, so the
 -- dad sees from outside that the Old Quest Check has something to do (decision 650)
 local function showCounts()
     local n = badges.old and badges.old > 0 and tostring(badges.old) or ""
-    local old, ready = buttons.old, buttons.ready
-    if old and old.count then old.count:SetText(n) end
-    if ready and ready.count then ready.count:SetText(expanded and "" or n) end
+    for id, b in pairs(buttons) do
+        if b.count then
+            if id == "old" then b.count:SetText(n)
+            elseif id == mainId then b.count:SetText(expanded and "" or n)
+            else b.count:SetText("") end
+        end
+    end
 end
 
 local function layout()
@@ -105,6 +112,12 @@ local function layout()
 end
 
 local function click(item)
+    if OMQ:MainIconClick("check", item.id, mainId) then      -- Shift + left click: the main icon of this bar
+        suppressed = true
+        expanded = false
+        layout()
+        return
+    end
     if item.id == "ready" then
         OMQ.Ready:Toggle()
     elseif item.id == "vote" then
@@ -168,7 +181,7 @@ function makeButton(item)
         b.label:SetTextColor(0.94, 0.78, 0.38)
     end
     b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    if item.id == "old" or item.id == "ready" then             -- the number of grey quests (decision 601, 650)
+    do                                                     -- the number of grey quests (decision 601, 650), on the main icon too
         b.count = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         b.count:SetPoint("BOTTOMRIGHT", -2, 2)
         b.count:SetTextColor(1, 1, 1)
@@ -181,10 +194,11 @@ function makeButton(item)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(self.item.label)
         GameTooltip:AddLine(self.item.tip, 0.8, 0.8, 0.8)
-        if self.item.id == "ready" and (badges.old or 0) > 0 then   -- decision 650
+        if self.item.id == mainId and self.item.id ~= "old" and (badges.old or 0) > 0 then   -- decision 650
             GameTooltip:AddLine(badges.old == 1 and "1 grey quest - the Old Quest Check in this bar abandons it"
                 or (badges.old .. " grey quests - the Old Quest Check in this bar abandons them"), 1, 0.82, 0)
         end
+        OMQ:MainIconTip(GameTooltip, "check", self.item.id, mainId)
         if self.item.id == "bet" and OMQ.Bets and OMQ.Bets.FillTooltip then pcall(OMQ.Bets.FillTooltip, OMQ.Bets, GameTooltip) end
         GameTooltip:Show()
     end)
@@ -236,6 +250,7 @@ function CB:SetBadge(id, n)
     showCounts()
 end
 function CB:Badge(id) return badges[id] end
+function CB:Main() return mainId end
 
 local lvl = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LEVEL_UP", "PLAYER_ENTERING_WORLD" }) do pcall(lvl.RegisterEvent, lvl, e) end

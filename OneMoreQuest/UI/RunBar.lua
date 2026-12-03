@@ -39,6 +39,7 @@ local ITEMS = {
 }
 
 local pendingLevel
+local mainId = "run"                  -- the icon shown when collapsed and no run is going on (Shift + left click)
 local function currentItems()
     local list = {}
     for _, it in ipairs(ITEMS) do if not it.show or it.show() then list[#list + 1] = it end end
@@ -49,6 +50,8 @@ local function currentItems()
                 tip = "Click: Group Check with the dungeon quests, the entrance and who is how far from it (level " .. d.min .. "-" .. d.max .. ")" }
         end
     end
+    local _, main = OMQ:MainIconFirst("run", list)       -- the main icon stands first (Shift + left click)
+    mainId = main or "run"
     return list
 end
 
@@ -74,7 +77,7 @@ local function layout()
     if not frame then return end
     items = currentItems()
     local active, color = RB.ActiveRun()
-    local first = 1                      -- collapsed: the active run's icon (when it is on the bar)
+    local first = 1                      -- collapsed: the active run's icon (when it is on the bar), else the main icon
     if active then
         for i, it in ipairs(items) do if it.id == active then first = i; break end end
     end
@@ -133,6 +136,12 @@ local function layout()
 end
 
 local function click(item)
+    if OMQ:MainIconClick("run", item.id, mainId) then        -- Shift + left click: the main icon of this bar
+        suppressed = true
+        expanded = false
+        layout()
+        return
+    end
     if item.dungeon then
         if OMQ.Ready then OMQ.Ready:Toggle(item.dungeon) end
     elseif item.id == "run" then
@@ -199,6 +208,7 @@ function makeButton(item)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(self.item.label)
         GameTooltip:AddLine(self.item.tip, 0.8, 0.8, 0.8)
+        OMQ:MainIconTip(GameTooltip, "run", self.item.id, mainId)
         GameTooltip:Show()
     end)
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -251,6 +261,7 @@ function RB:Items() return items end
 function RB:Refresh() layout() end
 function RB:Button(id) return buttons[id] end
 function RB:First() return RB._first end
+function RB:Main() return mainId end
 function RB:Frame() return frame end
 
 local lvl = CreateFrame("Frame")

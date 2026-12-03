@@ -5,7 +5,7 @@ OMQ = OMQ or {}
 _G.OneMoreQuest = OMQ
 
 OMQ.name = "One More Quest"
-OMQ.version = "1.30.0"
+OMQ.version = "1.31.0"
 
 -- the last bag to look into for what I carry: the reagent bag too, if the client has one (decision 272)
 function OMQ.LastBag()
@@ -45,6 +45,7 @@ local DEFAULTS = {
     arrow = { threshold = 120, enabled = true, style = 1 },     -- style: decision 192
     guide = { bar = true, receive = true, share = true, sharePlaces = true, mapMarkers = true, markerIcon = 1, questGivers = false, rareMap = false },
     quests = { ignored = {}, titles = {} },
+    mainIcon = {},                   -- the main icon of each icon bar, set by Shift + left click (check, run, guide)
 }
 
 local function copyDefaults(src, dst)
@@ -62,6 +63,54 @@ function OMQ:InitDB()
     OMQDB = OMQDB or {}
     copyDefaults(DEFAULTS, OMQDB)
     self.db = OMQDB
+end
+
+----------------------------------------------------------------------
+-- Main icon of an icon bar (check bar, run bar, guidance bar): Shift + left click on an icon makes it the
+-- icon that is always shown and stands first; Shift + left click on the main icon again goes back to the
+-- standard icon. One setting per bar for every character; an icon a character does not have (yet) falls
+-- back to the standard icon.
+----------------------------------------------------------------------
+function OMQ:MainIcon(bar)
+    local m = self.db and self.db.mainIcon
+    return m and m[bar] or nil
+end
+
+function OMQ:SetMainIcon(bar, id)
+    if not self.db then return end
+    self.db.mainIcon = self.db.mainIcon or {}
+    self.db.mainIcon[bar] = id
+end
+
+-- moves the bar's main icon to the front of list (items with .id); returns the list and the main id now
+function OMQ:MainIconFirst(bar, list)
+    local want = self:MainIcon(bar)
+    if want then
+        for i, it in ipairs(list) do
+            if it.id == want then
+                if i > 1 then table.remove(list, i); table.insert(list, 1, it) end
+                return list, want
+            end
+        end
+    end
+    return list, list[1] and list[1].id
+end
+
+-- one Shift + left click on an icon: the new main icon, or back to the standard one when it already is the main
+-- icon. Returns true when the click was a Shift click (then the bar does not run the icon's action).
+function OMQ:MainIconClick(bar, id, current)
+    if not (IsShiftKeyDown and IsShiftKeyDown()) then return false end
+    if id == current then self:SetMainIcon(bar, nil) else self:SetMainIcon(bar, id) end
+    return true
+end
+
+function OMQ:MainIconTip(tt, bar, id, current)
+    if not tt then return end
+    if id == current then
+        if self:MainIcon(bar) == id then tt:AddLine("Shift-click: back to the standard main icon", 0.55, 0.75, 1) end
+    else
+        tt:AddLine("Shift-click: make this the main icon", 0.55, 0.75, 1)
+    end
 end
 
 ----------------------------------------------------------------------
