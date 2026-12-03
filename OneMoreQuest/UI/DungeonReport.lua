@@ -5,13 +5,15 @@
 -- A model needs the player in my group and in sight; for others the class icon with "left the group" / "out of sight".
 -- Each model plays the emote of its title every 7 s (decision 829). Never opens in combat and closes when a fight
 -- starts; a click or Escape closes it. /omq report shows it again.
+-- At the bottom middle a button hides the screen and shows it again (decision 850): hidden (also when a fight starts)
+-- the button stays as "Show report" until a right click on it, a new report or leaving the dungeon.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
 local U = {}
 OMQ.DungeonReportUI = U
 
-U.HINT = "Click or Escape to close  -  /omq report shows it again"
+U.HINT = "Click or Escape to close  -  the button below hides it  -  /omq report shows it again"
 local TITLE_FONT, BODY_FONT = "Fonts\\MORPHEUS.TTF", "Fonts\\FRIZQT__.TTF"
 local MAX_COLS = 5
 local COL_W, GAP = 300, 16
@@ -150,7 +152,7 @@ local function build()
     f.deaths = font(f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"), TITLE_FONT, 24)
     f.deaths:SetPoint("TOP", f.boss, "BOTTOM", 0, -6)
     f.hint = font(f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"), BODY_FONT, 11, "")
-    f.hint:SetPoint("BOTTOM", f, "BOTTOM", 0, 24)
+    f.hint:SetPoint("BOTTOM", f, "BOTTOM", 0, 56)
     f.hint:SetText(U.HINT)
     f.cols = {}
     for i = 1, MAX_COLS do
@@ -204,8 +206,13 @@ local function build()
         f.cols[i] = c
     end
     f:SetScript("OnMouseDown", function() U.Hide() end)
-    f:SetScript("OnEvent", function(_, event) if event == "PLAYER_REGEN_DISABLED" then U.Hide() end end)
+    -- a fight only hides the screen: the button stays, after the fight it shows the report again
+    f:SetScript("OnEvent", function(_, event) if event == "PLAYER_REGEN_DISABLED" and f:IsShown() then U.Hide(true) end end)
     f:RegisterEvent("PLAYER_REGEN_DISABLED")
+    f:SetScript("OnHide", function()
+        for _, c in ipairs(f.cols) do c.turn = false end
+        if not f.keep then U.ToggleState(nil) end
+    end)
     if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestDungeonReport") end
     return f
 end
@@ -294,19 +301,91 @@ function U.Show(rep)
         end
     end
     -- not synced with the leader dad: a small note (decision 829)
-    if rep.archive then f.hint:SetText("Click or Escape to close  -  /omq reports lists all runs")
+    if rep.archive then f.hint:SetText("Click or Escape to close  -  the button below hides it  -  Report Check (/omq reports) lists all runs")
     else f.hint:SetText(rep.own and ("Own numbers (no report from the other dads)  -  " .. U.HINT) or U.HINT) end
     f.rep = rep
+    f.keep = nil
     f:Show()
-    if not rep.archive and PlaySound and SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST then pcall(PlaySound, SOUNDKIT.UI_EPICLOOT_TOAST) end
+    U.ToggleState(true)
+    if not rep.archive and not rep.again and PlaySound and SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST then pcall(PlaySound, SOUNDKIT.UI_EPICLOOT_TOAST) end
     return true
 end
 
-function U.Hide()
+-- keep = true: only hide the screen, the button at the bottom stays ("Show report"); otherwise close both
+function U.Hide(keep)
     if not f then return end
     for _, c in ipairs(f.cols) do c.turn = false end
-    f:Hide()
+    if f:IsShown() then
+        f.keep = keep and true or nil
+        f:Hide()
+        f.keep = nil
+    end
+    if keep and f.rep then U.ToggleState(false) else U.ToggleState(nil) end
 end
+
+----------------------------------------------------------------------
+-- The button at the bottom middle (decision 850): left click hides the report screen or shows it again,
+-- right click closes it. It sits above the dark screen so it is the same button in both states.
+----------------------------------------------------------------------
+local T
+local function buildToggle()
+    if T then return T end
+    T = CreateFrame("Button", "OneMoreQuestDungeonReportToggle", UIParent, "UIPanelButtonTemplate")
+    T:SetSize(170, 26)
+    T:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 20)
+    T:SetFrameStrata("FULLSCREEN_DIALOG")
+    if T.SetFrameLevel and f and f.GetFrameLevel then pcall(T.SetFrameLevel, T, (f:GetFrameLevel() or 1) + 20) end
+    if T.RegisterForClicks then T:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    T:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then U.Hide(); U.ToggleState(nil) else U.Toggle() end
+    end)
+    T:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:AddLine("Dungeon Report")
+        GameTooltip:AddLine(self.open and "Left click: hide the report" or "Left click: show the report again", 1, 1, 1)
+        GameTooltip:AddLine("Right click: close it", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    T:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    -- leaving the dungeon takes the hidden report's button away
+    T:SetScript("OnEvent", function()
+        if f and f:IsShown() then return end
+        local kind
+        if GetInstanceInfo then kind = select(2, GetInstanceInfo()) end
+        if kind ~= "party" and kind ~= "raid" then U.ToggleState(nil) end
+    end)
+    T:RegisterEvent("PLAYER_ENTERING_WORLD")
+    T:Hide()
+    return T
+end
+
+-- true: report on screen ("Hide report"), false: hidden ("Show report"), nil: no button
+function U.ToggleState(open)
+    if open == nil then
+        if T then T:Hide(); T.open = nil end
+        return
+    end
+    buildToggle()
+    T.open = open
+    T:SetText(open and "Hide report" or "Show report")
+    T:Show()
+end
+
+-- the button's left click: hide the screen, or show the same report again (never in combat)
+function U.Toggle()
+    if f and f:IsShown() then U.Hide(true); return "hidden" end
+    if not (f and f.rep) then U.ToggleState(nil); return nil end
+    if InCombatLockdown and InCombatLockdown() then OMQ:Print("Dungeon Report: not in combat."); return "combat" end
+    local rep = f.rep
+    local x = {}
+    for k, v in pairs(rep) do x[k] = v end
+    x.again = true
+    U.Show(x)
+    return "shown"
+end
+function U.ToggleShown() return T ~= nil and T:IsShown() and true or false end
+function U.ToggleButton() return T end
 
 function U.Shown() return f ~= nil and f:IsShown() and true or false end
 function U.Frame() return f end
@@ -363,7 +442,7 @@ local function buildList()
     L:Hide()
     L.title = font(L:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"), TITLE_FONT, 22)
     L.title:SetPoint("TOP", L, "TOP", 0, -14)
-    L.title:SetText("Dungeon Reports")
+    L.title:SetText("Report Check")
     L.title:SetTextColor(0.95, 0.76, 0.31)
     local close = CreateFrame("Button", nil, L, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", L, "TOPRIGHT", -2, -2)
@@ -424,5 +503,11 @@ function U.List(n)
     return #list
 end
 function U.ListShown() return L ~= nil and L:IsShown() and true or false end
+-- the Report Check icon of the check bar (decision 850) opens and closes the list
+function U.ToggleList()
+    if U.ListShown() then L:Hide(); return false end
+    U.List(1)
+    return true
+end
 
-OMQ:RegisterCommand("reports", function() U.List(1) end, "dungeon reports: every saved run of all your characters, a click shows it")
+OMQ:RegisterCommand("reports", function() U.List(1) end, "Report Check: every saved dungeon run of all your characters, a click shows it (also in the check bar)")

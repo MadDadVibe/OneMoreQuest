@@ -41,6 +41,8 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Dex" },
     { id = "hist", label = "History Check", tip = "Click: the auction price of an item over the last 14 days (or Alt + click an item)",   -- decision 819
       icon = MEDIA .. "Icon_History" },
+    { id = "report", label = "Report Check", tip = "Click: every End-of-Dungeon Report of all your characters - a click on a run shows it again",   -- decision 850
+      icon = MEDIA .. "Icon_Report" },
     { id = "progress", label = "Progress Check", tip = "Click: your milestone timeline, from level 1 to 60",   -- decision 184
       icon = MEDIA .. "Icon_Progress" },
     { id = "duel", label = "Dad Duel", tip = "Click: challenge the dads in your group - 5 rounds with the foes of your journey",   -- from level 15
@@ -143,6 +145,8 @@ local function click(item)
         if OMQ.Dex then OMQ.Dex:Toggle() end
     elseif item.id == "hist" then
         if OMQ.PriceHistory then OMQ.PriceHistory:Toggle() end
+    elseif item.id == "report" then
+        if OMQ.DungeonReportUI then OMQ.DungeonReportUI.ToggleList() end
     elseif item.id == "progress" then
         if OMQ.Milestones then OMQ.Milestones:Toggle() end
     elseif item.id == "rhythm" then
