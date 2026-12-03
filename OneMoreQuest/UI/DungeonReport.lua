@@ -5,6 +5,8 @@
 -- A model needs the player in my group and in sight; for others the class icon with "left the group" / "out of sight".
 -- Each model plays the emote of its title every 7 s (decision 829). Never opens in combat and closes when a fight
 -- starts; a click or Escape closes it. /omq report shows it again.
+-- Decision 852: rows Damage Taken, Deaths, Items Won (hover: the items) under Kicks, "Items dropped: X" (hover) next
+-- to the bosses, arrows in the top corners page through the saved reports (left older, right newer).
 -- At the bottom middle a button hides the screen and shows it again (decision 850): hidden (also when a fight starts)
 -- the button stays as "Show report" until a right click on it, a new report or leaving the dungeon.
 local ADDON, OMQ = ...
@@ -51,17 +53,41 @@ function U.Short(n)
     return tostring(math.floor(n + 0.5))
 end
 
--- the five meter rows under a player (decision 835), nil without numbers
-U.METER = { { "Damage", 1, "DPS" }, { "Boss Damage", 3, "DPS" }, { "Healing", 5, "HPS" }, { "Boss Healing", 7, "HPS" }, { "Kicks", 9 } }
+-- the meter rows under a player (decisions 835, 852), nil without numbers; an old report without a number leaves
+-- the row empty
+U.METER = { { "Damage", 1, "DPS" }, { "Boss Damage", 3, "DPS" }, { "Healing", 5, "HPS" }, { "Boss Healing", 7, "HPS" }, { "Kicks", 9 },
+    { "Damage Taken", 10, "short" }, { "Deaths", 11 }, { "Items Won", 12 } }
+U.ITEM_ROW = 8
 function U.MeterLines(m)
     if type(m) ~= "table" then return nil end
     local out = {}
     for i, x in ipairs(U.METER) do
-        local v = m[x[2]] or 0
-        if x[3] then out[i] = { x[1], string.format("%s %s (%d%%)", U.Short(v), x[3], m[x[2] + 1] or 0) }
-        else out[i] = { x[1], tostring(v) } end
+        local v = m[x[2]]
+        if v == nil and x[2] > 9 then out[i] = { "", "" }
+        elseif x[3] == "short" then out[i] = { x[1], U.Short(v) }
+        elseif x[3] then out[i] = { x[1], string.format("%s %s (%d%%)", U.Short(v or 0), x[3], m[x[2] + 1] or 0) }
+        else out[i] = { x[1], tostring(v or 0) } end
     end
     return out
+end
+
+-- an item for a tooltip line: the coloured link when the game knows it, else "item 1234"
+function U.ItemLine(id)
+    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if get then
+        local ok, name, link = pcall(get, id)
+        if ok and type(link) == "string" then return link end
+        if ok and type(name) == "string" then return name end
+    end
+    return "item " .. tostring(id)
+end
+function U.ItemTooltip(owner, title, ids)
+    if not (GameTooltip and ids and #ids > 0) then return false end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(title)
+    for _, id in ipairs(ids) do GameTooltip:AddLine(U.ItemLine(id), 1, 1, 1) end
+    GameTooltip:Show()
+    return true
 end
 
 -- the name under a player: "Bob (58)"
@@ -101,6 +127,11 @@ function U.Header(rep)
     local name = rep.nm or "Dungeon"
     if rep.dur then name = name .. " (" .. U.Clock(rep.dur) .. ")" end
     return name, boss, deaths, (rep.deaths or 0) == 0
+end
+-- "Items dropped: X" next to the bosses (decision 852), nil for an old report without it
+function U.DropText(rep)
+    if type(rep.drops) ~= "table" then return nil end
+    return "Items dropped: " .. #rep.drops
 end
 
 -- what a column shows in the middle: "model" with the unit, or "icon" with a reason
@@ -151,6 +182,36 @@ local function build()
     f.boss:SetTextColor(0.91, 0.86, 0.75)
     f.deaths = font(f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"), TITLE_FONT, 24)
     f.deaths:SetPoint("TOP", f.boss, "BOTTOM", 0, -6)
+    -- "Items dropped: X" right of the boss line, hover lists them (decision 852)
+    f.drops = CreateFrame("Button", nil, f)
+    f.drops:SetSize(200, 24)
+    f.drops:SetPoint("LEFT", f.boss, "RIGHT", 24, 0)
+    f.drops.text = font(f.drops:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge"), TITLE_FONT, 22)
+    f.drops.text:SetPoint("LEFT", f.drops, "LEFT", 0, 0)
+    f.drops.text:SetTextColor(0.6, 0.75, 1)
+    f.drops:SetScript("OnEnter", function(self) U.ItemTooltip(self, "Items dropped (blue or better)", self.items) end)
+    f.drops:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    -- arrows in the top corners: left = an older report, right = a newer one (decision 852)
+    f.arrows = {}
+    for _, a in ipairs({ { "older", "TOPLEFT", 24, "Prev", 1 }, { "newer", "TOPRIGHT", -24, "Next", -1 } }) do
+        local b = CreateFrame("Button", nil, f)
+        b:SetSize(48, 48)
+        b:SetPoint(a[2], f, a[2], a[3], -24)
+        b:SetNormalTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. a[4] .. "Page-Up")
+        b:SetPushedTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. a[4] .. "Page-Down")
+        b:SetDisabledTexture("Interface\\Buttons\\UI-SpellbookIcon-" .. a[4] .. "Page-Disabled")
+        b:SetHighlightTexture("Interface\\Buttons\\UI-Common-MouseHilight", "ADD")
+        b.step = a[5]
+        b:SetScript("OnClick", function(self) U.Page(self.step) end)
+        b:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:AddLine(self.step > 0 and "Older report" or "Newer report")
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        f.arrows[a[1]] = b
+    end
     f.hint = font(f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"), BODY_FONT, 11, "")
     f.hint:SetPoint("BOTTOM", f, "BOTTOM", 0, 56)
     f.hint:SetText(U.HINT)
@@ -164,14 +225,14 @@ local function build()
         c.title:SetTextColor(1, 1, 1)
         c.model = CreateFrame("PlayerModel", nil, c)
         c.model:SetPoint("TOPLEFT", c, "TOPLEFT", 6, -70)
-        c.model:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -6, 196)
+        c.model:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -6, 247)
         c.icon = c:CreateTexture(nil, "ARTWORK")
         c.icon:SetSize(96, 96)
         c.icon:SetPoint("CENTER", c.model, "CENTER", 0, 0)
         c.why = font(c:CreateFontString(nil, "OVERLAY", "GameFontDisable"), BODY_FONT, 13, "")
         c.why:SetPoint("TOP", c.icon, "BOTTOM", 0, -8)
         c.pname = font(c:CreateFontString(nil, "OVERLAY", "GameFontHighlight"), BODY_FONT, 15)
-        c.pname:SetPoint("BOTTOM", c, "BOTTOM", 0, 168)
+        c.pname:SetPoint("BOTTOM", c, "BOTTOM", 0, 219)
         c.stat = font(c:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge"), BODY_FONT, 22)
         c.stat:SetPoint("TOP", c.pname, "BOTTOM", 0, -6)
         c.stat:SetTextColor(1, 1, 1)
@@ -188,6 +249,13 @@ local function build()
             v:SetTextColor(1, 1, 1)
             c.rows[k] = { l, v }
         end
+        -- hover on the Items Won row: the items (decision 852)
+        c.itemHover = CreateFrame("Button", nil, c)
+        c.itemHover:SetHeight(16)
+        c.itemHover:SetPoint("BOTTOMLEFT", c, "BOTTOMLEFT", 10, 12 + (#U.METER - U.ITEM_ROW) * 17)
+        c.itemHover:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -10, 12 + (#U.METER - U.ITEM_ROW) * 17)
+        c.itemHover:SetScript("OnEnter", function(self) U.ItemTooltip(self, "Items Won", self.items) end)
+        c.itemHover:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
         -- below the coloured column, on the dark screen: the role logo and, for a dad, the One More Quest sign (decision 840)
         c.role = c:CreateTexture(nil, "ARTWORK")
         c.role:SetSize(76, 76)
@@ -236,6 +304,7 @@ local function fill(c, p, w, h, rep)
     c.role.r = atlas and p.role or nil
     c.role.atlas = atlas
     if p.dad then c.dad:Show(); c.dadText:Show() else c.dad:Hide(); c.dadText:Hide() end
+    c.itemHover.items = p.items
     local lines = U.MeterLines(p.m)
     for k, row in ipairs(c.rows) do
         local x = lines and lines[k]
@@ -280,6 +349,10 @@ function U.Show(rep)
     f.boss:SetText(boss)
     f.deaths:SetText(deaths)
     if flawless then f.deaths:SetTextColor(1, 0.84, 0.42) else f.deaths:SetTextColor(1, 0.54, 0.48) end
+    local dt = U.DropText(rep)
+    f.drops.items = dt and rep.drops or nil
+    f.drops.text:SetText(dt or "")
+    if dt then f.drops:Show() else f.drops:Hide() end
     local n = math.min(#rep.p, MAX_COLS)
     local sw = (UIParent.GetWidth and UIParent:GetWidth()) or 1600
     local sh = (UIParent.GetHeight and UIParent:GetHeight()) or 900
@@ -304,6 +377,7 @@ function U.Show(rep)
     if rep.archive then f.hint:SetText("Click or Escape to close  -  the button below hides it  -  Report Check (/omq reports) lists all runs")
     else f.hint:SetText(rep.own and ("Own numbers (no report from the other dads)  -  " .. U.HINT) or U.HINT) end
     f.rep = rep
+    U.Arrows(rep)
     f.keep = nil
     f:Show()
     U.ToggleState(true)
@@ -384,6 +458,37 @@ function U.Toggle()
     U.Show(x)
     return "shown"
 end
+-- where a report stands in the archive (newest first), nil for a sample or one that is not saved
+function U.IndexOf(rep, list)
+    if not rep or rep.sample then return nil end
+    for i, x in ipairs(list) do
+        if x.t == rep.t and x.id == rep.id and x.vt == rep.vt and (x.me == rep.me or not rep.me) then return i end
+    end
+    return nil
+end
+function U.Arrows(rep)
+    if not (f and f.arrows) then return end
+    local list = OMQ.DungeonReport and OMQ.DungeonReport.List() or {}
+    local i = U.IndexOf(rep, list)
+    f.at = i
+    for _, b in pairs(f.arrows) do
+        if i then
+            b:Show()
+            local to = i + b.step
+            if b.SetEnabled then b:SetEnabled(to >= 1 and to <= #list) end
+        else b:Hide() end
+    end
+end
+-- step +1: one older report, -1: one newer (never in combat)
+function U.Page(step)
+    if not (f and f.rep) then return false end
+    local list = OMQ.DungeonReport.List()
+    local i = U.IndexOf(f.rep, list)
+    local x = i and list[i + step]
+    if not x then return false end
+    return U.Show(U.Archived(x))
+end
+
 function U.ToggleShown() return T ~= nil and T:IsShown() and true or false end
 function U.ToggleButton() return T end
 

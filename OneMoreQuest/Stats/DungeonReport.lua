@@ -12,6 +12,8 @@
 -- alive (at most 60 s more), builds one title per player (each title once, the best score first) and fires
 -- DUNGEON_REPORT; UI/DungeonReport.lua shows it full screen. The dad with the lowest GUID sends his whole report
 -- (EH + ET, decision 829), so every dad sees the same titles and numbers; without it after 8 s each shows his own.
+-- Loot (decision 852): blue and better items won by each player (loot chat + EL from every dad) and dropped in the run
+-- (group rolls, my loot windows, every item won); titles are picked at random among those a player earned.
 -- Saved: OMQDB.dreport = { cur = { [guid] = run }, last = { [guid] = report }, diag = { counters } }
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -381,6 +383,182 @@ OMQ:RegisterMessage("ES", function(f)
 end)
 
 ----------------------------------------------------------------------
+-- Loot (decision 852): only blue and better items count.
+--   won:     the loot chat ("Bob receives loot: [x]", "You receive loot: [x]") and every dad's own items (message EL),
+--            per player and item the higher of both counts (a dad's item comes in both ways)
+--   dropped: per item the most of the group rolls, my loot windows and the items won (an item in a loot window
+--            that is then rolled for counts once)
+----------------------------------------------------------------------
+R.MIN_QUALITY = 3
+R.MAX_ITEMS, R.MAX_DROPS = 20, 60
+R.QCOLOR = { ["9d9d9d"] = 0, ffffff = 1, ["1eff00"] = 2, ["0070dd"] = 3, a335ee = 4, ff8000 = 5, e6cc80 = 6 }
+
+function R.Cap(list, n)
+    local out = {}
+    for i, v in ipairs(list or {}) do if i > n then break end out[i] = v end
+    return out
+end
+function R.Ids(text)
+    local out = {}
+    if type(text) ~= "string" then return out end
+    for id in text:gmatch("%d+") do out[#out + 1] = tonumber(id) end
+    return out
+end
+
+-- item id and quality of a link (quality from the colour: "|cnIQ4:" of the new links, "|cffa335ee" of the old ones,
+-- else from the item data)
+function R.ItemOf(link)
+    if not str(link) then return nil end
+    local id = tonumber(link:match("|Hitem:(%d+)") or link:match("^item:(%d+)"))
+    if not id then return nil end
+    local q = tonumber(link:match("|cnIQ(%d+)"))
+    if not q then
+        local hex = link:match("|c%x%x(%x%x%x%x%x%x)")
+        q = hex and R.QCOLOR[hex:lower()]
+    end
+    if not q then
+        local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        local x = get and select(3, pcall(get, link))
+        if num(x) then q = x end
+    end
+    return id, q
+end
+local function blue(link)
+    local id, q = R.ItemOf(link)
+    if id and num(q) and q >= R.MIN_QUALITY then return id end
+    return nil
+end
+
+local function toPattern(fmt)
+    if not str(fmt) then return nil end
+    local p = fmt:gsub("%%%d?%$?s", "\001"):gsub("%%%d?%$?d", "\002")
+    p = p:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+    p = p:gsub("\001", "(.+)"):gsub("\002", "(%%d+)")
+    return "^" .. p
+end
+local lootPats
+local function lootPatterns()
+    if lootPats then return lootPats end
+    local function list(...)
+        local out = {}
+        for i = 1, select("#", ...) do local p = toPattern((select(i, ...))); if p then out[#out + 1] = p end end
+        return out
+    end
+    lootPats = { self = list(LOOT_ITEM_SELF_MULTIPLE, LOOT_ITEM_SELF), other = list(LOOT_ITEM_MULTIPLE, LOOT_ITEM) }
+    return lootPats
+end
+
+function R._resetPats() lootPats = nil end
+
+-- one loot chat line -> the GUID of who got it (nil: not in the run), the item link; nil when it is no loot line
+function R.ParseLoot(msg, r)
+    if not str(msg) then return nil end
+    local P = lootPatterns()
+    for _, p in ipairs(P.self) do
+        local a, b = msg:match(p)
+        local link = (a and a:find("|H", 1, true) and a) or (b and b:find("|H", 1, true) and b)
+        if link then return me(), link end
+    end
+    for _, p in ipairs(P.other) do
+        local a, b = msg:match(p)
+        if a and b then
+            local name, link
+            if a:find("|H", 1, true) then link, name = a, b else name, link = a, b end   -- German puts the name first too
+            if link:find("|H", 1, true) then
+                local n = shortName(name)
+                for g, m in pairs(r and r.m or {}) do if shortName(m.n) == n then return g, link end end
+                return nil, link
+            end
+        end
+    end
+    return nil
+end
+
+local function addWon(r, g, id, how)
+    r.won = r.won or {}
+    local w = r.won[g] or { c = {}, s = {} }
+    r.won[g] = w
+    w[how][id] = (w[how][id] or 0) + 1
+end
+
+function R.OnLootMsg(msg)
+    local r = R.Current(false)
+    if not r then return end
+    if not str(msg) then diag("loot.secret"); return end
+    local g, link = R.ParseLoot(msg, r)
+    local id = link and blue(link)
+    if not id then return end
+    diag("loot.chat")
+    if not g then diag("loot.who"); return end
+    addWon(r, g, id, "c")
+    if g == me() and OMQ.GetChannel and OMQ:GetChannel() then OMQ:Send("EL", r.id, g, id) end
+end
+
+-- a dad's own item (EL): instance id, his GUID, item id
+OMQ:RegisterMessage("EL", function(f)
+    local r = R.Current(false) or run()
+    local inst, g, id = tonumber(f[1]), f[2], tonumber(f[3])
+    if not (r and inst == r.id and str(g) and id) or g == me() then return end
+    diag("loot.sync")
+    addWon(r, g, id, "s")
+end)
+
+-- a group roll starts: the item dropped
+function R.OnRoll(rollID)
+    local r = R.Current(false)
+    if not (r and num(rollID)) then return end
+    local id = blue(call(GetLootRollItemLink, rollID))
+    if not id then return end
+    diag("loot.roll")
+    r.dropR = r.dropR or {}
+    r.dropR["r" .. rollID] = id
+end
+
+-- my loot window: every blue item in it, per corpse (GetLootSourceInfo) once
+function R.OnLootOpened()
+    local r = R.Current(false)
+    if not (r and GetNumLootItems and GetLootSlotLink) then return end
+    local n = call(GetNumLootItems)
+    if not num(n) then return end
+    for i = 1, n do
+        local id = blue(call(GetLootSlotLink, i))
+        if id then
+            local src = GetLootSourceInfo and call(GetLootSourceInfo, i)
+            r.dropW = r.dropW or {}
+            r.dropW[(str(src) and src or ("slot" .. i)) .. ":" .. id] = id
+            diag("loot.window")
+        end
+    end
+end
+
+-- won items per player { [g] = { ids } } and the dropped items { ids }
+function R.Loot(r)
+    local items, wonN = {}, {}
+    for g, w in pairs(r and r.won or {}) do
+        local all, ids = {}, {}
+        for id in pairs(w.c or {}) do all[id] = true end
+        for id in pairs(w.s or {}) do all[id] = true end
+        for id in pairs(all) do
+            local n = math.max((w.c or {})[id] or 0, (w.s or {})[id] or 0)
+            for _ = 1, n do ids[#ids + 1] = id end
+            wonN[id] = (wonN[id] or 0) + n
+        end
+        table.sort(ids)
+        items[g] = ids
+    end
+    local rollN, winN, all = {}, {}, {}
+    for _, id in pairs(r and r.dropR or {}) do rollN[id] = (rollN[id] or 0) + 1; all[id] = true end
+    for _, id in pairs(r and r.dropW or {}) do winN[id] = (winN[id] or 0) + 1; all[id] = true end
+    for id in pairs(wonN) do all[id] = true end
+    local drops = {}
+    for id in pairs(all) do
+        for _ = 1, math.max(rollN[id] or 0, winN[id] or 0, wonN[id] or 0) do drops[#drops + 1] = id end
+    end
+    table.sort(drops)
+    return items, drops
+end
+
+----------------------------------------------------------------------
 -- Building the report
 ----------------------------------------------------------------------
 local function spellName(id)
@@ -417,15 +595,15 @@ function R.Sum(r)
         if fight.b then
             for g, a in pairs(fight.v and fight.v.dmg or {}) do if P[g] then P[g].bossDmg = P[g].bossDmg + a end end
             for g, a in pairs(fight.v and fight.v.heal or {}) do if P[g] then P[g].bossHeal = P[g].bossHeal + a end end
-            local anyDied = next(died) ~= nil
-            if anyDied then
-                for g, p in pairs(P) do
-                    if not died[g] and (fight.v.dmg and fight.v.dmg[g] or fight.v.heal and fight.v.heal[g]) then
-                        local others = 0
-                        for _ in pairs(died) do others = others + 1 end
-                        p.stood = p.stood or {}
-                        p.stood[#p.stood + 1] = { enc = fight.enc, n = others }
-                    end
+        end
+        -- Last One Standing: any fight in which others fell (decision 852; before only boss fights)
+        if next(died) ~= nil then
+            for g, p in pairs(P) do
+                if not died[g] and (fight.v.dmg and fight.v.dmg[g] or fight.v.heal and fight.v.heal[g]) then
+                    local others = 0
+                    for _ in pairs(died) do others = others + 1 end
+                    p.stood = p.stood or {}
+                    p.stood[#p.stood + 1] = { enc = fight.b and fight.enc or nil, n = others }
                 end
             end
         end
@@ -434,7 +612,10 @@ function R.Sum(r)
         end
         for g, o in pairs(fight.ok or {}) do if P[g] then P[g].over = P[g].over + o end end
     end
+    local items = R.Loot(r)
     for g, p in pairs(P) do
+        p.items = items[g] or {}
+        p.nItems = #p.items
         p.deaths = math.max(p.deaths or 0, r.dp[g] or 0)
         p.pulls = r.pulls[g] or 0
         local d = r.dad[g]
@@ -472,23 +653,23 @@ end
 R.CATALOG = {
     { id = "wreck", text = "the Wrecking Ball", test = function(p, c)
         local s = c.tot.dmg > 0 and p.dmg / c.tot.dmg or 0
-        if s >= 0.30 then return s * c.n, pct(s) .. " of all damage", R.Short(p.dmg) .. " damage" end
+        if s > 0 and s >= 0.30 * c.k then return s * c.n, pct(s) .. " of all damage", R.Short(p.dmg) .. " damage" end
     end },
     { id = "boss", text = "the Boss Slayer", test = function(p, c)
         local s = c.tot.bossDmg > 0 and p.bossDmg / c.tot.bossDmg or 0
-        if s >= 0.30 then return s * c.n * 1.05, pct(s) .. " of boss damage", R.Short(p.bossDmg) .. " on bosses" end
+        if s > 0 and s >= 0.30 * c.k then return s * c.n * 1.05, pct(s) .. " of boss damage", R.Short(p.bossDmg) .. " on bosses" end
     end },
     { id = "trick", text = "One-Trick Hero", test = function(p, c)
-        if not p.top or p.dmg <= 0 or c.tot.dmg <= 0 or p.dmg / c.tot.dmg < 0.10 then return nil end
+        if not p.top or p.dmg <= 0 or c.tot.dmg <= 0 or p.dmg / c.tot.dmg < 0.10 * c.k then return nil end
         local s = p.topA / p.dmg
-        if s >= 0.60 then return 1 + (s - 0.6) * 5, spellName(p.top) .. ": " .. pct(s) .. " of the damage", R.Short(p.topA) .. " damage" end
+        if s >= 0.40 * c.k then return math.max(0.05, 1 + (s - 0.4) * 5), spellName(p.top) .. ": " .. pct(s) .. " of the damage", R.Short(p.topA) .. " damage" end
     end },
     { id = "over", text = "the Overkiller", test = function(p, c)
-        if p.over >= 1000 and c.avg.over > 0 then return p.over / c.avg.over * 0.8, R.Short(p.over) .. " overkill damage", "more than needed" end
+        if p.over > 0 and p.over >= 1000 * c.k and c.avg.over > 0 then return p.over / c.avg.over * 0.8, R.Short(p.over) .. " overkill damage", "more than needed" end
     end },
     { id = "wall", text = "the Brick Wall", test = function(p, c)
         local s = c.tot.taken > 0 and p.taken / c.tot.taken or 0
-        if p.role == "TANK" and s >= 0.35 then return s * c.n, pct(s) .. " of all damage taken", "Tank" end
+        if p.role == "TANK" and s > 0 and s >= 0.35 * c.k then return s * c.n, pct(s) .. " of all damage taken", "Tank" end
     end },
     { id = "angel", text = "the Guardian Angel", test = function(p, c)
         local s = c.tot.heal > 0 and p.heal / c.tot.heal or 0
@@ -496,50 +677,56 @@ R.CATALOG = {
     end },
     { id = "bubble", text = "Bubble Wrap", test = function(p, c)
         local s = c.tot.absorb > 0 and p.absorb / c.tot.absorb or 0
-        if p.absorb >= 500 and s >= 0.4 then return s * c.n * 0.9, R.Short(p.absorb) .. " absorbed", "shields up" end
+        if p.absorb > 0 and p.absorb >= 500 * c.k and s >= 0.4 * c.k then return s * c.n * 0.9, R.Short(p.absorb) .. " absorbed", "shields up" end
     end },
     { id = "medic", text = "Self-Made Medic", test = function(p, c)
         local s = c.tot.heal > 0 and p.heal / c.tot.heal or 0
-        if p.role ~= "HEALER" and s >= 0.10 then return s * 10, R.Short(p.heal) .. " healing on the side", pct(s) .. " of all healing" end
+        if p.role ~= "HEALER" and s > 0 and s >= 0.10 * c.k then return s * 10, R.Short(p.heal) .. " healing on the side", pct(s) .. " of all healing" end
     end },
     { id = "kick", text = "the Silencer", test = function(p, c)
-        if p.kick >= 3 and c.avg.kick > 0 then return p.kick / c.avg.kick, p.kick .. " interrupts", "" end
+        if p.kick > 0 and p.kick >= 3 * c.k and c.avg.kick > 0 then return p.kick / c.avg.kick, p.kick .. " interrupts", "" end
     end },
     { id = "dispel", text = "the Cleanser", test = function(p, c)
-        if p.dispel >= 3 and c.avg.dispel > 0 then return p.dispel / c.avg.dispel, p.dispel .. " dispels", "" end
+        if p.dispel > 0 and p.dispel >= 3 * c.k and c.avg.dispel > 0 then return p.dispel / c.avg.dispel, p.dispel .. " dispels", "" end
     end },
     { id = "dodge", text = "the Dodger", test = function(p, c)
         if p.role == "TANK" or c.n < 3 or c.tot.avoid <= 0 then return nil end
         local s = p.avoid / c.tot.avoid
-        if s <= 0.05 then return 1.2 + (0.05 - s) * 4, "only " .. pct(s) .. " of the avoidable damage", "light on the feet" end
+        if s <= 0.05 / c.k then return 1.2 + (0.05 - s) * 4, "only " .. pct(s) .. " of the avoidable damage", "light on the feet" end
     end },
     { id = "stand", text = "Last One Standing", test = function(p, c)
         if not p.stood then return nil end
         local best
         for _, s in ipairs(p.stood) do if not best or s.n > best.n then best = s end end
-        return 1.5 + best.n * 0.2, best.enc and ("survived " .. best.enc) or "survived a boss fight", best.n == 1 and "1 other fell" or (best.n .. " others fell")
+        return 1.5 + best.n * 0.2, best.enc and ("survived " .. best.enc) or "survived a fight", best.n == 1 and "1 other fell" or (best.n .. " others fell")
     end },
     { id = "untouch", text = "the Untouchable", test = function(p, c)
         if p.deaths == 0 and c.deaths > 0 then return 1.3, "0 deaths, group had " .. c.deaths, "" end
+        if p.deaths == 0 and c.k < 1 then return 0.5, "0 deaths", "" end
     end },
-    { id = "phoenix", text = "the Phoenix", test = function(p)
-        if p.deaths >= 2 then return p.deaths * 0.6, "fell " .. p.deaths .. "x, got up " .. p.deaths .. "x", "" end
+    { id = "phoenix", text = "the Phoenix", test = function(p, c)
+        if p.deaths > 0 and p.deaths >= 2 * c.k then return p.deaths * 0.6, "fell " .. p.deaths .. "x, got up " .. p.deaths .. "x", "" end
     end },
     { id = "pull", text = "the Pull Magnet", test = function(p, c)
-        if p.pulls >= 3 and c.fights > 0 and p.pulls / c.fights >= 0.25 and c.avg.pulls > 0 then
+        if p.pulls > 0 and p.pulls >= 3 * c.k and c.fights > 0 and p.pulls / c.fights >= 0.25 * c.k and c.avg.pulls > 0 then
             return p.pulls / c.avg.pulls * 0.9, "first in " .. p.pulls .. " of " .. c.fights .. " fights", ""
         end
     end },
     { id = "gold", text = "Gold Digger", test = function(p, c)
-        if p.dad and (p.gold or 0) >= 100 and c.avg.gold > 0 then
+        if p.dad and (p.gold or 0) > 0 and p.gold >= 100 * c.k and c.avg.gold > 0 then
             return p.gold / c.avg.gold * 0.8, (OMQ.DungeonWin and OMQ.DungeonWin.Gold(p.gold) or tostring(p.gold)) .. " looted", ""
         end
     end },
     { id = "legs", text = "Marathon Legs", test = function(p, c)
-        if p.dad and (p.yards or 0) >= 500 and c.avg.yards > 0 then return p.yards / c.avg.yards * 0.8, R.Short(p.yards) .. " yards walked", "" end
+        if p.dad and (p.yards or 0) > 0 and p.yards >= 500 * c.k and c.avg.yards > 0 then return p.yards / c.avg.yards * 0.8, R.Short(p.yards) .. " yards walked", "" end
     end },
     { id = "bunny", text = "the Bunny", test = function(p, c)
-        if p.dad and (p.jumps or 0) >= 30 and c.avg.jumps > 0 then return p.jumps / c.avg.jumps * 0.8, p.jumps .. " jumps", "" end
+        if p.dad and (p.jumps or 0) > 0 and p.jumps >= 30 * c.k and c.avg.jumps > 0 then return p.jumps / c.avg.jumps * 0.8, p.jumps .. " jumps", "" end
+    end },
+    -- decision 852: the most blue and better items won
+    { id = "loot", text = "the Loot Goblin", test = function(p, c)
+        local n = p.nItems or 0
+        if n > 0 and n >= 2 * c.k and (c.avg.items or 0) > 0 then return n / c.avg.items * 0.9, n .. (n == 1 and " item won" or " items won"), "blue or better" end
     end },
 }
 -- the emote in the full screen view (animation ids of the game's AnimationData; decision 829): every player cheers,
@@ -547,35 +734,73 @@ R.CATALOG = {
 R.ANIM = { STAND = 0, BOW = 66, WAVE = 67, CHEER = 68, DANCE = 69, LAUGH = 70, RUDE = 73, ROAR = 74, KNEEL = 75,
     CHICKEN = 78, APPLAUD = 80, SHOUT = 81, FLEX = 82, SHY = 83, POINT = 84, SALUTE = 113 }
 function R.Anim() return R.ANIM.CHEER end
-R.FALLBACK = { id = "mate", text = "the Companion" }
-local BY_ID = { mate = R.FALLBACK }
+-- no title (decision 852: "the Companion" is gone); old reports with "mate" show no title either
+R.NONE = { id = "none", text = "" }
+local BY_ID = { none = R.NONE, mate = { id = "mate", text = "" } }
 for i, t in ipairs(R.CATALOG) do t.order = i; BY_ID[t.id] = t end
 R.ById = BY_ID
+R.LOOSE = 0.5          -- the bar for a player without a title: half of every threshold
 
--- one title per player: the highest score of the group first, each title once
-function R.Assign(P, ctx)
-    local cand = {}
-    for g, p in pairs(P) do
-        for _, t in ipairs(R.CATALOG) do
-            local ok, score, a, b = pcall(t.test, p, ctx)
-            if ok and num(score) and score >= 1 then cand[#cand + 1] = { g = g, t = t, s = score, a = a, b = b } end
+-- the titles a player earns: { t, s, a, b }; k = 1 the normal bar, R.LOOSE the lower one (any score above 0)
+function R.Candidates(p, ctx, k)
+    local c = setmetatable({ k = k or 1 }, { __index = ctx })
+    local out = {}
+    for _, t in ipairs(R.CATALOG) do
+        local ok, score, a, b = pcall(t.test, p, c)
+        if ok and num(score) and ((c.k >= 1 and score >= 1) or (c.k < 1 and score > 0)) then
+            out[#out + 1] = { t = t, s = score, a = a, b = b }
         end
     end
-    table.sort(cand, function(x, y)
-        if x.s ~= y.s then return x.s > y.s end
-        if x.t.order ~= y.t.order then return x.t.order < y.t.order end
+    return out
+end
+
+-- one title per player, each title once (decision 852): a player who earned several gets one of them at random;
+-- the players with fewer titles choose first so that everybody gets one where possible. A player without one gets
+-- the best title still free at half the bar; if there is none, no title. The dice are seeded with the run, so a
+-- dad who builds the same run gets the same titles.
+function R.Assign(P, ctx)
+    local seed = math.floor(math.abs(tonumber(ctx.seed) or 1)) % 2147483646 + 1
+    local function rnd(n) seed = (seed * 16807) % 2147483647; return seed % n + 1 end
+    local gs = {}
+    for g in pairs(P) do gs[#gs + 1] = g end
+    table.sort(gs)
+    local opts, order = {}, {}
+    for _, g in ipairs(gs) do
+        opts[g] = R.Candidates(P[g], ctx, 1)
+        order[#order + 1] = { g = g, r = rnd(1000000) }
+    end
+    table.sort(order, function(x, y)
+        local a, b = #opts[x.g], #opts[y.g]
+        if a ~= b then return a < b end
+        if x.r ~= y.r then return x.r < y.r end
         return x.g < y.g
     end)
-    local usedT, out = {}, {}
-    for _, c in ipairs(cand) do
-        if not out[c.g] and not usedT[c.t.id] then
-            usedT[c.t.id] = true
-            out[c.g] = { id = c.t.id, a = c.a, b = c.b or "" }
+    local used, out = {}, {}
+    for _, o in ipairs(order) do
+        local free = {}
+        for _, c in ipairs(opts[o.g]) do if not used[c.t.id] then free[#free + 1] = c end end
+        if #free > 0 then
+            local c = free[rnd(#free)]
+            used[c.t.id] = true
+            out[o.g] = { id = c.t.id, a = c.a, b = c.b or "" }
         end
     end
-    for g in pairs(P) do
-        if not out[g] then out[g] = { id = "mate", a = (ctx.bossText ~= "0" and (ctx.bossText .. " bosses together") or "the whole run together"), b = "" } end
+    local rest = {}
+    for _, g in ipairs(gs) do
+        if not out[g] then for _, c in ipairs(R.Candidates(P[g], ctx, R.LOOSE)) do rest[#rest + 1] = { g = g, c = c } end end
     end
+    table.sort(rest, function(x, y)
+        if x.c.s ~= y.c.s then return x.c.s > y.c.s end
+        if x.c.t.order ~= y.c.t.order then return x.c.t.order < y.c.t.order end
+        return x.g < y.g
+    end)
+    for _, x in ipairs(rest) do
+        if not out[x.g] and not used[x.c.t.id] then
+            used[x.c.t.id] = true
+            out[x.g] = { id = x.c.t.id, a = x.c.a, b = x.c.b or "" }
+        end
+    end
+    for g in pairs(P) do if not out[g] then out[g] = { id = "none", a = "", b = "" } end end
     return out
 end
 
@@ -683,7 +908,8 @@ function R.Meter(P, r, o)
     local out = {}
     for g, p in pairs(P) do
         out[g] = { R.PerSecond(r, g, "dmg"), share(p.dmg, "dmg"), R.PerSecond(r, g, "dmg", true), share(p.bossDmg, "bossDmg"),
-                   R.PerSecond(r, g, "heal"), share(p.heal, "heal"), R.PerSecond(r, g, "heal", true), share(p.bossHeal, "bossHeal"), p.kick or 0 }
+                   R.PerSecond(r, g, "heal"), share(p.heal, "heal"), R.PerSecond(r, g, "heal", true), share(p.bossHeal, "bossHeal"), p.kick or 0,
+                   math.floor((p.taken or 0) + 0.5), p.deaths or 0, p.nItems or 0 }      -- decision 852: damage taken, deaths, items won
     end
     -- the whole run straight from the meter's overall view (decision 837)
     if o then
@@ -738,12 +964,12 @@ function R.Build(r, v)
     local P = R.Sum(r)
     local tot, n = { bossDmg = 0 }, 0
     for _, t in ipairs(R.TYPES) do tot[t[1]] = 0 end
-    local extra = { over = 0, pulls = 0, gold = 0, yards = 0, jumps = 0 }
+    local extra = { over = 0, pulls = 0, gold = 0, yards = 0, jumps = 0, items = 0 }
     local dads = 0
     for _, p in pairs(P) do
         n = n + 1
         for k in pairs(tot) do tot[k] = tot[k] + (p[k] or 0) end
-        extra.over, extra.pulls = extra.over + p.over, extra.pulls + p.pulls
+        extra.over, extra.pulls, extra.items = extra.over + p.over, extra.pulls + p.pulls, extra.items + (p.nItems or 0)
         if p.dad then dads = dads + 1; extra.gold = extra.gold + (p.gold or 0); extra.yards = extra.yards + (p.yards or 0); extra.jumps = extra.jumps + (p.jumps or 0) end
     end
     if n == 0 then return nil end
@@ -762,16 +988,17 @@ function R.Build(r, v)
     for _ in pairs(r.enc or {}) do encN = encN + 1 end
     if all == 0 then down = math.max(down, encN) end
     if all > 0 then all = math.max(all, down) end
-    local avg = { over = extra.over / n, pulls = extra.pulls / n, kick = tot.kick / n, dispel = tot.dispel / n,
+    local avg = { over = extra.over / n, pulls = extra.pulls / n, items = extra.items / n, kick = tot.kick / n, dispel = tot.dispel / n,
         gold = dads > 0 and extra.gold / dads or 0, yards = dads > 0 and extra.yards / dads or 0, jumps = dads > 0 and extra.jumps / dads or 0 }
-    local ctx = { tot = tot, n = n, avg = avg, deaths = deaths, fights = r.fights or 0, bossText = all > 0 and (down .. "/" .. all) or tostring(down) }
+    local ctx = { tot = tot, n = n, avg = avg, deaths = deaths, fights = r.fights or 0, bossText = all > 0 and (down .. "/" .. all) or tostring(down),
+        k = 1, seed = (tonumber(r.id) or 0) * 7919 + (tonumber(r.vt) or 0) }
     local titles = R.Assign(P, ctx)
     R.RefreshList(r)
     local meter = R.Meter(P, r, R.ReadOverall(r, R.Duration(r, v)))
     local list = {}
     for g, p in pairs(P) do
         local t = titles[g]
-        list[#list + 1] = { g = g, n = p.n, c = p.c, l = p.l, role = p.role, dad = p.omq, title = t.id, a = t.a, b = t.b, dmg = p.dmg, m = meter[g] }
+        list[#list + 1] = { g = g, n = p.n, c = p.c, l = p.l, role = p.role, dad = p.omq, title = t.id, a = t.a, b = t.b, dmg = p.dmg, m = meter[g], items = R.Cap(p.items, R.MAX_ITEMS) }
     end
     local rank = { TANK = 1, HEALER = 2, DAMAGER = 3 }
     table.sort(list, function(x, y)
@@ -781,10 +1008,11 @@ function R.Build(r, v)
     end)
     return { id = r.id, vt = r.vt, nm = (v and v.nm) or r.nm or "Dungeon", down = down, all = all, deaths = deaths,
         wipes = r.wipes or 0, clear = (r.clear or (v and v.done)) and true or nil, s = v and v.s or 0,
-        dur = R.Duration(r, v), who = call(UnitName, "player"), key = r.key, t = time(), p = list, fights = r.fights or 0 }
+        dur = R.Duration(r, v), who = call(UnitName, "player"), key = r.key, t = time(), p = list, fights = r.fights or 0,
+        drops = R.Cap(select(2, R.Loot(r)), R.MAX_DROPS) }
 end
 
-function R.TitleText(id) local t = BY_ID[id]; return t and t.text or "the Companion" end
+function R.TitleText(id) local t = BY_ID[id or "none"]; return t and t.text or "" end
 
 ----------------------------------------------------------------------
 -- The leader's report (decision 829): the dad with the lowest GUID sends his whole report, the others show exactly
@@ -829,9 +1057,26 @@ OMQ:RegisterMessage("EM", function(f)
     local inst, i = tonumber(f[1]), tonumber(f[2])
     if not (inst and i and i >= 1 and i <= 5) then return end
     local m = {}
-    for k = 1, 9 do m[k] = tonumber(f[k + 2]) or 0 end
+    for k = 1, 12 do m[k] = tonumber(f[k + 2]) or 0 end
     leaderOf(inst).meter = leaderOf(inst).meter or {}
     fromLeader[inst].meter[i] = m
+end)
+
+-- the items a column won (decision 852): inst, column, item ids "id:id:..."
+OMQ:RegisterMessage("EI", function(f)
+    local inst, i = tonumber(f[1]), tonumber(f[2])
+    if not (inst and i and i >= 1 and i <= 5) then return end
+    local x = leaderOf(inst)
+    x.items = x.items or {}
+    x.items[i] = R.Ids(f[3])
+end)
+-- the items that dropped (decision 852): inst, part, item ids (20 per part)
+OMQ:RegisterMessage("ED", function(f)
+    local inst, part = tonumber(f[1]), tonumber(f[2])
+    if not (inst and part and part >= 1 and part <= 5) then return end
+    local x = leaderOf(inst)
+    x.drops = x.drops or {}
+    x.drops[part] = R.Ids(f[3])
 end)
 
 -- the leader's report for my report rep, when it came complete (nil otherwise)
@@ -842,11 +1087,17 @@ function R.LeaderReport(rep)
     for i = 1, x.head.n do
         local row = x.rows[i]
         if not row then return nil end
-        list[i] = { g = row.g, n = row.n, c = row.c, l = row.l, role = row.role, dad = row.dad, title = row.title, a = row.a, b = row.b, m = x.meter and x.meter[i] }
+        list[i] = { g = row.g, n = row.n, c = row.c, l = row.l, role = row.role, dad = row.dad, title = row.title, a = row.a, b = row.b, m = x.meter and x.meter[i],
+            items = x.items and x.items[i] or {} }
+    end
+    local drops
+    if x.drops then
+        drops = {}
+        for part = 1, 5 do for _, id in ipairs(x.drops[part] or {}) do drops[#drops + 1] = id end end
     end
     return { id = rep.id, vt = rep.vt, nm = rep.nm, s = rep.s, t = rep.t, fights = rep.fights, down = x.head.down,
         all = x.head.all, deaths = x.head.deaths, wipes = x.head.wipes, p = list, synced = true, dur = x.head.dur or rep.dur,
-        who = rep.who, key = rep.key, clear = rep.clear }
+        who = rep.who, key = rep.key, clear = rep.clear, drops = drops or rep.drops }
 end
 
 function R.SendReport(rep)
@@ -855,6 +1106,11 @@ function R.SendReport(rep)
     for i, p in ipairs(rep.p) do
         OMQ:Send("ET", rep.id, i, p.g, p.title, (p.a or ""):sub(1, 70), (p.b or ""):sub(1, 50), (p.n or ""):sub(1, 40), p.c or "", p.l or "", p.role or "", p.dad and 1 or "")
         if p.m then OMQ:Send("EM", rep.id, i, unpack(p.m)) end
+        if p.items and #p.items > 0 then OMQ:Send("EI", rep.id, i, table.concat(p.items, ":")) end
+    end
+    local drops = rep.drops or {}
+    for part = 1, math.min(5, math.ceil(#drops / 20)) do
+        OMQ:Send("ED", rep.id, part, table.concat(drops, ":", (part - 1) * 20 + 1, math.min(#drops, part * 20)))
     end
 end
 
@@ -1045,6 +1301,10 @@ function R.Probe()
         end
         out[#out + 1] = string.format("  fight length %d, game per second %d, my combat clock %ds, bosses %ds", withD, withPs,
             math.floor(r.ct or 0), math.floor(r.bt or 0))
+        local items, drops = R.Loot(r)
+        local won = 0
+        for _, l in pairs(items) do won = won + #l end
+        out[#out + 1] = string.format("  loot (blue+): %d won, %d dropped", won, #drops)
     end
     local s = R.Saved()
     if s then
@@ -1068,7 +1328,10 @@ function R.Sample()
     for i, x in ipairs(rows) do
         p[i] = { g = (i == 1) and g or (g .. "-" .. i), sample = true, dad = (i <= 2) or nil, n = n, c = str(c) and c or "WARRIOR", role = x[4] or "DAMAGER", title = x[1], a = x[2], b = x[3] }
     end
-    return { nm = "Zul'Farrak", down = 8, all = 8, deaths = 0, wipes = 0, s = 3900, t = time(), p = p, sample = true }
+    p[3].items = { 9379, 9378 }
+    p[1].items = { 9372 }
+    for i = 1, 5 do p[i].m = { 210 * i, 20, 300 * i, 20, 0, 0, 0, 0, i, 12000 * i, i - 1, p[i].items and #p[i].items or 0 } end
+    return { nm = "Zul'Farrak", down = 8, all = 8, deaths = 0, wipes = 0, s = 3900, t = time(), p = p, sample = true, drops = { 9372, 9378, 9379, 9640 } }
 end
 
 OMQ:RegisterCommand("report", function(arg)
@@ -1108,13 +1371,16 @@ end, "dungeon report: the last one again ('now': of the current run, 'test': a s
 -- Wiring
 ----------------------------------------------------------------------
 local frame = CreateFrame("Frame")
-for _, e in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE" }) do frame:RegisterEvent(e) end
+for _, e in ipairs({ "ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_REGEN_ENABLED", "GROUP_ROSTER_UPDATE", "CHAT_MSG_LOOT", "START_LOOT_ROLL", "LOOT_OPENED" }) do frame:RegisterEvent(e) end
 frame:SetScript("OnEvent", function(_, event, ...)
     if not R.ready then return end
     local ok, err = pcall(function(...)
         if event == "ENCOUNTER_START" then R.OnEncounterStart(...)
         elseif event == "ENCOUNTER_END" then R.OnEncounterEnd(...)
         elseif event == "PLAYER_REGEN_ENABLED" then if R.Current(true) then afterFight() end
+        elseif event == "CHAT_MSG_LOOT" then R.OnLootMsg((...))
+        elseif event == "START_LOOT_ROLL" then R.OnRoll((...))
+        elseif event == "LOOT_OPENED" then R.OnLootOpened()
         else local r = R.Current(false); if r then R.Roster(r) end end
     end, ...)
     if not ok then OMQ:Error("dungeonreport", err) end
