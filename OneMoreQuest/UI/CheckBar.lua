@@ -41,7 +41,7 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Dex" },
     { id = "hist", label = "History Check", tip = "Click: the auction price of an item over the last 14 days (or Alt + click an item)",   -- decision 819
       icon = MEDIA .. "Icon_History" },
-    { id = "report", label = "Report Check", tip = "Click: every End-of-Dungeon Report of all your characters - a click on a run shows it again",   -- decision 850
+    { id = "report", label = "Report Check", tip = "Click: the End-of-Dungeon Reports of this character (switch top left: all characters) - a click on a run shows it again",   -- decision 850
       icon = MEDIA .. "Icon_Report" },
     { id = "progress", label = "Progress Check", tip = "Click: your milestone timeline, from level 1 to 60",   -- decision 184
       icon = MEDIA .. "Icon_Progress" },
