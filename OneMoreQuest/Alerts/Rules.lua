@@ -269,7 +269,9 @@ local function trainerKnows(id, book, later, seen)
 end
 function M.NewAtTrainer(level, class)
     local _, myClass = UnitClass("player")
-    local data = OMQ.TrainerSpells and OMQ.TrainerSpells[class or myClass]
+    -- the list read at a class trainer of this class (decision 860), else the classic data
+    local TL = OMQ.TrainerLearn
+    local data = TL and TL.Data and TL.Data(class or myClass) or (OMQ.TrainerSpells and OMQ.TrainerSpells[class or myClass])
     if not data then return nil end
     level = level or UnitLevel("player") or 1
     local _, raceFile, raceId
@@ -295,6 +297,11 @@ function M.NewAtTrainer(level, class)
             for _, e in ipairs(list) do
                 local id, cost, req, races, efac = e[1], e[2], e[3], e[4], e[5]
                 local raceOk = true
+                -- a higher rank whose lower rank was not on the trainer's list: only with the spell in the book (talent)
+                if e[6] then
+                    local n = spellName(id)
+                    if not (n and book and book[n]) then raceOk = false end
+                end
                 if races and raceId then
                     raceOk = false
                     for _, r in ipairs(races) do if r == raceId then raceOk = true end end
@@ -522,6 +529,8 @@ trainerFrame:SetScript("OnEvent", function()
         local _, d = M.NearestClassTrainer()
         if d and d > 30 then return end      -- a weapon master or another trainer, not my class trainer
     end
+    local TL = OMQ.TrainerLearn
+    if TL then TL.open = true; TL.Read() end         -- the trainer's real list first (decision 860)
     markTrained(band(UnitLevel("player")))
     M.MarkTrainerSeen()
     if OMQ.Alerts then OMQ.Alerts:Evaluate() end

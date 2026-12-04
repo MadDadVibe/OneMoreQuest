@@ -192,8 +192,10 @@ local function learnLevel(id)
     if type(v) == "number" and not isSecret(v) and v > 0 then return v end
     if not learned then
         learned = {}
-        for _, levels in pairs(OMQ.TrainerSpells or {}) do
-            for lvl, list in pairs(levels) do
+        local TL = OMQ.TrainerLearn
+        for class, classic in pairs(TL and TL.Classes() or OMQ.TrainerSpells or {}) do
+            local levels = TL and TL.Data(class) or (type(classic) == "table" and classic) or nil
+            for lvl, list in pairs(levels or {}) do
                 for _, e in ipairs(list) do learned[e[1]] = learned[e[1]] or lvl end
             end
         end

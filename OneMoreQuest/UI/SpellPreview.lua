@@ -61,7 +61,9 @@ function SP.Plan(level)
     -- when the spell is in the book or the trainer teaches a lower rank of the same name
     local names, bookNames = {}, A.TrainerBook and A.TrainerBook() or {}
     local _, class = UnitClass("player")
-    for lvl, entries in pairs(OMQ.TrainerSpells and OMQ.TrainerSpells[class] or {}) do
+    local TL = OMQ.TrainerLearn
+    local data = TL and TL.Data and TL.Data(class) or (OMQ.TrainerSpells and OMQ.TrainerSpells[class])
+    for lvl, entries in pairs(data or {}) do
         for _, e in ipairs(entries) do
             local n = spellName(e[1])
             if n then names[n] = math.min(names[n] or 99, lvl) end
