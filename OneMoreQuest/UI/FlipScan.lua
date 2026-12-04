@@ -447,13 +447,23 @@ local function status(text)
     F.statusText = text
     if frame and frame:IsShown() then F.Paint() end
 end
+local wantBrowse
 local function progress()
     if not run then return end
-    if run.qi < #run.queue or run.q and run.q.kind == "browse" then
+    local q = run.q
+    local browsing = (q and q.kind == "browse") or (run.qi < #run.queue and not run.multi)
+    if run.multi and not q then browsing = wantBrowse() end   -- fix 854: a combined profile between its parts
+    if browsing then
         status(string.format("searching the auction house... %d of %d searches, %d items to look at", run.qi, #run.queue, #run.items))
     else
         local cost, gain = F.ListSums()       -- fix 760: cost and expected profit of the flips found so far
-        status(string.format("looking at the items... %d of %d, %d flips so far, cost %s, profit %s", run.ii, #run.items, #list, money(cost), money(gain)))
+        local part = ""
+        if run.multi and run.qi < #run.queue then  -- fix 854: a combined profile looks at a part's items before the next part
+            local f = run.queue[run.qi]
+            local m = f and F.METHODS[f.m or ""]
+            part = string.format(" (%s, search %d of %d)", m and m.label or "?", run.qi, #run.queue)
+        end
+        status(string.format("looking at the items%s... %d of %d, %d flips so far, cost %s, profit %s", part, run.ii, #run.items, #list, money(cost), money(gain)))
     end
 end
 
@@ -492,6 +502,27 @@ local function fullBrowse()
     return ok and f and true or false
 end
 
+-- fix 854 (MadDadVibe): an item looked at a short while ago whose browse line is unchanged (same cheapest price, same
+-- count, same profile) is not searched again - mainly the search loop and combined profiles. Its verdict stays: no flip,
+-- or its row with the offers seen then (the click searches it fresh anyway). Forgotten when the auction house closes.
+F.REUSE_TIME = 600
+local seen = {}
+F._seen = function() return seen end
+function F.Seen(e, flip)
+    if not (e and e.ks) then return end
+    seen[e.ks] = { price = e.price, qty = e.qty, m = e.m, at = now(), flip = flip and true or nil }
+end
+function F.Reuse(e)
+    local s = F.REUSE_TIME and e and seen[e.ks]
+    if not s or now() - s.at > F.REUSE_TIME then return false end
+    if s.price ~= e.price or s.qty ~= e.qty or s.m ~= e.m then return false end
+    if s.flip then                                         -- a flip: only while its row (with its offers) is still there
+        local r = rows[e.ks]
+        if not (r and r.kind and r.offers and #r.offers > 0) or r.bought then return false end
+    end
+    return true
+end
+
 -- the loaded lines that match go into the queue of item searches; how many still load
 local function consider()
     if not run then return 0 end
@@ -502,6 +533,9 @@ local function consider()
             if m == "wait" then waiting = waiting + 1
             elseif m and (F.Blocked(e.ks) or F.BlockedName(e.id, e.name)) then e.queued = true; F.hidden[e.ks] = true   -- fix 753 (789 counted, 791 by name)
             elseif m and run.taken[e.ks] then e.queued = true                    -- decision 796: an earlier part has it
+            elseif m and F.MAX_HELD and F.Held(e.id, e.name) >= F.MAX_HELD then   -- fix 854: held twice, no flip anyway (fix 750)
+                e.queued = true; run.taken[e.ks] = true; run.stats.held = run.stats.held + 1
+            elseif m and F.Reuse(e) then e.queued = true; run.taken[e.ks] = true; run.stats.reused = run.stats.reused + 1   -- fix 854
             elseif m then e.queued = true; run.taken[e.ks] = true; run.items[#run.items + 1] = e end
         end
     end
@@ -516,7 +550,11 @@ local function browseDone(l, how)
     local P = OMQ.Prices
     local subs = capped and q.s == nil and P and P.Subclasses and P.Subclasses(q.c) or nil
     if subs and #subs >= 2 then
-        for _, s in ipairs(subs) do run.queue[#run.queue + 1] = { c = q.c, s = s, lo = q.lo, hi = q.hi, m = q.m } end
+        for i, s in ipairs(subs) do
+            local f = { c = q.c, s = s, lo = q.lo, hi = q.hi, m = q.m }
+            if run.multi then table.insert(run.queue, run.qi + i, f)   -- fix 854: the split stays in its part
+            else run.queue[#run.queue + 1] = f end
+        end
     else
         for _, res in ipairs(l or {}) do
             local k, price, qty = res.itemKey, res.minPrice, res.totalQuantity
@@ -532,6 +570,7 @@ local function browseDone(l, how)
         run.lines = run.lines + #(l or {})
     end
     run.log[#run.log + 1] = string.format("%d%s: %s, %d lines, %d pages", q.c, q.s and ("." .. q.s) or "", how, #(l or {}), q.pages or 0)
+    run.stats.browse = run.stats.browse + (now() - (q.startAt or now()))   -- fix 854
     run.q, run.state, run.gapAt = nil, "gap", now()
     consider()
     progress()
@@ -540,7 +579,13 @@ end
 local function itemDone(offers, how)
     local q = run.q
     run.q, run.state, run.gapAt = nil, "gap", now()
-    if offers then F.Take(q.e, offers, q.check) end
+    local st = run.stats                                   -- fix 854: where the time goes
+    st.items, st.itemTime = st.items + 1, st.itemTime + (now() - (q.startAt or now()))
+    if how ~= "ok" then st.slow = st.slow + 1 end
+    if offers then
+        local r = F.Take(q.e, offers, q.check)
+        if not q.check then F.Seen(q.e, r and r.kind) end
+    end
     if how ~= "ok" then run.log[#run.log + 1] = string.format("item %s: %s", q.e.ks, how) end
     run.searched = run.searched + 1
     progress()
@@ -554,6 +599,13 @@ function F.Holding()
     return false
 end
 
+-- fix 854 (MadDadVibe): a combined profile looks at the items of one part before it searches the next part, so its
+-- first flips show at once (before: every part's browse first, then all items); a single profile is as before
+wantBrowse = function()
+    if run.qi >= #run.queue then return false end
+    if run.multi and run.qi > 0 and run.ii < #run.items and (run.queue[run.qi + 1].m ~= run.queue[run.qi].m) then return false end
+    return true
+end
 local function nextSearch()
     if #run.checks > 0 then
         local e = table.remove(run.checks, 1)
@@ -561,16 +613,17 @@ local function nextSearch()
         send()
         return
     end
-    if run.qi < #run.queue then
+    if wantBrowse() then
         run.qi = run.qi + 1
         local f = run.queue[run.qi]
-        run.q = { kind = "browse", c = f.c, s = f.s, lo = f.lo, hi = f.hi, m = f.m, pages = 1, tries = 1 }
+        run.q = { kind = "browse", c = f.c, s = f.s, lo = f.lo, hi = f.hi, m = f.m, pages = 1, tries = 1, startAt = now() }
         send()
         return
     end
     if run.ii < #run.items then
         run.ii = run.ii + 1
-        run.q = { kind = "item", e = run.items[run.ii], tries = 1 }
+        run.q = { kind = "item", e = run.items[run.ii], tries = 1, startAt = now() }
+        if run.multi then progress() end                   -- fix 854: the part it belongs to
         send()
         return
     end
@@ -587,7 +640,7 @@ function F.Step()
     local P = OMQ.Prices
     if run.state == "start" or run.state == "gap" then
         if P and P.Busy and P.Busy() then status("waiting for the price scan to end..."); return end
-        local wait = run.state == "start" and F.FIRST_WAIT or ((run.qi < #run.queue and #run.checks == 0) and F.GAP or F.ITEM_GAP)
+        local wait = run.state == "start" and F.FIRST_WAIT or ((#run.checks == 0 and wantBrowse()) and F.GAP or F.ITEM_GAP)
         if now() - (run.state == "start" and run.t0 or run.gapAt) < wait then return end
         if F.Holding() then return end
         if not ready() then return end
@@ -607,7 +660,7 @@ function F.Step()
         if now() - q.lastAt > F.ITEM_QUIET then
             if q.answered then itemDone(F.ReadOffers(q.e.key), "stopped")
             elseif q.tries >= F.TRIES then itemDone(nil, "no answer")
-            elseif ready() then q.tries = q.tries + 1; send() end
+            elseif ready() then q.tries = q.tries + 1; run.stats.retries = run.stats.retries + 1; send() end
         end
         return
     end
@@ -669,7 +722,8 @@ end
 
 local function newRun(queue)
     run = { method = F.method, state = "start", t0 = now(), queue = queue, qi = 0, items = {}, ii = 0, checks = {}, lines = 0, searched = 0,
-            waiting = 0, log = {}, taken = {}, multi = F.METHODS[F.method or ""] and F.METHODS[F.method].multi and true or nil }
+            waiting = 0, log = {}, taken = {}, multi = F.METHODS[F.method or ""] and F.METHODS[F.method].multi and true or nil,
+            stats = { browse = 0, items = 0, itemTime = 0, slow = 0, retries = 0, held = 0, reused = 0 } }   -- fix 854
 end
 
 -- decision 736 (parked flips searched first) was taken back in decision 745: expired flips go to the vendor or the enchanter
@@ -713,7 +767,10 @@ function F.Finish(why)
     local h = H()
     if h then h.quietUntil = nil end
     if not r.checkOnly then
-        F.last = { why = why, lines = r.lines, items = #r.items, secs = now() - r.t0, log = r.log }
+        local st = r.stats                                 -- fix 854: the time line in /omq ah flip log
+        r.log[#r.log + 1] = string.format("time: %.0f s - %d browse searches %.0f s, %d item searches %.0f s (%.1f s each, %d slow, %d sent again), not searched again: %d unchanged, %d held twice",
+            now() - r.t0, r.qi, st.browse, st.items, st.itemTime, st.items > 0 and st.itemTime / st.items or 0, st.slow, st.retries, st.reused, st.held)
+        F.last = { why = why, lines = r.lines, items = #r.items, secs = now() - r.t0, log = r.log, stats = st }
         db().log = r.log
     end
     F.Build()
@@ -3530,6 +3587,7 @@ ev:SetScript("OnEvent", function(_, event, a1)
             if frame then frame:Hide() end
             for k in pairs(lines) do lines[k] = nil end
             for k in pairs(rows) do rows[k] = nil end
+            for k in pairs(seen) do seen[k] = nil end      -- fix 854
             for i = #list, 1, -1 do list[i] = nil end
             F.bought = { n = 0, spent = 0, worth = 0 }
         elseif event == "GET_ITEM_INFO_RECEIVED" or event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
