@@ -11,11 +11,15 @@
 -- "Dungeon map" button brings it back. No player point: the game gives no position in instances.
 -- New Forever dungeons have no art: five of them get a picture from Forever Dungeon Atlas (D.IMAGES, decision 834,
 -- credited on the map), the others say "No map for this dungeon". Option options.dungeonMap (default on).
+-- Fix 854: the old art only uses 1002 x 668 of its 1024 x 768 tiles (like the old world map), so the map shows just that
+-- part (the rest is cut off) and fills the whole map area; it is laid out again when the map changes size
+-- (maximized / windowed), the title sits on a dark band over the picture.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
 local D = OMQ.DungeonMap
 local MAXL = 8
+D.ART_W, D.ART_H = 1002, 668   -- the part of the 1024 x 768 tiles that holds the picture
 
 local function call(f, ...)
     if not f then return nil end
@@ -87,14 +91,15 @@ function D.Tiles(folder, layer)
     return t
 end
 
--- 12 tiles (4 x 3) in a frame of w x h
+-- 12 tiles (4 x 3); w x h = the size of the picture part (D.ART_W x D.ART_H), the parent cuts off the rest
 local function makeTiles(parent, layerName)
+    call(parent.SetClipsChildren, parent, true)
     local list = {}
     for i = 1, D.COLS * D.ROWS do list[i] = parent:CreateTexture(nil, layerName or "ARTWORK") end
     return list
 end
 local function placeTiles(list, parent, w, h, files)
-    local tw, th = w / D.COLS, h / D.ROWS
+    local tw, th = D.TILE * w / D.ART_W, D.TILE * h / D.ART_H
     for i, t in ipairs(list) do
         local c, r = (i - 1) % D.COLS, math.floor((i - 1) / D.COLS)
         t:ClearAllPoints()
@@ -107,7 +112,7 @@ end
 
 ----------------------------------------------------------------------
 -- /omq dmap all: every dungeon small, layers stepped by click, good layers marked
-D.ALL_COLS, D.CELL_W, D.CELL_H, D.THUMB_W, D.THUMB_H = 6, 200, 190, 192, 144
+D.ALL_COLS, D.CELL_W, D.CELL_H, D.THUMB_W, D.THUMB_H = 6, 200, 174, 192, 128
 D.allLayer = {}   -- [instance id] = layer shown in the overview
 local all
 
@@ -249,19 +254,23 @@ local function build()
     f.art = CreateFrame("Frame", nil, f)
     f.art:SetPoint("CENTER")
     f.tiles = makeTiles(f.art)
-    f.title = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    f.top = CreateFrame("Frame", nil, f)
+    f.top:SetPoint("TOPLEFT"); f.top:SetPoint("TOPRIGHT"); f.top:SetHeight(50)
+    f.top:SetFrameLevel(f.art:GetFrameLevel() + 5)
+    f.band = f.top:CreateTexture(nil, "BACKGROUND"); f.band:SetAllPoints(); f.band:SetColorTexture(0, 0, 0, 0.6)
+    f.title = f.top:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     f.title:SetPoint("TOPLEFT", 10, -10)
-    f.sub = f:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+    f.sub = f.top:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     f.sub:SetPoint("TOPLEFT", f.title, "BOTTOMLEFT", 0, -4)
     f.none = f:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     f.none:SetPoint("CENTER")
     f.img = f.art:CreateTexture(nil, "ARTWORK")
     f.img:SetAllPoints(f.art)
     f.img:Hide()
-    f.credit = f:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    f.credit:SetPoint("BOTTOMLEFT", 10, 8)
+    f.credit = f.top:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    f.credit:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 10, 8)
     local function button(label, w, fn)
-        local b = CreateFrame("Button", nil, f, "UIPanelButtonTemplate")
+        local b = CreateFrame("Button", nil, f.top, "UIPanelButtonTemplate")
         b:SetSize(w, 22); b:SetText(label); b:SetScript("OnClick", fn)
         return b
     end
@@ -271,6 +280,7 @@ local function build()
     f.nextb:SetPoint("RIGHT", f.normal, "LEFT", -6, 0)
     f.prevb = button("<", 30, function() D.Step(-1) end)
     f.prevb:SetPoint("RIGHT", f.nextb, "LEFT", -4, 0)
+    f:SetScript("OnSizeChanged", function() if f:IsShown() then D.Refresh() end end)
     f:Hide()
     over = f
     back = CreateFrame("Button", "OneMoreQuestDungeonMapBack", sc, "UIPanelButtonTemplate")
@@ -282,12 +292,12 @@ local function build()
     return f
 end
 
--- fits the 1024 x 768 picture into the map area
+-- fits the picture (classic art: its 1002 x 668 part) into the whole map area, as big as it goes without stretching
 local function fit(f, pw, ph)
-    pw, ph = pw or 1024, ph or 768
+    pw, ph = pw or D.ART_W, ph or D.ART_H
     local w, h = f:GetWidth(), f:GetHeight()
-    if not (num(w) and num(h) and w > 0 and h > 0) then w, h = 1024, 768 end
-    local s = math.min(w / pw, (h - 60) / ph)
+    if not (num(w) and num(h) and w > 0 and h > 0) then w, h = D.ART_W, D.ART_H end
+    local s = math.min(w / pw, h / ph)
     if s <= 0 then s = 1 end
     f.art:SetSize(pw * s, ph * s)
     return pw * s, ph * s
@@ -305,7 +315,7 @@ function D.Refresh()
     f.img:Hide()
     f.credit:SetText("")
     if d and d.credit then
-        placeTiles(f.tiles, f.art, 1024, 768, nil)
+        placeTiles(f.tiles, f.art, D.ART_W, D.ART_H, nil)
         fit(f, d.w, d.h)
         f.img:SetTexture(D.IMG_PATH .. d[2])
         f.img:SetTexCoord(0, d.w / d.tw, 0, d.h / d.th)
@@ -320,7 +330,7 @@ function D.Refresh()
         return
     end
     if d == false then
-        placeTiles(f.tiles, f.art, 1024, 768, nil)
+        placeTiles(f.tiles, f.art, D.ART_W, D.ART_H, nil)
         f.title:SetText(str(name) and name or "Dungeon")
         f.sub:SetText("")
         f.none:SetText("No map for this dungeon")
