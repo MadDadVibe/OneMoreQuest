@@ -310,7 +310,10 @@ function W.Tick(secs)
                 v = nil
             end
         end
-        if v and v.id == instId and (not v.left or time() - v.left <= W.CONTINUE) and (not v.key or not key or v.key == key) then
+        -- fix 855: a visit that is done (or whose report was shown) never goes on after leaving: entering again is a
+        -- new run (the next wing of the Scarlet Monastery, the same dungeon again)
+        if v and v.id == instId and (not v.left or (time() - v.left <= W.CONTINUE and not v.done and not v.fin))
+            and (not v.key or not key or v.key == key) then
             v.left = nil
         else
             v = newVisit(instId, name, key)
@@ -416,6 +419,17 @@ local function learnKey(v, npc)
     end
 end
 
+-- the end boss of a dungeon (decision 831; fix 855: a list of ends)
+function W.IsFinal(key, npc)
+    local fin = extra().final
+    local f = fin and key and fin[key]
+    if type(f) == "table" then
+        for _, x in ipairs(f) do if x == npc then return true end end
+        return false
+    end
+    return f ~= nil and f == npc
+end
+
 -- a boss or rare died in my visit; share = tell the dads
 function W.Dead(npc, share, name)
     local v = W.Inside()
@@ -429,8 +443,7 @@ function W.Dead(npc, share, name)
     v.dead[npc] = time()
     if W.Left(v) == 0 then v.done = true end
     -- the end boss of a dungeon with skippable bosses ends it too (decision 831)
-    local fin = extra().final
-    if fin and fin[v.key] == npc then v.done = true end
+    if W.IsFinal(v.key, npc) then v.done = true end
     if share and OMQ.GetChannel and OMQ:GetChannel() then OMQ:Send("DW", v.id, npc) end
     changed()
     return true

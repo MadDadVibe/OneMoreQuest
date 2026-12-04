@@ -495,6 +495,20 @@ function U.ToggleButton() return T end
 function U.Shown() return f ~= nil and f:IsShown() and true or false end
 function U.Frame() return f end
 
+-- fix 855: loot that comes after the report (the last boss's rolls): the open or hidden screen of that run follows
+OMQ:On("DUNGEON_REPORT_UPDATED", function(rep)
+    if not (f and f.rep and rep and f.rep.t == rep.t and f.rep.id == rep.id and f.rep.vt == rep.vt) then return end
+    local x
+    if f.rep.archive then x = U.Archived(rep) else x = {}; for k, v in pairs(rep) do x[k] = v end end
+    x.again = true
+    if f:IsShown() then
+        local ok, err = pcall(U.Show, x)
+        if not ok then OMQ:Error("dungeonreport ui", err) end
+    else
+        f.rep = x
+    end
+end)
+
 OMQ:On("DUNGEON_REPORT", function(rep)
     local ok, err = pcall(U.Show, rep)
     if not ok then OMQ:Error("dungeonreport ui", err) end

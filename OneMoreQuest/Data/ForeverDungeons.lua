@@ -191,7 +191,10 @@ OMQ.DungeonWinExtra = {
     rare = { [264177] = true, [264172] = true, [269104] = true, [247412] = true, [269111] = true },
     opt = { [270887] = true, [264773] = true, [272561] = true },
     -- the end boss of a dungeon whose other bosses may be skipped: its death ends the dungeon (decision 831)
-    final = { bmh = 247234, shp = 261809 },
+    -- fix 855: also the classic dungeons with wings or optional bosses (a list = any of them ends it: Stratholme
+    -- has two ends, Baron Rivendare and Balnazzar / Grand Crusader Dathrohan)
+    final = { bmh = 247234, shp = 261809, stl = { 10440, 10812 }, smg = 4543, sml = 6487, sma = 3975, smc = 3977,
+              dme = 11492, dmw = 11486, dmn = 11501, lbrs = 9568, ubrs = 10363, mara = 12201, brd = 9019 },
     -- dungeon names of a German client (the English ones come from OMQ.Dungeons)
     dnames = { ["die schwarzschlundfeste"] = "bmh", ["schwarzschlundfeste"] = "bmh" },
     alias = { [270882] = 258905, [270883] = 258924, [270884] = 260042, [270885] = 260202, [269586] = 260202,

@@ -126,11 +126,10 @@ end
 local function minorBoss(key, name)
     local W = OMQ.DungeonWin
     if not (W and key and str(name)) then return false end
-    local fin = OMQ.DungeonWinExtra and OMQ.DungeonWinExtra.final and OMQ.DungeonWinExtra.final[key]
     local low = name:lower()
     for _, b in ipairs((W.Bosses(key))) do
         local bn = W.Name and W.Name(b.npc)
-        if b.npc ~= fin and str(bn) and low:find(bn:lower(), 1, true) then return true end
+        if not W.IsFinal(key, b.npc) and str(bn) and low:find(bn:lower(), 1, true) then return true end
     end
     return false
 end
@@ -450,23 +449,34 @@ end
 
 function R._resetPats() lootPats = nil end
 
+-- a name in a chat line without colour, player link and brackets (fix 855: most loot lines of others had none of
+-- the group's names)
+function R.CleanName(name)
+    if not str(name) then return name end
+    local n = name:match("|Hplayer:([^|:]+)") or name
+    n = n:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:]*:", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+    n = n:gsub("^%s*%[", ""):gsub("%]%s*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    return n
+end
+
 -- one loot chat line -> the GUID of who got it (nil: not in the run), the item link; nil when it is no loot line
 function R.ParseLoot(msg, r)
     if not str(msg) then return nil end
     local P = lootPatterns()
     for _, p in ipairs(P.self) do
         local a, b = msg:match(p)
-        local link = (a and a:find("|H", 1, true) and a) or (b and b:find("|H", 1, true) and b)
+        local link = (a and a:find("|Hitem:", 1, true) and a) or (b and b:find("|Hitem:", 1, true) and b)
         if link then return me(), link end
     end
     for _, p in ipairs(P.other) do
         local a, b = msg:match(p)
         if a and b then
             local name, link
-            if a:find("|H", 1, true) then link, name = a, b else name, link = a, b end   -- German puts the name first too
-            if link:find("|H", 1, true) then
-                local n = shortName(name)
+            if a:find("|Hitem:", 1, true) then link, name = a, b else name, link = a, b end   -- German puts the name first too
+            if link:find("|Hitem:", 1, true) then
+                local n = shortName(R.CleanName(name))
                 for g, m in pairs(r and r.m or {}) do if shortName(m.n) == n then return g, link end end
+                for g, u in pairs(R.Units()) do if shortName(call(UnitName, u)) == n then return g, link end end
                 return nil, link
             end
         end
@@ -492,6 +502,7 @@ function R.OnLootMsg(msg)
     if not g then diag("loot.who"); return end
     addWon(r, g, id, "c")
     if g == me() and OMQ.GetChannel and OMQ:GetChannel() then OMQ:Send("EL", r.id, g, id) end
+    R.LootChanged(r)
 end
 
 -- a dad's own item (EL): instance id, his GUID, item id
@@ -501,6 +512,7 @@ OMQ:RegisterMessage("EL", function(f)
     if not (r and inst == r.id and str(g) and id) or g == me() then return end
     diag("loot.sync")
     addWon(r, g, id, "s")
+    R.LootChanged(r)
 end)
 
 -- a group roll starts: the item dropped
@@ -512,6 +524,7 @@ function R.OnRoll(rollID)
     diag("loot.roll")
     r.dropR = r.dropR or {}
     r.dropR["r" .. rollID] = id
+    R.LootChanged(r)
 end
 
 -- my loot window: every blue item in it, per corpse (GetLootSourceInfo) once
@@ -529,6 +542,32 @@ function R.OnLootOpened()
             diag("loot.window")
         end
     end
+    R.LootChanged(r)
+end
+
+-- fix 855: the loot of the last boss is rolled after the report is up: items won and dropped later go into the saved
+-- report of the run (and the screen) as long as I am in the dungeon
+function R.LootChanged(r)
+    if not r then return false end
+    local s, g = R.Saved(), me()
+    if not (s and g) then return false end
+    local items, drops = R.Loot(r)
+    local changed
+    for _, x in ipairs(s.arch) do
+        if x.me == g and x.vt == r.vt and x.id == r.id then
+            for _, p in ipairs(x.p or {}) do
+                local l = items[p.g]
+                if l and #l > #(p.items or {}) then
+                    p.items = R.Cap(l, R.MAX_ITEMS)
+                    if type(p.m) == "table" then p.m[12] = #l end
+                    changed = x
+                end
+            end
+            if #drops > #(x.drops or {}) then x.drops = R.Cap(drops, R.MAX_DROPS); changed = x end
+        end
+    end
+    if changed then OMQ:Fire("DUNGEON_REPORT_UPDATED", changed) end
+    return changed ~= nil
 end
 
 -- won items per player { [g] = { ids } } and the dropped items { ids }
@@ -1057,7 +1096,9 @@ OMQ:RegisterMessage("EM", function(f)
     local inst, i = tonumber(f[1]), tonumber(f[2])
     if not (inst and i and i >= 1 and i <= 5) then return end
     local m = {}
-    for k = 1, 12 do m[k] = tonumber(f[k + 2]) or 0 end
+    for k = 1, 9 do m[k] = tonumber(f[k + 2]) or 0 end
+    -- damage taken, deaths, items (decision 852); a leader with an older version sends only nine (fix 855)
+    for k = 10, 12 do m[k] = tonumber(f[k + 2]) end
     leaderOf(inst).meter = leaderOf(inst).meter or {}
     fromLeader[inst].meter[i] = m
 end)
@@ -1089,6 +1130,16 @@ function R.LeaderReport(rep)
         if not row then return nil end
         list[i] = { g = row.g, n = row.n, c = row.c, l = row.l, role = row.role, dad = row.dad, title = row.title, a = row.a, b = row.b, m = x.meter and x.meter[i],
             items = x.items and x.items[i] or {} }
+        -- fix 855: the leader's version knows no damage taken / deaths / items: my own numbers of that player
+        local m = list[i].m
+        if m and m[10] == nil then
+            local own
+            for _, p in ipairs(rep.p or {}) do if p.g == row.g then own = p end end
+            if own and own.m then
+                for k = 10, 12 do m[k] = own.m[k] end
+                if not (x.items and x.items[i]) then list[i].items = own.items or {} end
+            end
+        end
     end
     local drops
     if x.drops then
@@ -1141,7 +1192,14 @@ function R.List()
     return out
 end
 
+-- the visit of a shown report is finished: entering again starts a new run (fix 855)
+local function finishVisit(rep)
+    local v = OMQ.DungeonWin and OMQ.DungeonWin.Visit()
+    if v and rep and v.id == rep.id and v.t == rep.vt then v.fin = true end
+end
+
 function R.Show(rep, keep)
+    finishVisit(rep)
     local s = R.Saved()
     local g = me()
     if s and g then s.last[g] = rep end
@@ -1207,7 +1265,11 @@ function R.Tick()
     if not everybodyAlive() and now - doneAt < R.DELAY + R.WAIT_ALIVE then return end
     R.ReadFights()
     local rep = R.Build(r, v)
-    if not rep then r.shown = true; return end
+    if not rep then
+        r.shown = true
+        if v then v.fin = true end
+        return
+    end
     builtAt = now
     R.pending = rep
     if R.Leader() then
