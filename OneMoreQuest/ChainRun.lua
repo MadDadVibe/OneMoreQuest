@@ -1,5 +1,5 @@
 -- One More Quest: Chain Run (decision 595). Leads step by step through a quest chain every dad should do
--- (Data/QuestChains.lua: the Cozy Sleeping Bag, the Night Watchman's Torch). Each dad has his own state; in a group
+-- (Data/QuestChains.lua: the Cozy Sleeping Bag, the Night Watchman's Torch; Data/AttunementChains.lua: Onyxia, 857). Each dad has his own state; in a group
 -- the dads tell each other which step they are at (message CN) and the dad who starts offers the chain to the others.
 -- Only one run goes at a time: starting a Chain Run ends a Quest/Dungeon/Area Run or a Grind Run and the other way
 -- round. The bar, the small arrow and the tracker card are the ones of the Quest Run (UI/QuestRun.lua,
@@ -64,6 +64,8 @@ local function resolve(chain)
     if not chain.variants then return end
     local v = C.Variant(chain)
     chain.steps = v and v.steps or nil
+    if chain.baseMin == nil then chain.baseMin = chain.minLevel or false end
+    chain.minLevel = (v and v.minLevel) or chain.baseMin or nil        -- a variant may need another level (857)
 end
 function C.Chains()
     local list = OMQ.QuestChains or {}
@@ -148,7 +150,7 @@ function C.States(chain, faction)
     local steps = chain.steps or {}
     for i = #steps, 1, -1 do
         local s = C.StepState(steps[i], faction)
-        if later and s == "open" then s = "done" end
+        if later and s == "open" and not steps[i].own then s = "done" end   -- "own": side by side quests (857)
         if s ~= "open" then later = true end
         out[i] = s
     end
@@ -353,8 +355,16 @@ function C.Objective(step, pos)
     return C.Place(list, pos)
 end
 
+-- a step's own objective place (857: a dungeon entrance, Ragged John) while its quest is in the log and not complete
+function C.StepObj(step, pos)
+    if not step.obj then return nil end
+    local _, id = C.StepState(step)
+    if not id or not NQ() or (NQ().IsComplete and NQ().IsComplete(id)) then return nil end
+    return C.Place(C.Pick(step.obj), pos)
+end
+
 -- what the small arrow and the tracker card show: { title, what, place, distance, heading, there, near, step, n,
--- paused, enemy, search }
+-- paused, enemy, search, hint }
 function C:Target()
     if not run then return nil end
     local chain = C:Chain()
@@ -376,13 +386,15 @@ function C:Target()
         view.search = true
         view.what = state == "log" and step.toText or step.fromText
     elseif state == "log" then
-        local obj = C.Objective(step, pos)
-        if obj then p, view.what, view.objective = obj, "do the quest here", true
+        local obj = C.StepObj(step, pos)
+        if obj then p, view.what, view.objective = obj, step.doText or "do the quest here", true
+        elseif C.Objective(step, pos) then p, view.what, view.objective = C.Objective(step, pos), "do the quest here", true
         else p = C.Place(C.Pick(step.to), pos); view.what = step.toText end
     else
         p = C.Place(C.Pick(step.from), pos); view.what = step.fromText
     end
     view.place = p
+    view.hint = step.hint
     if step.enemyZone and C.Pick(step.enemyZone) then view.enemy = true end
     local d = straight(p, pos)
     if d then

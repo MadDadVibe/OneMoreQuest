@@ -282,6 +282,7 @@ function U.ChainView()
     if not ok then t = nil end
     local rows = { { text = t and t.what or "all steps done", cells = {} } }
     if t and t.enemy then rows[#rows + 1] = { text = "|cffff8a6aenemy zone - watch out|r", cells = {} } end
+    if t and t.hint then rows[#rows + 1] = { text = "|cffffd100" .. t.hint .. "|r", cells = {} } end      -- 857
     local others = C:Others()
     if #others > 0 then
         local parts = {}

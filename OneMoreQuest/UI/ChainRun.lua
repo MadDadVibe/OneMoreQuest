@@ -15,7 +15,7 @@ local PURPLE, TEXT = UI.PURPLE, UI.TEXT
 local GREY = { 0.6, 0.63, 0.68 }
 local GOLD = { 0.89, 0.71, 0.29 }
 local GREEN = { 0.49, 0.78, 0.44 }
-local W, ROWS, ROW_H = 380, 12, 30
+local W, ROWS, ROW_H = 380, 18, 30           -- 18 rows: the Onyxia attunement has 16 steps (857)
 
 local win, title, sub, rows, tabs, startBtn, backBtn, note, rewardLabel
 local rewardBtns = {}
@@ -282,6 +282,7 @@ function UI:Render()
             local col = state == "done" and GREEN or TEXT
             r.name:SetTextColor(col[1], col[2], col[3])
             local spot = st.search and st.search[1] or C().Pick(st.from, faction)
+            if spot and type(spot[1]) == "table" then spot = spot[1] end     -- several places: the first (857)
             local what = st.search and (UI.ZoneName(spot[1]) .. " - " .. #st.search .. " places") or where(spot)
             local to = not st.search and C().Pick(st.to, faction)
             if to and type(to[1]) == "table" then to = to[1] end
@@ -301,6 +302,13 @@ function UI:Render()
                 local spot = C().Pick(st.to)
                 lines[#lines + 1] = "|cffff8a6a" .. (faction == "Horde" and "Alliance" or "Horde") .. " zone: " .. UI.ZoneName(spot[1]) .. " (step " .. i .. ")|r"
                 break
+            end
+        end
+        for i, st in ipairs(c.steps) do                  -- extra notes of a step (857: Seal of Ascension)
+            if st.hint and #lines < 4 then
+                local dup = false
+                for _, l in ipairs(lines) do if l:find(st.hint, 1, true) then dup = true end end
+                if not dup then lines[#lines + 1] = "|cffffd100" .. st.hint .. "|r" end
             end
         end
         if c.steps[1] and c.steps[1].search then
