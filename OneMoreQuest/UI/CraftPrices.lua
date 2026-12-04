@@ -301,7 +301,7 @@ local function finish(ok, why, partial)
     end
     -- decision 822: a full scan of mine goes to the other dads (they ask for it when theirs is old)
     if ok and OMQ.ScanShare and OMQ.ScanShare.OnScan then
-        local okS, err = pcall(OMQ.ScanShare.OnScan, st.items)
+        local okS, err = pcall(OMQ.ScanShare.OnScan, st.items, st.at)
         if not okS and OMQ.Error then OMQ:Error("scan share", err) end
     end
     scan = nil

@@ -21,6 +21,12 @@
 --     old their prices are), send (offer my scan now), get (ask for scans, the 2 hour rule off for one minute).
 --   * Decision 851: while a scan goes out or comes in, a ring around the minimap icon fills up clockwise (blue =
 --     sending, green = receiving, both at once: blue outside, green inside), S.Progress, UI/Minimap.lua.
+--   * Fix 853: a big scan (1000+ parts at the game's ~1 message per second) takes 20 minutes and more. The sender
+--     pauses in combat and instances, but the receiver ended the transfer after 60 s of silence and took only what had
+--     come (often ~7000 items); his prices then counted as new, so the rest was never asked for. Now the sender says
+--     "paused" every S.KEEP seconds (SK) and the receiver keeps waiting; parts that never came are asked for by number
+--     (SQ with ranges, sent alone, not counted as a new transfer); a transfer given up is remembered (OMQDB.scanShare.part)
+--     and the missing parts are asked for again later until the scan is complete or too old.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -38,6 +44,13 @@ S.FRESH = 6 * 3600          -- a note about a scan older than this is not answer
 S.OFFER_GAP = 120           -- fix 847: my scan is offered again at most this often (seconds)
 S.ASK_GAP = 15 * 60         -- fix 847: my prices old: a hello to the guild this often, the others offer theirs
 S.LOG_MAX = 300             -- fix 847: lines of the share log kept (OMQDB.scanShare.log)
+S.KEEP = 20                 -- fix 853: while sending is paused, a "paused" note this often (seconds)
+S.GAP_DELAY = 5             -- fix 853: last part came but some are missing: asked for this many seconds later
+S.GAP_ASKS = 5              -- fix 853: asks for missing parts without any answer before the transfer is given up
+S.PAUSE_MAX = 3600          -- fix 853: the sender paused this long: given up (the missing parts are asked for later)
+S.RESUME_GAP = 5 * 60       -- fix 853: a given-up transfer: the missing parts asked for again this often
+S.GAP_SENDS = 40            -- fix 853: asks for missing parts answered per scan
+S.RANGE_LEN = 150           -- fix 853: characters of part ranges in one ask
 
 local PREFIX = "OMQ"
 local function isSecret(v) return issecretvalue and issecretvalue(v) or false end
@@ -191,6 +204,41 @@ function S.Unpack(text, into)
     return into
 end
 
+-- fix 853: the part numbers missing from have (a set) in 1..total as "a-b,c" in base 36, at most S.RANGE_LEN
+-- characters (the rest is asked for the next time); nil when nothing is missing
+function S.Missing(have, total)
+    local out, len, i = {}, 0, 1
+    total = tonumber(total) or 0
+    while i <= total do
+        if not have[i] then
+            local j = i
+            while j + 1 <= total and not have[j + 1] do j = j + 1 end
+            local r = (j > i) and (b36(i) .. "-" .. b36(j)) or b36(i)
+            if len + #r + 1 > S.RANGE_LEN and #out > 0 then break end
+            out[#out + 1] = r
+            len = len + #r + 1
+            i = j + 1
+        else
+            i = i + 1
+        end
+    end
+    return #out > 0 and table.concat(out, ",") or nil
+end
+-- the part numbers of such ranges (only 1..total), in order
+function S.ParseRanges(text, total)
+    local list, seen = {}, {}
+    total = tonumber(total) or 0
+    for a, b in tostring(text or ""):gmatch("([0-9a-z]+)%-?([0-9a-z]*)") do
+        local i, j = n36(a), (b ~= "" and n36(b)) or n36(a)
+        if i and j then
+            for k = math.max(1, i), math.min(total, j) do
+                if not seen[k] then seen[k] = true; list[#list + 1] = k end
+            end
+        end
+    end
+    return list
+end
+
 ----------------------------------------------------------------------
 -- Sending (guild only, own pacing)
 ----------------------------------------------------------------------
@@ -236,11 +284,11 @@ msg = function(msgType, ...) return OMQ.Encode(msgType, OMQ.protocol, ...) end
 -- the scan I share: { id, at, n, parts, sends, sending, pos, doneAt }
 S.out = nil
 -- a full scan of mine finished (CraftPrices.finish): its prices, the note to the guild
-function S.OnScan(items)
+function S.OnScan(items, at)
     if not S.Enabled() then return false end
     local parts, n = S.Pack(items)
     if n == 0 then return false end
-    local at = stamp()
+    at = tonumber(at) or stamp()               -- fix 853: the time of my prices, so the id is the same after a reload
     S.out = { id = b36(at), at = at, n = n, parts = parts, sends = 0, pos = 0 }
     return S.Announce()
 end
@@ -281,7 +329,7 @@ end
 S.Offer = offer
 -- a dad asked for my scan
 local function onAsk(fields, sender, channel)
-    local guid, id, to = fields[1], fields[2], fields[3]
+    local guid, id, to, ranges = fields[1], fields[2], fields[3], fields[4]
     if guid == myGuid() then return end
     if to and to ~= "" and to ~= myGuid() then return end           -- asked another dad
     local who = tostring(sender)
@@ -290,36 +338,73 @@ local function onAsk(fields, sender, channel)
     if not o then S.Log("ask of %s ignored: I have no scan to share", who); return end
     if id ~= o.id then S.Log("ask of %s ignored: he wants scan %s, mine is %s", who, tostring(id), o.id); return end
     if not S.Known(guid, sender, channel) then S.Log("ask of %s ignored: %s", who, S.Why(guid, sender)); return end
-    if o.sending then S.Log("ask of %s: already sending (part %d/%d), it reaches him too", who, o.pos, #o.parts); return end
+    if ranges and ranges ~= "" then return S.SendGaps(o, ranges, who) end                -- fix 853
+    if o.sending and o.full then S.Log("ask of %s: already sending (part %d/%d), it reaches him too", who, o.pos, #o.parts); return end
     if o.sends >= S.MAX_SENDS then S.Log("ask of %s ignored: sent %d times already", who, o.sends); return end
     if o.doneAt and now() - o.doneAt < S.RESEND_GAP then S.Log("ask of %s ignored: just sent", who); return end
-    o.sending, o.pos, o.sends = true, 0, o.sends + 1
+    o.sending, o.pos, o.sends, o.full = true, 0, o.sends + 1, true
+    if not o.extra or #o.extra == 0 then o.extra, o.xset, o.xplan, o.xdone = {}, {}, 0, 0 end
     o.startedAt = now()
     S.Log("ask of %s: sending my scan (%d parts)", who, #o.parts)
 end
+-- fix 853: a dad misses some parts: only those are sent (behind what is going out already)
+function S.SendGaps(o, ranges, who)
+    o.gapSends = (o.gapSends or 0) + 1
+    if o.gapSends > S.GAP_SENDS then S.Log("missing parts for %s not sent: asked %d times already", tostring(who), S.GAP_SENDS); return end
+    local list = S.ParseRanges(ranges, #o.parts)
+    if not o.sending then
+        o.sending, o.full, o.extra, o.xset, o.xplan, o.xdone, o.retries = true, false, {}, {}, 0, 0, 0
+        o.startedAt = now()
+    end
+    o.extra, o.xset = o.extra or {}, o.xset or {}
+    local added = 0
+    for _, i in ipairs(list) do
+        -- a part the running full pass has not reached yet comes anyway
+        if not o.xset[i] and not (o.full and i > (o.pos or 0)) then
+            o.xset[i] = true; o.extra[#o.extra + 1] = i; added = added + 1
+        end
+    end
+    o.xplan = (o.xplan or 0) + added
+    S.Log("ask of %s for %d missing parts: %d queued", tostring(who), #list, added)
+    if not o.full and #o.extra == 0 then o.sending = false end
+end
 S._OnAsk = onAsk
--- one message per tick
+-- one message per tick: first the missing parts a dad asked for, then the full pass
+local function more(o) return (o.extra and #o.extra > 0) or (o.full and (o.pos or 0) < #o.parts) end
 function S.Tick()
     local o = S.out
     if not (o and o.sending) then return end
     if not S.Enabled() or not inGuild() then o.sending = false; S.Log("sending stopped: option off or no guild"); return end
     if busyPlace() then
         if not o.pausedLog then o.pausedLog = true; S.Log("sending paused: combat or instance (part %d/%d)", o.pos, #o.parts) end
+        if not o.keepAt or now() - o.keepAt >= S.KEEP then                     -- fix 853: the receivers keep waiting
+            o.keepAt = now()
+            local text = msg("SK", myGuid() or "", o.id, #o.parts)
+            if text then raw(text) end
+        end
         return
     end
-    o.pausedLog = nil
-    local i = o.pos + 1
+    o.pausedLog, o.keepAt = nil, nil
+    local i, gap
+    if o.extra and #o.extra > 0 then i, gap = o.extra[1], true
+    elseif o.full and (o.pos or 0) < #o.parts then i = (o.pos or 0) + 1 end
+    if not i then o.sending, o.doneAt = false, now(); S.Log("sending done"); return end
     local part = o.parts[i]
-    if not part then o.sending, o.doneAt = false, now(); S.Log("sending done"); return end
-    local text = msg("SD", myGuid() or "", o.id, i, #o.parts, part)
-    if not text then o.pos = i; return end                          -- never happens with S.PART
-    local r = raw(text)
-    if r == "retry" then o.retries = (o.retries or 0) + 1; return end
-    o.pos = i
-    if o.pos % 100 == 0 then S.Log("sending part %d/%d (%d throttled so far)", o.pos, #o.parts, o.retries or 0) end
-    if o.pos >= #o.parts then
+    local text = part and msg("SD", myGuid() or "", o.id, i, #o.parts, part)
+    if text then
+        local r = raw(text)
+        if r == "retry" then o.retries = (o.retries or 0) + 1; return end
+    end
+    if gap then
+        table.remove(o.extra, 1); o.xset[i] = nil; o.xdone = (o.xdone or 0) + 1
+    else
+        o.pos = i
+        if o.pos % 100 == 0 then S.Log("sending part %d/%d (%d throttled so far)", o.pos, #o.parts, o.retries or 0) end
+    end
+    if not more(o) then
         o.sending, o.doneAt = false, now()
-        S.Log("sending done: %d parts in %.0f s, %d throttled by the game", #o.parts, now() - (o.startedAt or now()), o.retries or 0)
+        S.Log("sending done: %s in %.0f s, %d throttled by the game", o.full and (#o.parts .. " parts") or ((o.xdone or 0) .. " missing parts"),
+            now() - (o.startedAt or now()), o.retries or 0)
         o.retries = 0
     end
 end
@@ -346,6 +431,13 @@ local function onAnnounce(fields, sender, channel)
     local t = stamp()
     local what = string.format("offer of %s: scan of %s (%s ago), %s items", who, date("%d.%m. %H:%M", at), S.Ago(t - at), tostring(n))
     if OMQ.Prices and OMQ.Prices.Busy and OMQ.Prices.Busy() then S.Log("%s - not asked: my own scan is running", what); return end
+    local pt = S.Part()
+    if pt and pt.from == guid and pt.id == id then                                 -- fix 853: the rest of it
+        if S.inc then S.Log("%s - already getting a scan", what); return end
+        S.Log("%s - I have only part of it, asking for the rest", what)
+        S.Resume(true)
+        return
+    end
     if t - at > S.FRESH then S.Log("%s - not asked: older than %d h", what, S.FRESH / 3600); return end
     local mine = myAt()
     local force = S.forceUntil and now() < S.forceUntil
@@ -372,12 +464,97 @@ local function onData(fields, sender, channel)
     end
     if not S.Known(guid, sender, channel) then S.Log("part of %s ignored: %s", tostring(sender), S.Why(guid, sender)); return end
     if inc.got == 0 then S.Log("first part of %s's scan arrived (%d parts)", tostring(inc.name), total) end
-    if not inc.parts[i] then inc.parts[i], inc.got = part or "", inc.got + 1 end
+    if not (inc.parts[i] or (inc.had and inc.had[i])) then inc.parts[i], inc.got = part or "", inc.got + 1 end
     inc.total = total
-    inc.last = now()
-    if inc.got >= inc.total then S.Take(false) end
+    inc.last, inc.asks, inc.paused = now(), 0, nil
+    if inc.got >= inc.total then S.Take(false); return end
+    -- fix 853: the sender came to the end (or sends only missing parts) and some are missing: asked for soon
+    if i >= total or inc.gapsAsked then inc.gapAt = now() + S.GAP_DELAY end
 end
 S._OnData = onData
+-- fix 853: the sender is paused (combat, instance): keep waiting
+local function onKeep(fields, sender, channel)
+    local guid, id = fields[1], fields[2]
+    local inc = S.inc
+    if not (inc and guid == inc.from and id == inc.id) then return end
+    if not S.Known(guid, sender, channel) then return end
+    if not inc.paused then
+        inc.paused = now()
+        S.Log("%s paused sending (combat or instance), I keep waiting (%d/%d parts)", tostring(inc.name), inc.got, inc.total)
+    end
+    inc.last, inc.asks = now(), 0
+end
+S._OnKeep = onKeep
+
+-- fix 853: the parts I have (set) and the ask for the missing ones
+local function haveSet(inc)
+    local have = {}
+    for i in pairs(inc.had or {}) do have[i] = true end
+    for i in pairs(inc.parts or {}) do have[i] = true end
+    return have
+end
+function S.AskGaps(inc)
+    inc = inc or S.inc
+    if not inc then return false end
+    inc.gapAt = nil
+    if not inGuild() then return false end
+    local text
+    if inc.got == 0 then
+        text = msg("SQ", myGuid() or "", inc.id, inc.from)                         -- nothing came: the plain ask again
+    else
+        local ranges = S.Missing(haveSet(inc), inc.total)
+        if not ranges then return false end
+        text = msg("SQ", myGuid() or "", inc.id, inc.from, ranges)
+        inc.gapsAsked = true
+    end
+    if not text then return false end
+    local r = raw(text)
+    S.Log("asked %s for the missing parts (%d/%d here, ask %d) (%s)", tostring(inc.name), inc.got, inc.total, (inc.asks or 0) + 1, r)
+    return r ~= "drop"
+end
+
+-- fix 853: a transfer given up with parts missing, kept to ask for the rest later
+function S.Part()
+    local pt = db().part
+    if not pt then return nil end
+    local P = OMQ.Prices
+    local st = P and P.Store and P.Store()
+    -- gone when my prices are not that scan any more, or when it is too old to bother
+    if not (st and st.at == pt.at and st.by) or stamp() - (pt.at or 0) > S.FRESH then db().part = nil; return nil end
+    return pt
+end
+-- ask the sender of a given-up transfer for the parts I still miss (force: right now)
+function S.Resume(force)
+    local pt = S.Part()
+    if not pt or S.inc then return false end
+    if not S.Enabled() or not inGuild() then return false end
+    if OMQ.Prices and OMQ.Prices.Busy and OMQ.Prices.Busy() then return false end
+    if not force and S.lastResume and now() - S.lastResume < S.RESUME_GAP then return false end
+    S.lastResume = now()
+    local had = {}
+    for _, i in ipairs(S.ParseRanges(pt.have, pt.total)) do had[i] = true end
+    local got = 0
+    for _ in pairs(had) do got = got + 1 end
+    S.inc = { from = pt.from, name = pt.name, id = pt.id, at = pt.at, n = pt.n or 0, total = pt.total, parts = {}, had = had,
+              got = got, last = now(), started = now(), asks = 0, resume = true }
+    return S.AskGaps(S.inc)
+end
+-- the part numbers I have, as ranges (the missing ones of the complement)
+local function haveRanges(have, total)
+    local miss = {}
+    for i = 1, total do if not have[i] then miss[i] = true end end
+    local out, i = {}, 1
+    while i <= total do
+        if not miss[i] then
+            local j = i
+            while j + 1 <= total and not miss[j + 1] do j = j + 1 end
+            out[#out + 1] = (j > i) and (b36(i) .. "-" .. b36(j)) or b36(i)
+            i = j + 1
+        else i = i + 1 end
+    end
+    return table.concat(out, ",")
+end
+S._HaveRanges = haveRanges
 
 -- the transfer is over (all parts, or silent for S.WAIT): the prices go in
 function S.Take(partial)
@@ -389,14 +566,26 @@ function S.Take(partial)
     end
     local items = {}
     for i = 1, inc.total do if inc.parts[i] then S.Unpack(inc.parts[i], items) end end
-    return S.Apply(items, inc, partial)
+    local n = S.Apply(items, inc, partial)
+    if n > 0 or inc.resume then
+        if partial then
+            -- fix 853: remember what came, the rest is asked for later (S.Resume)
+            db().part = { from = inc.from, name = inc.name, id = inc.id, at = inc.at, n = inc.n, total = inc.total,
+                          have = haveRanges(haveSet(inc), inc.total) }
+            S.lastResume = now()
+        else
+            db().part = nil
+        end
+    end
+    return n
 end
 function S.Apply(items, inc, partial)
     local P = OMQ.Prices
     if not (P and P.Store) then return 0 end
     if P.Busy and P.Busy() then S.Log("scan of %s not taken: my own scan is running", tostring(inc.name)); return 0 end
     local st = P.Store()
-    if (st.at or 0) >= inc.at then S.Log("scan of %s not taken: my prices are newer", tostring(inc.name)); return 0 end
+    local more = inc.resume and st.at == inc.at                                    -- fix 853: the rest of a scan I have
+    if (st.at or 0) >= inc.at and not more then S.Log("scan of %s not taken: my prices are newer", tostring(inc.name)); return 0 end
     local n = 0
     for _ in pairs(items) do n = n + 1 end
     if n == 0 then S.Log("scan of %s not taken: no prices in it", tostring(inc.name)); return 0 end
@@ -406,7 +595,7 @@ function S.Apply(items, inc, partial)
     for id, e in pairs(items) do list[id] = e end
     for id, e in pairs(st.items or {}) do
         local live = e.t and t - e.t <= maxAge
-        if live or (partial and not list[id]) then list[id] = e end   -- live prices stay; a cut transfer keeps the rest
+        if live or ((partial or more) and not list[id]) then list[id] = e end   -- live prices stay; a cut transfer keeps the rest
     end
     local all = 0
     for _ in pairs(list) do all = all + 1 end
@@ -423,17 +612,41 @@ function S.Apply(items, inc, partial)
         if H.Evaluate then pcall(H.Evaluate) end
         if H.Refresh then pcall(H.Refresh) end
     end
-    S.Log("scan of %s taken: %d items, %d/%d parts%s", tostring(inc.name), n, inc.got or 0, inc.total or 0, partial and " (cut)" or "")
-    OMQ:Print(string.format("prices: scan of %s (%s, %d items) taken over%s", inc.name or "a dad",
-        date("%H:%M", inc.at), n, partial and " - transfer cut, the rest stays" or ""))
+    S.Log("scan of %s taken: %d items, %d/%d parts%s%s", tostring(inc.name), n, inc.got or 0, inc.total or 0, partial and " (cut)" or "",
+        more and " (rest of a cut transfer)" or "")
+    if more then
+        OMQ:Print(string.format("prices: %d more items of %s's scan (%s) taken over%s", n, inc.name or "a dad", date("%H:%M", inc.at),
+            partial and " - still parts missing, asked for again later" or ", the scan is complete now"))
+    else
+        OMQ:Print(string.format("prices: scan of %s (%s, %d items) taken over%s", inc.name or "a dad",
+            date("%H:%M", inc.at), n, partial and " - transfer cut, the missing parts are asked for again later" or ""))
+    end
     return n
 end
 -- the transfer went silent: what came is taken
+-- fix 853: silent or at its end with parts missing: those are asked for; given up only after S.GAP_ASKS unanswered
+-- asks or a pause longer than S.PAUSE_MAX (the missing parts are then asked for again later, S.Resume)
 function S.Check()
     local inc = S.inc
-    if inc and now() - inc.last >= S.WAIT then
-        S.Log("transfer of %s's scan silent for %d s: %d/%d parts came", tostring(inc.name), S.WAIT, inc.got, inc.total)
+    if not inc then return end
+    if inc.paused and now() - inc.paused >= S.PAUSE_MAX then
+        S.Log("transfer of %s's scan: paused for %d min, given up for now with %d/%d parts", tostring(inc.name), S.PAUSE_MAX / 60, inc.got, inc.total)
         S.Take(true)
+        return
+    end
+    if inc.gapAt and now() >= inc.gapAt then
+        S.AskGaps(inc)
+        return
+    end
+    if now() - inc.last >= S.WAIT then
+        if (inc.asks or 0) >= S.GAP_ASKS then
+            S.Log("transfer of %s's scan silent, %d asks unanswered: %d/%d parts came", tostring(inc.name), inc.asks, inc.got, inc.total)
+            S.Take(true)
+            return
+        end
+        S.Log("transfer of %s's scan silent for %d s: %d/%d parts came", tostring(inc.name), S.WAIT, inc.got, inc.total)
+        S.AskGaps(inc)
+        inc.asks, inc.last = (inc.asks or 0) + 1, now()
     end
 end
 
@@ -443,7 +656,11 @@ function S.Progress()
     local paused = busyPlace()
     local o = S.out
     if o and o.sending and o.parts and #o.parts > 0 then
-        r.send = { done = o.pos or 0, total = #o.parts, frac = math.min(1, (o.pos or 0) / #o.parts), paused = paused }
+        -- fix 853: a full pass and/or the missing parts a dad asked for
+        local full = o.full ~= false
+        local done = (full and (o.pos or 0) or 0) + (o.xdone or 0)
+        local total = (full and #o.parts or 0) + (o.xplan or 0)
+        if total > 0 then r.send = { done = done, total = total, frac = math.min(1, done / total), paused = paused } end
     end
     local inc = S.inc
     if inc and (inc.total or 0) > 0 then
@@ -523,6 +740,7 @@ S._OnPing, S._OnPong = onPing, onPong
 -- my prices are old: a hello now and then, the dads with a newer scan offer it (fix 847)
 function S.StaleHello()
     if not (S.Enabled() and inGuild() and myGuid()) then return false end
+    if S.Resume() then return true end                                              -- fix 853: the rest of a cut scan
     if OMQ.Prices and OMQ.Prices.Busy and OMQ.Prices.Busy() then return false end
     if stamp() - myAt() < S.STALE then return false end
     if S.inc then return false end
@@ -559,8 +777,13 @@ function S.StatusLines()
     end
     local inc = S.inc
     if inc then
-        L[#L + 1] = string.format("getting the scan of %s: %d/%d parts, last part %.0f s ago", tostring(inc.name), inc.got,
-            inc.total, now() - (inc.last or now()))
+        L[#L + 1] = string.format("getting the scan of %s: %d/%d parts, last part %.0f s ago%s%s", tostring(inc.name), inc.got,
+            inc.total, now() - (inc.last or now()), inc.paused and " (sender paused)" or "", inc.resume and " (rest of a cut scan)" or "")
+    end
+    local pt = S.Part()
+    if pt and not inc then
+        L[#L + 1] = string.format("scan of %s (%s) came only in part, the missing parts are asked for every %d min",
+            tostring(pt.name), date("%H:%M", pt.at), S.RESUME_GAP / 60)
     end
     local ss = S.stats
     local function kinds(tb) local a = {} for k, v in pairs(tb) do a[#a + 1] = k .. " " .. v end table.sort(a) return #a > 0 and table.concat(a, ", ") or "nothing" end
@@ -619,6 +842,7 @@ OMQ:RegisterMessage("SD", count("SD", onData))
 OMQ:RegisterMessage("SH", count("SH", onHello))
 OMQ:RegisterMessage("SP", count("SP", onPing))
 OMQ:RegisterMessage("SR", count("SR", onPong))
+OMQ:RegisterMessage("SK", count("SK", onKeep))
 OMQ:On("USER_UPDATED", function(guid) pcall(S.Learn, guid) end)
 OMQ:On("READY", function()
     if C_Timer and C_Timer.After then C_Timer.After(10, function() pcall(S.Hello) end) end   -- fix 825
