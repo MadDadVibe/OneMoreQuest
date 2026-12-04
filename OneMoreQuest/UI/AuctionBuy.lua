@@ -5,8 +5,8 @@
 --   weapon skill and class from the game's tooltip, decision 431 - up to the gold limit of the Upgrades tab,
 --   UI/AuctionUpgrades.lua, decision 637, which also shows the bags), and the stock rows of
 --   the fixed list of Data/BuyBrackets.lua (decision 691: one elixir, weapon buff, food and potion per class and level
---   bracket, right click = the item of the next lower bracket), armor kits for chest, legs, hands and feet without an
---   enchantment and a shield spike for a shield without one (UI/BuyRules.lua, under a price limit, decision 431).
+--   bracket, right click = the item of the next lower bracket) and a shield spike for a shield without one
+--   (UI/BuyRules.lua, under a price limit, decision 431). The armor kits moved to the Upgrades tab (fix 858, B.Kit).
 -- Every row is searched live once the Buy tab is open; the dump of the whole house is not used here (decision 431).
 -- Bags too (decision 265): a bigger bag, profession bags, soul bags, quivers and ammo pouches.
 -- Two ways to buy: "Fill up" (a click buys what is missing; one button fills everything, one click per
@@ -349,6 +349,9 @@ function B.TargetFor(id)
     for _, r in ipairs(alts) do                      -- every item of my groups, also the one not shown (decision 431)
         if r.itemID == id then return r.target end
     end
+    if B._kitRows then                               -- the kits of the Upgrades tab (fix 858)
+        for _, r in ipairs(B._kitRows) do if r.itemID == id then return r.target end end
+    end
     return nil
 end
 
@@ -491,7 +494,7 @@ function B.Build()
         add(r)
     end
     local never = (db()).never
-    local groups = R.Groups(class, role, { stones = {}, kitSlots = B.KitSlots(), spike = B.ShieldWithoutSpike(), level = lvl })
+    local groups = R.Groups(class, role, { stones = {}, kitSlots = 0, spike = B.ShieldWithoutSpike(), level = lvl })   -- kits: Upgrades tab (fix 858)
     B.pending = 0
     for _, g in ipairs(groups) do
         if g.kind == "kit" or g.kind == "spike" then
@@ -915,6 +918,16 @@ function B.UpgReport()
         lines[#lines + 1] = string.format("  %s %s (%d)%s est %s: %s", tostring(c.group), name, c.itemID,
             c.random and " random" or "", tostring(c.est), why)
     end
+    -- the armor kits (fix 858): every slot's enchantment and the kit picked
+    local ks = {}
+    for _, slot in ipairs(B.KIT_SLOTS) do
+        local e = B.SlotEnchant(slot)
+        ks[#ks + 1] = B.KIT_SLOT_LABEL[slot] .. " " .. (e == nil and "-" or (tostring(e) .. (B.KitOfEnchant(e) and ("=kit " .. B.KitOfEnchant(e)) or "")))
+    end
+    lines[#lines + 1] = "  kits: " .. table.concat(ks, ", ")
+    local k = B.Kit()
+    lines[#lines + 1] = "  kit: " .. (k.id and string.format("%d for %d slots, %d to buy, %s", k.id, #k.targets, k.need, money0(priceOf(k.id) or 0))
+        or k.waiting and "waiting for prices" or k.full and "every slot has an equal or better kit or an enchantment" or "none under the limit")
     return lines
 end
 
@@ -933,6 +946,188 @@ function B.GearSlots()
         if by[g.key] then out[#out + 1] = { group = g, items = by[g.key] } end
     end
     return out
+end
+
+----------------------------------------------------------------------
+-- Armor kits (fix 858, moved here from the Buy tab): the strongest kit of my line (UI/BuyRules.lua R.KitLine: Mystic
+-- for casters and healers, Forceful for damage dealers, the old kits for tanks) whose live price stays under the gold
+-- limit of the Upgrades tab (the 15s limit of decision 431 no longer fit WoW Forever's prices). It goes on chest,
+-- legs, hands and feet without an enchantment, and on a slot whose kit is weaker (needs a lower level) than it.
+-- Which kit a slot carries tells its enchantment ID: the old kits are known, the new Forever kits are learned when a
+-- kit leaves the bags and one of the four slots gets a new enchantment at the same moment (OMQDB.ah.kitEnchant).
+-- An enchantment that is no known kit (a real enchant) stays untouched. Only ids, so German and English clients alike.
+----------------------------------------------------------------------
+B.KIT_SLOTS = { 5, 7, 10, 8 }                     -- chest, legs, hands, feet
+B.KIT_SLOT_LABEL = { [5] = "chest", [7] = "legs", [10] = "hands", [8] = "feet" }
+B.KIT_ENCHANT = { [15] = 2304, [16] = 2313, [17] = 4265, [18] = 8173, [1843] = 15564 }   -- Light .. Rugged Armor Kit
+B.want.kits = false
+local kitRows = {}
+B._kitRows = kitRows
+
+-- the enchantment ID of a worn item: a number (0 = none), nil when the slot is empty or unreadable
+local function slotEnchant(slot)
+    local link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
+    if not link or isSecret(link) then return nil end
+    return tonumber(tostring(link):match("item:%d+:(%d*)") or "") or 0
+end
+B.SlotEnchant = slotEnchant
+local function kitEnchants()
+    local ah = db()
+    ah.kitEnchant = ah.kitEnchant or {}
+    return ah.kitEnchant
+end
+-- the kit an enchantment ID belongs to, nil when it is no known kit
+function B.KitOfEnchant(e)
+    if not e or e == 0 then return nil end
+    return B.KIT_ENCHANT[e] or kitEnchants()[e]
+end
+-- the level a kit needs (its row in Data/BuyList.lua), 0 when unknown
+function B.KitLevel(id)
+    for key, L in pairs(OMQ.BuyLines or {}) do
+        if L[1] == "kit" then
+            for _, it in ipairs(L[2]) do if it[1] == id then return it[2] end end
+        end
+    end
+    return 0
+end
+-- the kits of my line I may use, the strongest first (R.Candidates: the new Forever kits first, decision 489, then the
+-- old ones as the fallback)
+function B.KitIds(class, role, lvl)
+    local R = OMQ.BuyRules
+    local SC = OMQ.Score
+    class = class or (SC and SC.MyClass()) or select(2, UnitClass("player"))
+    role = role or (SC and SC.MyRole()) or "damage"
+    lvl = lvl or level()
+    local line = R.KitLine(R.Profile(class, role))
+    local never = (db()).never
+    local out = {}
+    for _, id in ipairs(R.Candidates({ line = line, kind = "kit" }, lvl)) do
+        if not never[id] then out[#out + 1] = id end
+    end
+    return out, line
+end
+-- the slots a kit would go on: worn, and no enchantment or a weaker known kit. { { slot, old = kit id or nil }, ... }
+function B.KitTargets(id)
+    local want = B.KitLevel(id)
+    local out = {}
+    for _, slot in ipairs(B.KIT_SLOTS) do
+        local e = slotEnchant(slot)
+        if e == 0 then out[#out + 1] = { slot = slot }
+        elseif e then
+            local old = B.KitOfEnchant(e)
+            if old and old ~= id and B.KitLevel(old) < want then out[#out + 1] = { slot = slot, old = old } end
+        end
+    end
+    return out
+end
+-- what the kit section shows: { id, row, targets, need, cap } for the strongest kit under the limit that has a slot,
+-- or { waiting = true } while a stronger kit is not priced yet, or { none = true } (nothing under the limit),
+-- or { full = true } (every slot already has an equal or better kit or a real enchantment)
+function B.Kit()
+    local ids = B.KitIds()
+    local cap = budget()
+    local any = false
+    for i = #kitRows, 1, -1 do kitRows[i] = nil end
+    for _, id in ipairs(ids) do
+        local targets = B.KitTargets(id)
+        if #targets > 0 then
+            any = true
+            local r = rowFor(id, "kit", "kit", #targets, false)
+            r.cap = B.Limit() > 0 and cap or nil
+            kitRows[#kitRows + 1] = r
+            local p = priceOf(id)
+            if p == nil then return { waiting = true, row = r } end
+            if p and p <= cap then
+                r.target = #targets
+                r.have = B.Have(id)
+                r.need = math.max(0, #targets - r.have)
+                r.itemKey = r.itemKey or { itemID = id }
+                return { id = id, row = r, targets = targets, need = r.need, cap = cap }
+            end
+        end
+    end
+    if not any then return { full = true } end
+    return { none = true }
+end
+-- the next price search of the kit section: the strongest kit not priced yet, as long as no stronger one fits
+local function nextKitQuery()
+    if not B.want.kits then return nil end
+    local k = B.Kit()
+    if k.waiting and k.row then k.row.onResult = onStock; return k.row end
+    return nil
+end
+-- a click on the kit row: buys the kits still missing (in "Single" mode one)
+function B.BuyKit(k)
+    if not (k and k.row) then return false end
+    local n = B.Mode() == "single" and 1 or math.max(1, k.need or 1)
+    return B.Buy(k.row, n)
+end
+
+-- learning the enchantment of a new Forever kit: a kit left the bags and a slot of the same item got a new one
+local kitSnap
+local function snapKits()
+    local s = { slots = {}, counts = {} }
+    for _, slot in ipairs(B.KIT_SLOTS) do
+        local link = GetInventoryItemLink and GetInventoryItemLink("player", slot)
+        if link and not isSecret(link) then
+            s.slots[slot] = { item = tonumber(tostring(link):match("item:(%d+)")), e = slotEnchant(slot) }
+        end
+    end
+    for _, L in pairs(OMQ.BuyLines or {}) do
+        if L[1] == "kit" then for _, it in ipairs(L[2]) do s.counts[it[1]] = count(it[1]) end end
+    end
+    return s
+end
+-- pure: the kit that left the bags between two snapshots (nil when none or more than one kind)
+function B.KitUsed(before, after)
+    local used
+    for id, n in pairs(before.counts or {}) do
+        if (after.counts[id] or 0) < n then
+            if used then return nil end            -- two kinds gone at once: not sure which one
+            used = id
+        end
+    end
+    return used
+end
+-- pure: the new enchantment of one of the four slots (same item, other enchantment), nil when none or several
+function B.KitNewEnchant(before, after)
+    local found
+    for slot, a in pairs(after.slots or {}) do
+        local b = before.slots[slot]
+        if b and b.item == a.item and a.e and a.e ~= 0 and a.e ~= b.e then
+            if found then return nil end
+            found = a.e
+        end
+    end
+    return found
+end
+-- the bags and the gear may change in two steps (two events): each side waits B.KIT_LEARN_WAIT seconds for the other
+B.KIT_LEARN_WAIT = 10
+local kitPend = {}
+B._kitPend = kitPend
+function B.KitWatch(t)
+    t = t or now()
+    local s = snapKits()
+    local before = kitSnap
+    kitSnap = s
+    if not before then return end
+    local used, e = B.KitUsed(before, s), B.KitNewEnchant(before, s)
+    if used then kitPend.used, kitPend.usedAt = used, t end
+    if e then kitPend.e, kitPend.eAt = e, t end
+    if kitPend.used and kitPend.e and math.abs((kitPend.usedAt or 0) - (kitPend.eAt or 0)) <= B.KIT_LEARN_WAIT then
+        if not B.KIT_ENCHANT[kitPend.e] then kitEnchants()[kitPend.e] = kitPend.used end
+        kitPend.used, kitPend.e = nil, nil
+    end
+end
+local kitEv = CreateFrame and CreateFrame("Frame")
+if kitEv then
+    for _, ev in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "UNIT_INVENTORY_CHANGED", "PLAYER_EQUIPMENT_CHANGED" }) do
+        pcall(kitEv.RegisterEvent, kitEv, ev)
+    end
+    kitEv:SetScript("OnEvent", function(_, event, unit)
+        if event == "UNIT_INVENTORY_CHANGED" and unit ~= "player" then return end
+        pcall(B.KitWatch)
+    end)
 end
 
 ----------------------------------------------------------------------
@@ -1298,6 +1493,7 @@ function B.UpgPending()
     for _, list in ipairs({ candidates, bagCands }) do
         for _, r in ipairs(list) do if r.state == "price" then return true end end
     end
+    if B.want.kits and B.Kit().waiting then return true end   -- the armor kits (fix 858)
     return (B.want.weapons and browse.state ~= "done") or (B.want.bags and bagBrowse.state ~= "done") and true or false
 end
 local function resetGear()
@@ -1324,6 +1520,7 @@ function B.ScanBags()
 end
 -- the Upgrades tab looked at (decision 637): its searches start once per visit of the auction house
 function B.OpenUpgrades()
+    B.want.kits = true                                -- the armor kits (fix 858): priced like the stock rows
     if B.want.weapons and B.want.bags then return end
     B.want.weapons, B.want.bags = true, true
     resetGear()
@@ -1341,7 +1538,7 @@ function B.SetLimit(c)
 end
 -- everything again: the stock prices, the gear, the bags (decision 290)
 function B.ScanAll()
-    B.want.weapons, B.want.bags = true, true
+    B.want.weapons, B.want.bags, B.want.kits = true, true, true
     resetGear()
     resetBags()
     for _, r in pairs(byId) do r.state = "price" end
@@ -1378,6 +1575,8 @@ end
 -- the next search of the Upgrades tab (decision 637): the gear browses one after another, the closer looks at the
 -- best of each slot, then the bags
 function B.NextUpgQuery()
+    local kq = nextKitQuery()                          -- the armor kits first: a few commodity searches (fix 858)
+    if kq then return kq end
     if B.want.weapons and (browse.state == "idle" or browse.state == "next") then
         local P = Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0
         local lvl = level()

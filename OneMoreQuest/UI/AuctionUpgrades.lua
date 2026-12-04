@@ -2,7 +2,8 @@
 -- The third tab of the auction helper: for every gear slot the three best upgrades on sale (the item score of
 -- my class and role against what I wear, an empty slot counts the full value; rings and trinkets one group each,
 -- against the weaker one), the weapons (the main hand, the off hand, the ranged slot with the wands of cloth
--- casters) and the bags - all moved here from the Buy tab. On top the gold per item: 10s, 50s, 1g, 3g, 5g or no
+-- casters) and the bags - all moved here from the Buy tab. Since fix 858 also the armor kits (UI/AuctionBuy.lua B.Kit):
+-- the strongest kit of my line under the gold limit, for chest, legs, hands and feet without one or with a weaker one. On top the gold per item: 10s, 50s, 1g, 3g, 5g or no
 -- limit; every change searches again. Never more than the gold I carry.
 -- The searches themselves live in UI/AuctionBuy.lua (B.NextUpgQuery, B.GearSlots, B.Bags); buying is the same as
 -- before: the first click looks at the offer again, the second buys it. Right click: never suggest it again.
@@ -36,6 +37,7 @@ function U.Status(slots)
     local br = b._browse
     if not b.want.weapons then return "" end
     if br.state ~= "done" then
+        if not br.searches then return "Looking at the gear..." end      -- the armor kit prices go first (fix 858)
         return string.format("Looking at the gear... (search %d of %d)", math.min((br.step or 0) + 1, #(br.searches or { 1 })), #(br.searches or { 1 }))
     end
     local n, left = #b._candidates, 0
@@ -124,7 +126,7 @@ local function build(panel)
             if not GameTooltip then return end
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
             GameTooltip:AddLine(c == 0 and "No gold limit" or ("Up to " .. money(c) .. " per item"))
-            GameTooltip:AddLine("Searches the gear, the weapons and the bags again. Never more than the gold you carry.", 1, 1, 1, true)
+            GameTooltip:AddLine("Searches the gear, the weapons and the bags again; also the limit of the armor kits. Never more than the gold you carry.", 1, 1, 1, true)
             GameTooltip:Show()
         end)
         btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -150,6 +152,19 @@ local function build(panel)
     end
     ui.more = b._fs(ui, "GameFontDisableSmall")
     ui.missing = b._fs(ui, "GameFontDisableSmall"); ui.missing:SetWidth(348)
+    ui.kTitle = b._fs(ui, "GameFontNormal", 0.95, 0.82, 0.48); ui.kTitle:SetText("Armor kit")
+    ui.kNote = b._fs(ui, "GameFontDisableSmall"); ui.kNote:SetWidth(348)
+    ui.kRow = b._makeRow(ui, 38)
+    ui.kRow:SetScript("OnClick", function(self, button)
+        if not self.kit then return end
+        if button == "RightButton" then B().Never(self.kit.id) else B().BuyKit(self.kit) end
+    end)
+    ui.kRow:SetScript("OnEnter", function(self)
+        if not (GameTooltip and self.kit) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetHyperlink("item:" .. self.kit.id)
+        GameTooltip:AddLine("Left click: buy the kits still missing - right click: never suggest it", 0.7, 0.7, 0.7, true)
+        GameTooltip:Show()
+    end)
     ui.gTitle = b._fs(ui, "GameFontNormal", 0.95, 0.82, 0.48); ui.gTitle:SetText("Bags")
     ui.gNote = b._fs(ui, "GameFontDisableSmall")
     ui.gRows = {}
@@ -165,6 +180,52 @@ local function build(panel)
         ui.gRows[i] = r
     end
     ui.hint = b._fs(ui, "GameFontDisableSmall"); ui.hint:SetWidth(348)
+end
+
+-- the text under the kit row: the slots it goes on, "instead of" the weaker kit there
+function U.KitSub(k)
+    local b = B()
+    local parts = {}
+    for _, x in ipairs(k.targets or {}) do
+        local s = b.KIT_SLOT_LABEL[x.slot] or "?"
+        if x.old then
+            local n = info(x.old)
+            s = s .. " (instead of " .. (n or ("kit " .. x.old)) .. ")"
+        end
+        parts[#parts + 1] = s
+    end
+    return "for " .. table.concat(parts, ", ")
+end
+-- the armor kit section (fix 858); returns the new y
+local function renderKits(y)
+    local b = B()
+    local k = b.Kit()
+    ui.kTitle:ClearAllPoints(); ui.kTitle:SetPoint("TOPLEFT", 16, -(y + 4))
+    y = y + 24
+    local r = ui.kRow
+    r.kit = k.id and k or false
+    if k.id then r:Show() else r:Hide() end
+    local text
+    if k.id then
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT", 16, -y)
+        local name, _, quality, _, _, _, _, _, _, icon = info(k.id)
+        r.icon:SetTexture(icon or select(5, instant(k.id)))
+        r.name:SetText(name or ("item " .. k.id)); r.name:SetTextColor(b._qColor(quality))
+        r.sub:SetText(U.KitSub(k))
+        r.top:SetText(k.need > 0 and ("|cff40e060" .. k.need .. " to buy|r") or ("|cff40e060" .. #k.targets .. " in the bags|r"))
+        local buying = b._buying()
+        r.bottom:SetText((buying and buying.row == k.row) and "Buying..." or money0(b.PriceOf(k.id) or 0) .. " each")
+        y = y + 40
+    elseif k.waiting then text = "Checking the prices of the armor kits..."
+    elseif k.full then text = "Every slot has an equal or better kit or an enchantment"
+    else
+        local lim = b.Limit()
+        text = lim > 0 and ("No armor kit on sale for up to " .. money(lim) .. " each") or "No armor kit on sale right now"
+    end
+    ui.kNote:ClearAllPoints(); ui.kNote:SetPoint("TOPLEFT", 16, -y)
+    ui.kNote:SetText(text or "")
+    if text then y = y + 18 end
+    return y
 end
 
 -- the bag section (decision 265, moved here by decision 637); returns the new y
@@ -268,6 +329,7 @@ function U.Render(panel, top)
         ui.missing:SetText("No upgrade: " .. table.concat(miss, ", ")); ui.missing:Show()
         y = y + (ui.missing.GetStringHeight and ui.missing:GetStringHeight() or 14) + 4
     else ui.missing:Hide() end
+    y = renderKits(y)
     y = renderBags(y)
     ui.hint:ClearAllPoints(); ui.hint:SetPoint("TOPLEFT", 16, -(y + 4))
     ui.hint:SetText("Left click: look at the offer, click again: buy - right click: never suggest it")
