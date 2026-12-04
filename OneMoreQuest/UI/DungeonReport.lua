@@ -466,10 +466,19 @@ function U.IndexOf(rep, list)
     end
     return nil
 end
+-- decision 861: the arrows page through the runs the Report Check shows (this character or all); a run outside that
+-- filter pages through all runs
+local function pageList(rep)
+    if not OMQ.DungeonReport then return {}, nil end
+    local list = U.Filtered()
+    local i = U.IndexOf(rep, list)
+    if i then return list, i end
+    list = OMQ.DungeonReport.List()
+    return list, U.IndexOf(rep, list)
+end
 function U.Arrows(rep)
     if not (f and f.arrows) then return end
-    local list = OMQ.DungeonReport and OMQ.DungeonReport.List() or {}
-    local i = U.IndexOf(rep, list)
+    local list, i = pageList(rep)
     f.at = i
     for _, b in pairs(f.arrows) do
         if i then
@@ -482,8 +491,7 @@ end
 -- step +1: one older report, -1: one newer (never in combat)
 function U.Page(step)
     if not (f and f.rep) then return false end
-    local list = OMQ.DungeonReport.List()
-    local i = U.IndexOf(f.rep, list)
+    local list, i = pageList(f.rep)
     local x = i and list[i + step]
     if not x then return false end
     return U.Show(U.Archived(x))
@@ -515,7 +523,9 @@ OMQ:On("DUNGEON_REPORT", function(rep)
 end)
 
 ----------------------------------------------------------------------
--- The archive (decision 835): /omq reports lists every saved run of all my characters, newest first; a click shows it
+-- The archive (decision 835): /omq reports lists every saved run of all my characters, newest first; a click shows it.
+-- Decision 861: by default only the runs of the character logged in now; the switch top left shows all characters
+-- (remembered account-wide in OMQDB.dreport.listAll).
 ----------------------------------------------------------------------
 U.PAGE = 15
 local L
@@ -568,6 +578,22 @@ local function buildList()
     L.empty = font(L:CreateFontString(nil, "OVERLAY", "GameFontDisable"), BODY_FONT, 13, "")
     L.empty:SetPoint("CENTER")
     L.empty:SetText("No dungeon run saved yet")
+    -- decision 861: switch top left, this character <-> all characters
+    L.all = CreateFrame("CheckButton", "OneMoreQuestDungeonReportsAll", L, "UICheckButtonTemplate")
+    L.all:SetSize(24, 24)
+    L.all:SetPoint("TOPLEFT", L, "TOPLEFT", 10, -10)
+    L.allText = font(L.all:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), BODY_FONT, 12, "")
+    L.allText:SetPoint("LEFT", L.all, "RIGHT", 2, 0)
+    L.allText:SetText("All characters")
+    L.all:SetScript("OnClick", function() U.SetListAll(not U.ListAll()) end)
+    L.all:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("All characters")
+        GameTooltip:AddLine(U.ListAll() and "On: runs of all your characters" or "Off: only the runs of this character", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    L.all:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     local COLS = { { 12, 120 }, { 136, 100 }, { 240, 250 }, { 494, 90 }, { 588, 100 } }
     L.rows = {}
     for i = 1, U.PAGE do
@@ -599,10 +625,37 @@ local function buildList()
     return L
 end
 
+-- decision 861: which runs the list shows (false = only this character, the default)
+function U.ListAll()
+    return (OMQDB and type(OMQDB.dreport) == "table" and OMQDB.dreport.listAll) and true or false
+end
+function U.SetListAll(on)
+    local s = OMQ.DungeonReport.Saved()
+    if s then s.listAll = on and true or nil end
+    if U.ListShown() then U.List(1) end
+end
+-- a run belongs to this character when its GUID matches (old runs without GUID: by name)
+function U.Mine(rep)
+    local g = UnitGUID and UnitGUID("player")
+    local okG = type(g) == "string" and not (issecretvalue and issecretvalue(g))
+    if rep.me and okG then return rep.me == g end
+    local n = UnitName and UnitName("player")
+    return rep.who ~= nil and rep.who == n
+end
+function U.Filtered()
+    local all = OMQ.DungeonReport.List()
+    if U.ListAll() then return all end
+    local out = {}
+    for _, rep in ipairs(all) do if U.Mine(rep) then out[#out + 1] = rep end end
+    return out
+end
+
 -- show page n of the archive (1 = newest)
 function U.List(n)
     buildList()
-    local list = OMQ.DungeonReport.List()
+    local all = U.ListAll()
+    if L.all.SetChecked then L.all:SetChecked(all) end
+    local list = U.Filtered()
     local pages = math.max(1, math.ceil(#list / U.PAGE))
     n = math.max(1, math.min(pages, tonumber(n) or 1))
     L.page = n
@@ -615,6 +668,7 @@ function U.List(n)
             b:Show()
         else b:Hide() end
     end
+    L.empty:SetText(all and "No dungeon run saved yet" or "No dungeon run of this character yet - tick All characters")
     L.empty:SetShown(#list == 0)
     L.pageText:SetText(#list > 0 and string.format("%d runs  -  page %d/%d", #list, n, pages) or "")
     if L.prev.SetEnabled then L.prev:SetEnabled(n > 1); L.next:SetEnabled(n < pages) end
@@ -629,4 +683,4 @@ function U.ToggleList()
     return true
 end
 
-OMQ:RegisterCommand("reports", function() U.List(1) end, "Report Check: every saved dungeon run of all your characters, a click shows it (also in the check bar)")
+OMQ:RegisterCommand("reports", function() U.List(1) end, "Report Check: the saved dungeon runs of this character (switch top left: all characters), a click shows one (also in the check bar)")
