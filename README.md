@@ -77,6 +77,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - **PvP numbers on enemy nameplates:** how often you or your group killed him, how often he killed you, how often he killed the other dads.
 - **Shadow Word: Death kill glow** (priests) and **Overpower mark** on the mob that dodged (warriors).
 - Weapon set button that swaps between your two weapon sets, also in a fight; the bag key also opens the reagent bag.
+- **Trinket bar:** the trinkets in your bags as icons, one click puts one on; in a fight it shows your two worn trinkets and a click uses them.
 
 ### Crafting
 - **Crafting profit** in the profession window, the cheapest skill-up recipe by cost and by profit, and every recipe's skill-up chance.
