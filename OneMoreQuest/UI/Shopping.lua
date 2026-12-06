@@ -13,7 +13,8 @@
 -- another character says "for <Name>", what was bought counts for everyone. The dad deletes a list with the X next to
 -- it any time; a list with everything bought - the vendor items too, bought here - goes away by itself. Making the list of the same place again replaces it. The second place (decision 650): the button next
 -- to "Ask the group" in the profession window adds the mats of the selected recipe to that recipe's own list
--- ("Craft: <name> xN"), 1 craft per click, 5 with Shift; every click adds to what is there.
+-- ("Craft: <name> xN"), 1 craft per click, 5 with Shift; every click adds to what is there. The third place
+-- (decision 868): the bag button in the History Check puts the shown item on the list "Historie" (S.AddItem).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -169,6 +170,46 @@ function S.AddCrafts(key, name, items, crafts)
     rawStore().sel[me()] = idOf(l)
     if AH() and AH().open then AH().Refresh(); AH().Pump() end
     return l
+end
+-- one item more or less on one of this character's lists (decision 868, the History Check's bag button): delta
+-- pieces are added (negative = taken off); the list is made when missing. An item that drops to 0 leaves the list,
+-- an empty list goes away. plan = the price per piece now (kept when nil). What was bought stays.
+-- Returns the list (nil when it went away) and how many of the item are on it now.
+function S.AddItem(key, title, itemID, delta, plan)
+    delta = math.floor(tonumber(delta) or 0)
+    if not itemID or delta == 0 then return S.Find(key), 0 end
+    local l = S.Find(key)
+    if not l then
+        if delta < 0 then return nil, 0 end
+        l = S.Add({ key = key, title = title, source = "item", items = {} })
+    end
+    l.title = title or l.title
+    local it, at
+    for i, x in ipairs(l.items) do if x.itemID == itemID then it, at = x, i end end
+    if not it then
+        if delta < 0 then return l, 0 end
+        it = { itemID = itemID, n = 0, bought = 0 }
+        l.items[#l.items + 1] = it
+        at = #l.items
+    end
+    it.n = math.max(0, it.n + delta)
+    if plan and plan > 0 then it.plan = plan end
+    local n = it.n
+    if n <= 0 then
+        table.remove(l.items, at)
+        if #l.items == 0 then S.Delete(l); return nil, 0 end
+    else
+        it.bought = math.min(it.bought or 0, n)
+    end
+    rawStore().sel[me()] = idOf(l)
+    if AH() and AH().open then AH().Refresh(); AH().Pump() end
+    return l, n
+end
+-- how many of an item are on one of this character's lists
+function S.ItemCount(key, itemID)
+    local l = S.Find(key)
+    for _, x in ipairs(l and l.items or {}) do if x.itemID == itemID then return x.n, x.bought or 0 end end
+    return 0, 0
 end
 -- k = list id or this character's key; also a list of another character (the X in the tab)
 function S.Delete(k)

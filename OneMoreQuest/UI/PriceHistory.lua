@@ -12,6 +12,10 @@
 -- Search history (decision 844): a small clock icon right of the search box (it replaced the hint text) opens
 -- the last 10 items looked at (picked from the search or opened with Alt + click), newest first; a click jumps to
 -- that item. Kept for all characters in OMQDB.priceHistRecent (item ids).
+-- Shopping list (decision 868): a bag icon right of the item name puts the item on the shopping list "Historie"
+-- (one list per character, UI/Shopping.lua S.AddItem): left click +1, Shift + left click +1 stack; right click -1,
+-- Shift + right click -1 stack; at 0 the item leaves the list. The plan price is the scan price of the click. The
+-- tooltip says how many are on the list, a short green note under the icon answers each click (no chat line).
 -- Storage: OMQDB.priceHist[realm][itemID] = "day:avg:n:qty,..." (base 36, days ascending), compact because a scan
 -- holds about 14,000 items. The neutral auction houses are never scanned, so they never enter the history.
 local ADDON, OMQ = ...
@@ -28,6 +32,9 @@ H.MAX_HITS = 10
 H.MIN_CHARS = 2
 H.MAX_RECENT = 10          -- items in the search history
 H.NAME_BATCH = 150          -- item names asked from the game per second while the window is open
+H.SHOP_KEY = "hist"         -- the shopping list of the History Check (decision 868)
+H.SHOP_TITLE = "Historie"
+H.NOTE_SECS = 3
 
 local GOLD = { 0.89, 0.71, 0.29 }
 local function isSecret(v) return issecretvalue and issecretvalue(v) or false end
@@ -313,7 +320,7 @@ end
 ----------------------------------------------------------------------
 local W, GH = 560, 230                 -- window width, graph height
 local GX, GW = 60, W - 80              -- graph left and width
-local win, box, hitRows, graph, sub, head, info, emptyFs, recentBtn
+local win, box, hitRows, graph, sub, head, info, emptyFs, recentBtn, shopBtn, shopNote
 local selected, hits, recentMode = nil, {}, false
 local pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {} }
 H._view = {}
@@ -456,6 +463,76 @@ function H.RenderHits()
     if hitRows.bg then if #hits > 0 then hitRows.bg:Show() else hitRows.bg:Hide() end end
 end
 
+----------------------------------------------------------------------
+-- Shopping list "Historie" (decision 868)
+----------------------------------------------------------------------
+-- pieces in one stack of an item (1 when the game does not know it yet)
+function H.StackSize(id)
+    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not (get and id) then return 1 end
+    local ok, _, _, _, _, _, _, _, stack = pcall(get, id)
+    stack = ok and tonumber(stack) or nil
+    if not stack or isSecret(stack) or stack < 1 then return 1 end
+    return math.floor(stack)
+end
+-- the price per piece for the list: the newest scan price, else the newest day of the history
+function H.PlanPrice(id)
+    local P = OMQ.Prices
+    local p = P and P.Auction and P.Auction(id)
+    if type(p) == "number" and not isSecret(p) and p > 0 then return p end
+    local l = H.List(id)
+    local last = l[#l]
+    return last and last[2] and last[2] > 0 and last[2] or nil
+end
+function H.ShopCount(id)
+    local S = OMQ.Shopping
+    if not (S and S.ItemCount and id) then return 0 end
+    return (S.ItemCount(H.SHOP_KEY, id))
+end
+-- a click on the bag icon: left = more, right = fewer; Shift = a whole stack. Returns the delta and the new count.
+function H.ShopClick(button, shift, id)
+    id = id or selected
+    local S = OMQ.Shopping
+    if not (id and S and S.AddItem) then return nil end
+    local step = shift and H.StackSize(id) or 1
+    local delta = (button == "RightButton") and -step or step
+    local before = H.ShopCount(id)
+    if delta < 0 and before <= 0 then H.ShopNote("Not on the list \"" .. H.SHOP_TITLE .. "\".", true); return 0, 0 end
+    local _, n = S.AddItem(H.SHOP_KEY, H.SHOP_TITLE, id, delta, H.PlanPrice(id))
+    n = n or 0
+    local text
+    if n <= 0 then text = "Taken off the list \"" .. H.SHOP_TITLE .. "\"."
+    else text = string.format("%s%d (%d on the list)", (n - before) >= 0 and "+" or "", n - before, n) end
+    H.ShopNote(text, n - before < 0)
+    if shopBtn and shopBtn.IsMouseOver and shopBtn:IsMouseOver() then H.ShopTip(shopBtn) end
+    return n - before, n
+end
+-- the short note under the bag icon
+local noteToken = 0
+function H.ShopNote(text, minus)
+    H._note = text
+    if not shopNote then return end
+    shopNote:SetText(text or "")
+    if minus then shopNote:SetTextColor(1, 0.82, 0.3) else shopNote:SetTextColor(0.25, 1, 0.25) end
+    shopNote:Show()
+    noteToken = noteToken + 1
+    local mine = noteToken
+    if C_Timer and C_Timer.After then
+        C_Timer.After(H.NOTE_SECS, function() if mine == noteToken and shopNote then shopNote:Hide(); H._note = nil end end)
+    end
+end
+function H.ShopTip(self)
+    if not (GameTooltip and selected) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Shopping list \"" .. H.SHOP_TITLE .. "\"")
+    local n = H.ShopCount(selected)
+    GameTooltip:AddLine(n > 0 and string.format("On the list: %d", n) or "Not on the list yet.", 1, 1, 1)
+    local stack = H.StackSize(selected)
+    GameTooltip:AddLine(string.format("Left click: +1   Shift: +%d (a stack)", stack), 0.62, 0.62, 0.62)
+    GameTooltip:AddLine(string.format("Right click: -1   Shift: -%d", stack), 0.62, 0.62, 0.62)
+    GameTooltip:Show()
+end
+
 local function build()
     win = CreateFrame("Frame", "OneMoreQuestHistoryWindow", UIParent)
     win:SetSize(W, 150 + GH)
@@ -504,7 +581,26 @@ local function build()
 
     head = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     head:SetPoint("TOPLEFT", 14, -70)
-    head:SetWidth(W - 28); head:SetJustifyH("LEFT")
+    head:SetWidth(W - 220); head:SetJustifyH("LEFT")
+    -- the bag icon right of the item name (decision 868)
+    shopBtn = CreateFrame("Button", "OneMoreQuestHistoryShop", win)
+    shopBtn:SetSize(22, 22)
+    shopBtn:SetPoint("TOPRIGHT", win, "TOPRIGHT", -16, -66)
+    shopBtn.icon = shopBtn:CreateTexture(nil, "ARTWORK")
+    shopBtn.icon:SetAllPoints()
+    shopBtn.icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_10")
+    shopBtn.hl = shopBtn:CreateTexture(nil, "HIGHLIGHT")
+    shopBtn.hl:SetAllPoints(); shopBtn.hl:SetColorTexture(1, 1, 1, 0.2)
+    if shopBtn.RegisterForClicks then shopBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    shopBtn:SetScript("OnClick", function(self, btn) H.ShopClick(btn, IsShiftKeyDown and IsShiftKeyDown()) end)
+    shopBtn:SetScript("OnEnter", H.ShopTip)
+    shopBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    shopBtn:Hide()
+    H._shopBtn = shopBtn
+    shopNote = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    shopNote:SetPoint("RIGHT", shopBtn, "LEFT", -6, 0)
+    shopNote:SetJustifyH("RIGHT")
+    shopNote:Hide()
     info = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     info:SetPoint("TOPLEFT", 14, -88)
     info:SetWidth(W - 28); info:SetJustifyH("LEFT")
@@ -573,6 +669,7 @@ function H.Render()
     v.sub = string.format("%d items with a history - last scan %s - the price of a day is the average of all its scans",
         n, at and date("%d.%m. %H:%M", at) or "none yet")
     sub:SetText(v.sub)
+    if shopBtn then if selected then shopBtn:Show() else shopBtn:Hide() end end
     if not selected then
         head:SetText(""); info:SetText("")
         v.empty = n == 0 and "No history yet - it starts with the next auction scan." or "Pick an item above."
@@ -695,6 +792,7 @@ function H:Close() if win then win:Hide() end end
 -- tests only: forget the built window so the next Open builds it again
 function H._Reset()
     win, box, hitRows, graph, recentBtn, recentMode = nil, nil, nil, nil, nil, false
+    shopBtn, shopNote = nil, nil
     pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {} }
     H._pool = pool
 end
