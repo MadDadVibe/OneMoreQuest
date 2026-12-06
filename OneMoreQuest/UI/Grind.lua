@@ -297,6 +297,7 @@ function UI.GoldLines(s)
         local ok, name = pcall(info or function() end, it.id)
         out[#out + 1] = string.format("%s: %s per kill", (ok and name) or ("Item " .. it.id), UI.Money(it.w))
     end
+    if s.lootKills and OMQ.Grind and OMQ.Grind.LootSource then out[#out + 1] = OMQ.Grind.LootSource(s.lootMeasured, s.lootKills) end
     out[#out + 1] = "Auction prices from your scan, else the vendor price."
     return out
 end

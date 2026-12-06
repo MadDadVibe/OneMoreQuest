@@ -584,10 +584,10 @@ end
 local kv, kvAt = {}, 0
 function G.KillValue(npc)
     local d = OMQ.GrindLoot and OMQ.GrindLoot[npc]
-    if not d then return 0, {}, 0 end
+    if not d then return 0, {}, 0, 0 end
     if now() - kvAt > 60 then kv, kvAt = {}, now() end
     local c = kv[npc]
-    if c then return c[1], c[2], c[3] end
+    if c then return c[1], c[2], c[3], c[4] end
     local sum, items = d[1] or 0, {}
     local list = d[3] or {}
     for i = 1, #list, 3 do
@@ -595,8 +595,15 @@ function G.KillValue(npc)
         if w > 0 then sum = sum + w; items[#items + 1] = { id = list[i], w = w, e = list[i + 1] } end
     end
     table.sort(items, function(p, q) if p.w ~= q.w then return p.w > q.w end return p.id < q.id end)
-    kv[npc] = { sum, items, d[1] or 0 }
-    return sum, items, d[1] or 0
+    kv[npc] = { sum, items, d[1] or 0, d[6] or 0 }
+    return sum, items, d[1] or 0, d[6] or 0
+end
+-- the loot line of a tooltip (decision 866): measured in Forever or estimated, and from how many kills
+function G.LootSource(measured, kills)
+    kills = kills or 0
+    if measured then return string.format("Loot measured in Forever (%d kills).", kills) end
+    if kills > 0 then return string.format("Loot estimated: %d kills in Forever + classic drop chances.", kills) end
+    return "Loot estimated from classic drop chances (no kills counted in Forever yet)."
 end
 function G.ForgetValues() kv = {}; if G.MobSpotReset then G.MobSpotReset() end end
 
@@ -611,13 +618,18 @@ function G.Pace()
     return math.floor(list[math.floor((#list + 1) / 2)])
 end
 
--- a spot's worth: copper per kill (the mobs weighted by how many there are), its best drops, copper per hour
+-- a spot's worth: copper per kill (the mobs weighted by how many there are), its best drops, copper per hour;
+-- s.lootKills / s.lootMeasured: the kills counted in Forever behind its mobs, all of them measured (decision 866)
 function G.SpotGold(s, pace)
     local total, n, coin, drops = 0, 0, 0, {}
     local mobs = s.mobs or {}
+    s.lootKills, s.lootMeasured = 0, true
     for i = 1, #mobs, 2 do
         local c = mobs[i + 1] or 1
-        local v, items, cp = G.KillValue(mobs[i])
+        local v, items, cp, k = G.KillValue(mobs[i])
+        local d = OMQ.GrindLoot and OMQ.GrindLoot[mobs[i]]
+        s.lootKills = s.lootKills + (k or 0)
+        if not (d and d[2] == 1) then s.lootMeasured = false end
         total = total + v * c; coin = coin + (cp or 0) * c; n = n + c
         for _, it in ipairs(items) do drops[it.id] = (drops[it.id] or 0) + it.w * c end
     end
@@ -661,13 +673,14 @@ function G.GoldMobs(global, level)
     for npc, d in pairs(OMQ.GrindLoot or {}) do
         local lo, hi = d[4] or 0, d[5] or d[4] or 0
         if global or (hi <= level + G.ABOVE and lo >= level - G.GOLD_BELOW) then
-            local per, items, coin = G.KillValue(npc)
+            local per, items, coin, kills = G.KillValue(npc)
             local spot = G.MobSpot(npc)
             if per > 0 and spot then
                 local top = {}
                 for i = 1, math.min(#items, G.GOLD_TOP) do top[i] = items[i] end
                 out[#out + 1] = { npc = npc, name = G.MobName(npc), lo = lo, hi = hi, zone = spot.zone, zoneName = G.ZoneName(spot.zone),
-                                  spot = spot, per = per, gph = per * G.PACE, coin = coin, top = top, measured = d[2] == 1 }
+                                  spot = spot, per = per, gph = per * G.PACE, coin = coin, top = top, measured = d[2] == 1,
+                                  kills = kills or 0 }
             end
         end
     end

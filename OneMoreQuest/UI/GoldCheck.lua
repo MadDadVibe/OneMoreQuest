@@ -170,7 +170,7 @@ function GC.TipLines(e)
         local ok, name = pcall(info or function() end, it.id)
         out[#out + 1] = string.format("%s: %s per kill", (ok and name) or ("Item " .. it.id), money(it.w))
     end
-    out[#out + 1] = e.measured and "Loot measured in Forever." or "Loot from drop chances (estimated)."
+    out[#out + 1] = G().LootSource(e.measured, e.kills)
     out[#out + 1] = "Auction prices from your scan, else the vendor price. No leather."
     return out
 end
