@@ -8,7 +8,7 @@
 -- In a classic dungeon the world map (M) shows the layout of the dungeon instead of the continent: own layer over the
 -- map's scroll container (no Blizzard pin, no data provider), the dungeon name and the sub zone on top, < > for the
 -- layers (the good ones; before the check all layers 0-8), "Normal map" hides it for this visit, a small
--- "Dungeon map" button brings it back. No player point: the game gives no position in instances.
+-- "Dungeon map" button brings it back (both buttons bottom middle). No player point: the game gives no position in instances.
 -- New Forever dungeons have no art: five of them get a picture from Forever Dungeon Atlas (D.IMAGES, decision 834,
 -- credited on the map), the others say "No map for this dungeon". Option options.dungeonMap (default on).
 -- Fix 859: the old art only uses 1002 x 668 of its 1024 x 768 tiles (like the old world map), so the map shows just that
@@ -275,17 +275,18 @@ local function build()
         return b
     end
     f.normal = button("Normal map", 100, function() D.Off() end)
-    f.normal:SetPoint("TOPRIGHT", -8, -8)
-    f.nextb = button(">", 30, function() D.Step(1) end)
-    f.nextb:SetPoint("RIGHT", f.normal, "LEFT", -6, 0)
+    -- bottom middle of the map: at the top right the world map's own buttons covered it (fix 864)
+    f.normal:SetPoint("BOTTOM", f, "BOTTOM", 0, 12)
     f.prevb = button("<", 30, function() D.Step(-1) end)
-    f.prevb:SetPoint("RIGHT", f.nextb, "LEFT", -4, 0)
+    f.prevb:SetPoint("RIGHT", f.normal, "LEFT", -6, 0)
+    f.nextb = button(">", 30, function() D.Step(1) end)
+    f.nextb:SetPoint("LEFT", f.normal, "RIGHT", 6, 0)
     f:SetScript("OnSizeChanged", function() if f:IsShown() then D.Refresh() end end)
     f:Hide()
     over = f
     back = CreateFrame("Button", "OneMoreQuestDungeonMapBack", sc, "UIPanelButtonTemplate")
     back:SetSize(110, 22); back:SetText("Dungeon map")
-    back:SetPoint("TOPRIGHT", sc, "TOPRIGHT", -8, -40)
+    back:SetPoint("BOTTOM", sc, "BOTTOM", 0, 12)
     back:SetFrameLevel((sc:GetFrameLevel() or 1) + 50)
     back:SetScript("OnClick", function() D.Back() end)
     back:Hide()
