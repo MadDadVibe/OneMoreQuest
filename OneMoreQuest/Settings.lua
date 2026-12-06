@@ -211,7 +211,7 @@ local function classItems()
           set = function(v) OMQ.db.options.weaponOneButton = v and true or false; if OMQ.WeaponSets then OMQ.WeaponSets.Apply() end end },
         -- decision 863: trinket bar above the weapon set button (every class)
         { type = "check", label = "Trinket bar",
-          tip = "Out of a fight: icons of the trinkets in your bags that you can wear (not the two you wear); a left click puts one into the first trinket slot. In a fight: your two worn trinkets, a left click uses one (grey = no use effect). Movable in move mode. /omq trinket shows the state.",
+          tip = "Out of a fight: icons of the trinkets in your bags that you can wear (not the two you wear); a left click puts one into the first trinket slot, a right click into the second. In a fight: your two worn trinkets, a left click uses one (grey = no use effect). Movable in move mode. /omq trinket shows the state.",
           get = function() return OMQ.db.options.trinketBar ~= false end,
           set = function(v) OMQ.db.options.trinketBar = v and true or false; if OMQ.Trinkets then OMQ.Trinkets.Apply() end end },
     })

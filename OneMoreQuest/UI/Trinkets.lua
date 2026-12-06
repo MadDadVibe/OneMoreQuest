@@ -1,7 +1,7 @@
 -- One More Quest: trinket bar (decision 863, MadDadVibe)
 -- Out of a fight: a small row of icons with the trinkets in the bags that I can wear (the two worn ones are not
--- shown, the same trinket only once). A left click puts that trinket into the first trinket slot (13); the one worn
--- there goes into the bags and shows up in the row. The bar is there as soon as one such trinket is in the bags.
+-- shown, the same trinket only once). A left click puts that trinket into the first trinket slot (13), a right click
+-- into the second one (14, fix 865, MadDadVibe); the one worn there goes into the bags and shows up in the row. The bar is there as soon as one such trinket is in the bags.
 -- In a fight the game allows no trinket change: the bag row hides and the bar shows the two worn trinkets instead,
 -- always (MadDadVibe's choice). A left click on one of them uses it ("/use 13" / "/use 14"), so an on-use effect
 -- can be fired; a trinket without one is grey.
@@ -108,12 +108,12 @@ function T.BagTrinkets()
     return out
 end
 
--- left click on a bag icon: into the first trinket slot (never in a fight, the game forbids it)
-function T.Equip(id)
+-- a bag icon: left click into the first trinket slot, right click into the second (fix 865); never in a fight
+function T.Equip(id, slot)
     if not id or combat() then return false end
     local f = EquipItemByName or (C_Item and C_Item.EquipItemByName)
     if not f then return false end
-    f(id, T.SLOT1)
+    f(id, (slot == T.SLOT2) and T.SLOT2 or T.SLOT1)
     return true
 end
 
@@ -186,6 +186,7 @@ local function bagTooltip(b)
     if GameTooltip.SetBagItem then GameTooltip:SetBagItem(b.entry.bag, b.entry.slot) end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine("Left click: put on (first trinket slot)", 0.7, 0.85, 1)
+    GameTooltip:AddLine("Right click: put on (second trinket slot)", 0.7, 0.85, 1)
     GameTooltip:Show()
 end
 
@@ -216,11 +217,11 @@ local function bagButton(i)
     local b = CreateFrame("Button", "OneMoreQuestTrinketBag" .. i, bagHolder)
     skin(b)
     b:SetPoint("BOTTOMLEFT", bagHolder, "BOTTOMLEFT", (i - 1) * (T.SIZE + T.GAP), 0)
-    b:RegisterForClicks("LeftButtonUp")
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b:SetScript("OnEnter", bagTooltip)
-    b:SetScript("OnClick", function(self)
+    b:SetScript("OnClick", function(self, button)
         if moveMode or not self.entry then return end
-        T.Equip(self.entry.id)
+        T.Equip(self.entry.id, (button == "RightButton") and T.SLOT2 or T.SLOT1)
     end)
     dragOn(b)
     b:Hide()
