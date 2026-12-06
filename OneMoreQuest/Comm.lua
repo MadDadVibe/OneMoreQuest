@@ -109,14 +109,25 @@ end
 
 local function flush()
     if #queue.normal == 0 and #queue.bulk == 0 then return end
-    local channel = OMQ:GetChannel()
-    if not channel or channel == "SIM" then queue.normal, queue.bulk = {}, {}; OMQ._sendQueue = queue; return end
+    local base = OMQ:GetChannel()
+    if base == "SIM" then queue.normal, queue.bulk = {}, {}; OMQ._sendQueue = queue; return end
+    if not base then
+        -- out of the group: everything but the raid messages of the report is gone (as before decision 867)
+        for _, k in ipairs({ "normal", "bulk" }) do
+            local keep = {}
+            for _, item in ipairs(queue[k]) do if item.ch then keep[#keep + 1] = item end end
+            queue[k] = keep
+        end
+        if #queue.normal == 0 and #queue.bulk == 0 then return end
+    end
     refill()
     while tokens >= 1 do
         local lane = (#queue.normal > 0) and queue.normal or ((#queue.bulk > 0) and queue.bulk or nil)
         if not lane then break end
         local item = lane[1]
-        local r = rawSend(item.text, channel)
+        -- a message for the raid (decision 867) keeps its own channel; the others go where the group is now
+        local channel = item.ch and OMQ:RaidChannel() or base
+        local r = channel and rawSend(item.text, channel) or "nowhere"
         if r == "retry" then
             item.tries = (item.tries or 0) + 1
             if item.tries > 20 then table.remove(lane, 1); CS.drop = CS.drop + 1 end
@@ -124,14 +135,14 @@ local function flush()
             break
         end
         table.remove(lane, 1)
-        tokens = tokens - 1
+        if r == "nowhere" then CS.drop = CS.drop + 1 else tokens = tokens - 1 end
     end
 end
 OMQ._flush = flush
 
 -- messages that only need their newest copy: a waiting older one is replaced (decision 217)
 local LATEST_ONLY = { H = true, P = true, S = true, S2 = true, Q = true, L = true, L2 = true, TI = true }
-local function enqueue(text, bulk, msgType)
+local function enqueue(text, bulk, msgType, raid)
     local lane = bulk and queue.bulk or queue.normal
     if msgType and LATEST_ONLY[msgType] then
         for _, item in ipairs(lane) do
@@ -142,12 +153,16 @@ local function enqueue(text, bulk, msgType)
         table.remove(#queue.bulk > 0 and queue.bulk or queue.normal, 1)
         CS.drop = CS.drop + 1
     end
-    lane[#lane + 1] = { text = text, msgType = msgType }
+    lane[#lane + 1] = { text = text, msgType = msgType, ch = raid or nil }
 end
 
 local function send(self, bulk, msgType, ...)
     local channel = self:GetChannel()
     if not channel then return false end
+    return self:_SendOn(channel, bulk, msgType, false, ...)
+end
+
+function OMQ:_SendOn(channel, bulk, msgType, raid, ...)
     local text, err = OMQ.Encode(msgType, OMQ.protocol, ...)
     if not text then self:Error("send " .. msgType, err); return false end
     if channel == "SIM" then OMQ.Sim:Outgoing(text); return true end
@@ -160,11 +175,25 @@ local function send(self, bulk, msgType, ...)
         if r == "drop" then return false end
         tokens = 0
     end
-    enqueue(text, bulk, msgType)
+    enqueue(text, bulk, msgType, raid)
     return true
 end
 
 function OMQ:Send(msgType, ...) return send(self, false, msgType, ...) end
+-- decision 867: in a raid OMQ stays silent (decision 37), only the dungeon report talks: over the raid (or the
+-- instance group of a raid), else over the party like every other message
+function OMQ:RaidChannel()
+    if OMQ.Sim and OMQ.Sim.active then return "SIM" end
+    if not (IsInRaid and IsInRaid()) then return nil end
+    if IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then return "INSTANCE_CHAT" end
+    return "RAID"
+end
+function OMQ:ReportChannel() return self:RaidChannel() or self:GetChannel() end
+function OMQ:SendReport(msgType, ...)
+    local raid = self:RaidChannel()
+    if raid and raid ~= "SIM" then return self:_SendOn(raid, false, msgType, true, ...) end
+    return send(self, false, msgType, ...)
+end
 -- for big, not urgent data (the gear): waits behind everything else
 function OMQ:SendBulk(msgType, ...) return send(self, true, msgType, ...) end
 function OMQ:QueueLength() return #queue.normal + #queue.bulk end

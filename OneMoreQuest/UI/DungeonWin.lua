@@ -347,7 +347,10 @@ function U.Current()
     end
     local w = W()
     if not (w and w.On()) then return nil end
-    return w.Inside()
+    local v = w.Inside()
+    -- decision 867: raids have a visit for the dungeon report, but no dungeon window
+    if v and v.raid then return nil end
+    return v
 end
 
 function U.SetMin(on)

@@ -18,6 +18,7 @@ OMQ.DungeonReportUI = U
 U.HINT = "Click or Escape to close  -  the button below hides it  -  /omq report shows it again"
 local TITLE_FONT, BODY_FONT = "Fonts\\MORPHEUS.TTF", "Fonts\\FRIZQT__.TTF"
 local MAX_COLS = 5
+local TB                -- the raid table (decision 867)
 local COL_W, GAP = 300, 16
 
 local function font(fs, file, size, flags)
@@ -121,10 +122,11 @@ function U.Header(rep)
     elseif rep.down == 1 then boss = "1 Boss down"
     else boss = (rep.down or 0) .. " Bosses down" end
     local deaths
-    if (rep.deaths or 0) == 0 then deaths = "Flawless Dungeon Run"
-    elseif rep.deaths == 1 then deaths = "1 Death in the Dungeon"
-    else deaths = rep.deaths .. " Deaths in the Dungeon" end
-    local name = rep.nm or "Dungeon"
+    local where = rep.raid and "Raid" or "Dungeon"
+    if (rep.deaths or 0) == 0 then deaths = rep.raid and "Flawless Raid" or "Flawless Dungeon Run"
+    elseif rep.deaths == 1 then deaths = "1 Death in the " .. where
+    else deaths = rep.deaths .. " Deaths in the " .. where end
+    local name = rep.nm or (rep.raid and "Raid") or "Dungeon"
     if rep.dur then name = name .. " (" .. U.Clock(rep.dur) .. ")" end
     return name, boss, deaths, (rep.deaths or 0) == 0
 end
@@ -285,7 +287,31 @@ local function build()
     return f
 end
 
-local function fill(c, p, w, h, rep)
+-- the inner places of a column: the full one (meter rows under the stat) or, above the raid table (decision 867),
+-- the short one (model, name, stat; the numbers are in the table)
+local function place(c, compact)
+    if c.compact == compact then return end
+    c.compact = compact
+    c.model:ClearAllPoints()
+    c.model:SetPoint("TOPLEFT", c, "TOPLEFT", 6, compact and -52 or -70)
+    c.model:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -6, compact and 70 or 247)
+    c.pname:ClearAllPoints()
+    c.pname:SetPoint("BOTTOM", c, "BOTTOM", 0, compact and 50 or 219)
+    c.title:ClearAllPoints()
+    c.title:SetPoint("TOP", c, "TOP", 0, compact and -12 or -18)
+    font(c.title, TITLE_FONT, compact and 20 or 26)
+    font(c.stat, BODY_FONT, compact and 16 or 22)
+    c.role:ClearAllPoints()
+    c.role:SetPoint("TOP", c, "BOTTOM", compact and -20 or 0, compact and -4 or -10)
+    c.dad:ClearAllPoints()
+    if compact then c.dad:SetPoint("LEFT", c.role, "RIGHT", 6, 0) else c.dad:SetPoint("TOP", c.role, "BOTTOM", -16, -6) end
+    for _, row in ipairs(c.rows) do if compact then row[1]:Hide(); row[2]:Hide() else row[1]:Show(); row[2]:Show() end end
+    if compact then c.itemHover:Hide() else c.itemHover:Show() end
+end
+U.Place = place
+
+local function fill(c, p, w, h, rep, compact)
+    place(c, compact and true or false)
     c:SetSize(w, h)
     local r, g, b = U.ClassColor(p.c)
     c.bg:SetColorTexture(1, 1, 1, 1)
@@ -299,7 +325,8 @@ local function fill(c, p, w, h, rep)
     c.pname:SetText(U.NameText(p))
     local atlas = U.RoleAtlas(p.role)
     if atlas then
-        c.role:SetTexCoord(0, 1, 0, 1); c.role:SetAtlas(atlas); c.role:SetSize(76, 76); c.role:Show()
+        local rs = c.compact and 30 or 76
+        c.role:SetTexCoord(0, 1, 0, 1); c.role:SetAtlas(atlas); c.role:SetSize(rs, rs); c.role:Show()
     else c.role:Hide() end
     c.role.r = atlas and p.role or nil
     c.role.atlas = atlas
@@ -353,26 +380,34 @@ function U.Show(rep)
     f.drops.items = dt and rep.drops or nil
     f.drops.text:SetText(dt or "")
     if dt then f.drops:Show() else f.drops:Hide() end
-    local n = math.min(#rep.p, MAX_COLS)
+    -- decision 867: more than 5 players: my own group as columns, everybody in the table below
+    local big = #rep.p > MAX_COLS
+    local cols = big and U.MyGroup(rep) or rep.p
+    local n = math.min(#cols, MAX_COLS)
     local sw = (UIParent.GetWidth and UIParent:GetWidth()) or 1600
     local sh = (UIParent.GetHeight and UIParent:GetHeight()) or 900
     if type(sw) ~= "number" or sw <= 0 then sw = 1600 end
     if type(sh) ~= "number" or sh <= 0 then sh = 900 end
     local w = math.min(COL_W, math.floor((sw - 80 - GAP * (n - 1)) / n))
     local h = math.floor(math.min(sh - 380, w * 2.1))
+    if big then
+        w = math.min(U.BIG_COL_W, w)
+        h = math.max(200, math.floor(math.min((sh - 190 - 110) * 0.45, w * 1.6)))
+    end
     local left = -((w * n + GAP * (n - 1)) / 2)
     for i, c in ipairs(f.cols) do
-        local p = rep.p[i]
+        local p = cols[i]
         if p and i <= n then
             c.idx = i
             p.archive = rep.archive
-            fill(c, p, w, h, rep)
+            fill(c, p, w, h, rep, big)
             c:ClearAllPoints()
             c:SetPoint("TOPLEFT", f, "TOP", left + (i - 1) * (w + GAP), -190)
         else
             c:Hide(); c.turn = false
         end
     end
+    if big then U.Table(rep, -190 - h - 46, sh) elseif TB then TB:Hide() end
     -- not synced with the leader dad: a small note (decision 829)
     if rep.archive then f.hint:SetText("Click or Escape to close  -  the button below hides it  -  Report Check (/omq reports) lists all runs")
     else f.hint:SetText(rep.own and ("Own numbers (no report from the other dads)  -  " .. U.HINT) or U.HINT) end
@@ -384,6 +419,205 @@ function U.Show(rep)
     if not rep.archive and not rep.again and PlaySound and SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST then pcall(PlaySound, SOUNDKIT.UI_EPICLOOT_TOAST) end
     return true
 end
+
+----------------------------------------------------------------------
+-- The raid table (decision 867): every player of a report of more than 5, a click on a column head sorts by it
+-- (again: the other way), the mouse wheel scrolls, a row's hover shows all its numbers and its items. My own raid
+-- group stands on a golden ground.
+----------------------------------------------------------------------
+U.BIG_COL_W = 210
+U.ROW_H = 18
+-- key, head, width, value of a player (nil: text column)
+U.TCOLS = {
+    { "rank", "#", 30 }, { "name", "Name", 190 }, { "title", "Title", 230 },
+    { "dps", "DPS", 80, 1 }, { "bdps", "Boss DPS", 80, 3 }, { "hps", "HPS", 80, 5 }, { "kick", "Kicks", 56, 9 },
+    { "deaths", "Deaths", 56, 11 }, { "taken", "Taken", 80, 10 }, { "items", "Items", 50, 12 },
+}
+U.sortKey, U.sortUp = "dps", false
+
+-- the columns above the table: the players of my raid group (rep.mysg), else the first five of the report
+function U.MyGroup(rep)
+    local out = {}
+    if rep.mysg then
+        for _, p in ipairs(rep.p) do if p.sg == rep.mysg and #out < MAX_COLS then out[#out + 1] = p end end
+    end
+    if #out == 0 then for i = 1, math.min(MAX_COLS, #rep.p) do out[i] = rep.p[i] end end
+    return out
+end
+
+local function tcol(key) for _, x in ipairs(U.TCOLS) do if x[1] == key then return x end end end
+-- the number of a player in a table column (0 without numbers)
+function U.TValue(p, key)
+    local x = tcol(key)
+    local m = type(p.m) == "table" and p.m or nil
+    return (x and x[4] and m and tonumber(m[x[4]])) or 0
+end
+-- the players in the table's order
+function U.Sorted(rep, key, up)
+    key = key or U.sortKey
+    if up == nil then up = U.sortUp end
+    local list = {}
+    for i, p in ipairs(rep.p or {}) do list[i] = p end
+    local function txt(p)
+        if key == "title" then return OMQ.DungeonReport.TitleText(p.title):lower() end
+        return (p.n or ""):lower()
+    end
+    table.sort(list, function(a, b)
+        if key == "name" or key == "title" or key == "rank" then
+            local x, y = txt(a), txt(b)
+            if key == "rank" then x, y = U.TValue(b, "dps"), U.TValue(a, "dps") end
+            if x ~= y then if up then return x > y end return x < y end
+        else
+            local x, y = U.TValue(a, key), U.TValue(b, key)
+            if x ~= y then if up then return x < y end return x > y end
+        end
+        if (a.n or "") ~= (b.n or "") then return (a.n or "") < (b.n or "") end
+        return (a.g or "") < (b.g or "")
+    end)
+    return list
+end
+-- the texts of one row
+function U.RowTexts(p, i)
+    local out = {}
+    for k, x in ipairs(U.TCOLS) do
+        if x[1] == "rank" then out[k] = tostring(i)
+        elseif x[1] == "name" then out[k] = U.NameText(p) .. (p.dad and "  |cffffd100Dad|r" or "")
+        elseif x[1] == "title" then
+            local tt = OMQ.DungeonReport.TitleText(p.title)
+            out[k] = tt ~= "" and tt or ((p.a and p.a ~= "") and ("|cff9aa0aa" .. p.a .. "|r") or "")
+        elseif type(p.m) ~= "table" then out[k] = ""
+        elseif x[1] == "taken" then out[k] = U.Short(U.TValue(p, "taken"))
+        elseif x[4] == 1 or x[4] == 3 or x[4] == 5 then out[k] = U.Short(U.TValue(p, x[1]))
+        else out[k] = tostring(U.TValue(p, x[1])) end
+    end
+    return out
+end
+
+local function rowTooltip(self)
+    local p = self.p
+    if not (GameTooltip and p) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:AddLine(U.NameText(p), U.ClassColor(p.c))
+    local tt = OMQ.DungeonReport.TitleText(p.title)
+    if tt ~= "" then GameTooltip:AddLine(tt, 1, 0.82, 0) end
+    if p.a and p.a ~= "" then GameTooltip:AddLine(p.a .. ((p.b and p.b ~= "") and ("  -  " .. p.b) or ""), 1, 1, 1) end
+    for _, l in ipairs(U.MeterLines(p.m) or {}) do
+        if l[1] ~= "" then GameTooltip:AddDoubleLine(l[1], l[2], 0.85, 0.8, 0.7, 1, 1, 1) end
+    end
+    if p.items and #p.items > 0 then
+        GameTooltip:AddLine("Items Won")
+        for _, id in ipairs(p.items) do GameTooltip:AddLine(U.ItemLine(id), 1, 1, 1) end
+    end
+    GameTooltip:Show()
+end
+
+local function buildTable()
+    if TB then return TB end
+    local tb = CreateFrame("Frame", nil, f)
+    TB = tb
+    tb.heads, tb.rows, tb.offset = {}, {}, 0
+    local x = 0
+    for k, c in ipairs(U.TCOLS) do
+        local b = CreateFrame("Button", nil, tb)
+        b:SetSize(c[3], U.ROW_H + 4)
+        b:SetPoint("TOPLEFT", tb, "TOPLEFT", x, 0)
+        b.text = font(b:CreateFontString(nil, "OVERLAY", "GameFontNormal"), BODY_FONT, 13)
+        b.text:SetPoint("LEFT", b, "LEFT", 4, 0)
+        b.text:SetTextColor(0.95, 0.76, 0.31)
+        b.key = c[1]
+        b:SetScript("OnClick", function(self) U.Sort(self.key) end)
+        tb.heads[k] = b
+        x = x + c[3]
+    end
+    tb.width = x
+    tb:EnableMouseWheel(true)
+    tb:SetScript("OnMouseWheel", function(_, d) U.Scroll(d > 0 and -3 or 3) end)
+    tb.more = font(tb:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall"), BODY_FONT, 11, "")
+    return tb
+end
+
+-- the table of report rep with its top at y (from the screen top) and the screen height sh
+function U.Table(rep, y, sh)
+    local tb = buildTable()
+    tb.rep = rep
+    tb:ClearAllPoints()
+    tb:SetPoint("TOP", f, "TOP", 0, y)
+    local fit = math.max(4, math.floor(((sh or 900) + y - 100 - (U.ROW_H + 6)) / U.ROW_H))
+    tb:SetSize(tb.width, (fit + 1) * U.ROW_H + 10)
+    for i = #tb.rows + 1, fit do
+        local b = CreateFrame("Button", nil, tb)
+        b:SetSize(tb.width, U.ROW_H)
+        b:SetPoint("TOPLEFT", tb, "TOPLEFT", 0, -(U.ROW_H + 6) - (i - 1) * U.ROW_H)
+        b.bg = b:CreateTexture(nil, "BACKGROUND")
+        b.bg:SetAllPoints(b)
+        local hl = b:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(b)
+        hl:SetColorTexture(1, 0.8, 0.3, 0.15)
+        b.cells = {}
+        local x = 0
+        for k, c in ipairs(U.TCOLS) do
+            local s = font(b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"), BODY_FONT, 12, "")
+            s:SetPoint("LEFT", b, "LEFT", x + 4, 0)
+            s:SetWidth(c[3] - 6); s:SetJustifyH("LEFT")
+            b.cells[k] = s
+            x = x + c[3]
+        end
+        b:SetScript("OnEnter", rowTooltip)
+        b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        tb.rows[i] = b
+    end
+    tb.fit = fit
+    tb.offset = 0
+    U.FillTable()
+    tb:Show()
+    return tb
+end
+
+function U.FillTable()
+    local tb = TB
+    if not (tb and tb.rep) then return end
+    local list = U.Sorted(tb.rep)
+    tb.offset = math.max(0, math.min(tb.offset or 0, #list - tb.fit))
+    for k, b in ipairs(tb.heads) do
+        local c = U.TCOLS[k]
+        b.text:SetText(c[2] .. (U.sortKey == c[1] and (U.sortUp and " ^" or " v") or ""))
+    end
+    tb.texts = {}
+    for i, b in ipairs(tb.rows) do
+        local idx = tb.offset + i
+        local p = i <= tb.fit and list[idx]
+        b.p = p or nil
+        if p then
+            local texts = U.RowTexts(p, idx)
+            for k, s in ipairs(b.cells) do s:SetText(texts[k] or "") end
+            b.cells[2]:SetTextColor(U.ClassColor(p.c))
+            local mine = tb.rep.mysg and p.sg == tb.rep.mysg
+            if mine then b.bg:SetColorTexture(0.95, 0.76, 0.31, 0.16) else b.bg:SetColorTexture(1, 1, 1, i % 2 == 0 and 0.04 or 0) end
+            tb.texts[#tb.texts + 1] = texts
+            b:Show()
+        else b:Hide() end
+    end
+    tb.more:ClearAllPoints()
+    tb.more:SetPoint("TOPRIGHT", tb, "BOTTOMRIGHT", 0, -2)
+    if #list > tb.fit then
+        tb.more:SetText(string.format("%d-%d of %d players  -  mouse wheel scrolls", tb.offset + 1, math.min(#list, tb.offset + tb.fit), #list))
+    else tb.more:SetText(#list .. " players") end
+end
+
+-- a click on a column head: sort by it, the same head again turns the order
+function U.Sort(key)
+    if U.sortKey == key then U.sortUp = not U.sortUp else U.sortKey, U.sortUp = key, false end
+    if TB then TB.offset = 0 end
+    U.FillTable()
+end
+function U.Scroll(d)
+    local tb = TB
+    if not tb then return end
+    tb.offset = (tb.offset or 0) + d
+    U.FillTable()
+end
+-- what the table shows now: the row texts in order (tests)
+function U.TableShown() return TB ~= nil and TB:IsShown() and rawget(TB, "texts") or nil end
 
 -- keep = true: only hide the screen, the button at the bottom stays ("Show report"); otherwise close both
 function U.Hide(keep)
@@ -546,7 +780,7 @@ U.Archived = archived
 -- one line of the list: date, character, dungeon (length), bosses, deaths
 function U.ListText(rep)
     local when = (date and rep.t and date("%d.%m.%Y %H:%M", rep.t)) or "?"
-    local name = (rep.nm or "Dungeon") .. (rep.dur and (" (" .. U.Clock(rep.dur) .. ")") or "")
+    local name = (rep.nm or "Dungeon") .. (rep.dur and (" (" .. U.Clock(rep.dur) .. ")") or "") .. (rep.partial and " - left" or "")
     local boss = (rep.all or 0) > 0 and string.format("%d/%d", rep.down or 0, rep.all) or tostring(rep.down or 0)
     local d = (rep.deaths or 0) == 0 and "flawless" or ((rep.deaths) .. (rep.deaths == 1 and " death" or " deaths"))
     return when, rep.who or "?", name, boss .. " bosses", d

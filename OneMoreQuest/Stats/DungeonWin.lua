@@ -1,5 +1,5 @@
 -- One More Quest: the dungeon window, its numbers (decision 530)
--- In every 5-player dungeon (not in raids) OMQ keeps a visit: the time inside, the XP from mobs (all XP inside
+-- In every 5-player dungeon OMQ keeps a visit (since decision 867 also in raids, v.raid, only for the dungeon report): the time inside, the XP from mobs (all XP inside
 -- without the XP of quest turn-ins), the coins looted (my share) and which bosses and rares are dead.
 -- The clock runs from entering; back in the same dungeon within 15 minutes the same visit goes on (as the dungeon
 -- XP card). When every boss is dead the clock stops. UI/DungeonWin.lua draws the window.
@@ -203,10 +203,12 @@ end)
 ----------------------------------------------------------------------
 -- Where am I
 ----------------------------------------------------------------------
--- inside a 5-player dungeon: instance id, its name
+-- inside a 5-player dungeon: instance id, its name; inside a raid also, with true as third value (decision 867: the
+-- visit of a raid only feeds the dungeon report, the dungeon window stays away there)
 function W.Where()
     local name, kind, _, _, _, _, _, instId = call(GetInstanceInfo)
     if kind == "party" and num(instId) then return instId, str(name) and name or "Dungeon" end
+    if kind == "raid" and num(instId) then return instId, str(name) and name or "Raid", true end
     return nil
 end
 
@@ -240,6 +242,8 @@ end
 -- the keys the instance can be: one key, a list (wings), or nil (unknown)
 function W.KeysOf(instId, name)
     local s = W.Saved()
+    local raid = OMQ.Raids and OMQ.Raids[instId]
+    if raid then return { raid.key } end
     local v = data().inst and data().inst[instId]
     if type(v) == "table" then return v end
     if v then return { v } end
@@ -299,7 +303,7 @@ local function changed() OMQ:Fire("DUNGEON_WIN_CHANGED") end
 function W.Tick(secs)
     secs = secs or W.TICK
     local v = visit()
-    local instId, name = W.Where()
+    local instId, name, raid = W.Where()
     if instId then
         local keys = W.KeysOf(instId, name)
         local key = keys and keys[1]
@@ -318,6 +322,7 @@ function W.Tick(secs)
         else
             v = newVisit(instId, name, key)
             if not v then return end
+            v.raid = raid or nil
             v.wings = keys and #keys > 1 and keys or nil
             changed()
         end
