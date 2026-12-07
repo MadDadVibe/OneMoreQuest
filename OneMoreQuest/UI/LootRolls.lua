@@ -19,6 +19,7 @@ L.NO_TIME = 300          -- the same for a card that started from a chat line (n
 L.WIDTH = 290
 L.MAX_ROWS = 20          -- rows of the open list, more = "... and N more"
 L.ROW_TOP = 49           -- first row of the open list below the card top
+L.BTN = 44               -- roll button size (fix 872: double size, right of the card)
 L.BUTTONS = {            -- roll type for RollOnLoot, texture, tooltip
     { 1, "Interface\\Buttons\\UI-GroupLoot-Dice-Up", "Need" },
     { 2, "Interface\\Buttons\\UI-GroupLoot-Coin-Up", "Greed" },
@@ -515,8 +516,8 @@ local function makeCard(i)
     c.buttons = {}
     for k, def in ipairs(L.BUTTONS) do
         local rb = CreateFrame("Button", nil, c)
-        rb:SetSize(22, 22)
-        rb:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24 - (#L.BUTTONS - k) * 24, -2)
+        rb:SetSize(L.BTN, L.BTN)
+        rb:SetPoint("TOPLEFT", c, "TOPRIGHT", 4 + (k - 1) * (L.BTN + 2), 0)
         rb.tex = rb:CreateTexture(nil, "ARTWORK")
         rb.tex:SetAllPoints()
         rb.tex:SetTexture(def[2])
@@ -583,7 +584,7 @@ local function paint(c, e)
             rb:Hide()
         end
     end
-    local shift = choose and (#c.buttons * 24) or 0
+    local shift = 0                      -- the buttons sit right of the card
     c.time:ClearAllPoints()
     c.time:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24 - shift, -7)
     c.name:ClearAllPoints()
