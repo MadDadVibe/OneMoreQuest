@@ -355,11 +355,75 @@ function L.HasCard(rollID)
     return false
 end
 
+-- fix 875: the game's roll frames are never hidden with Hide() any more. The game lets a frame leave its
+-- GroupLootContainer only in GroupLootFrame_Remove, which skips hidden frames: a hidden frame kept its slot, the
+-- container (a mouse-active button) stayed on screen, invisible, grew upwards with every roll over the middle of the
+-- screen and caught the mouse (the camera could not be turned). Now the frame stays shown for the game, only
+-- invisible (alpha 0) and without mouse, and the game removes it itself when the roll ends.
+local muted = {}          -- game frame -> { [frame] = mouse was on }
+local containerMouse      -- the container's mouse state before the first frame was muted
+
+local function eachFrame(f, fn)
+    fn(f)
+    if f.GetChildren then
+        for _, c in ipairs({ f:GetChildren() }) do eachFrame(c, fn) end
+    end
+end
+
+local function anyMuted() return next(muted) ~= nil end
+
+local function containerMute(on)
+    local c = _G.GroupLootContainer
+    if not (c and c.EnableMouse and c.IsMouseEnabled) then return end
+    if on then
+        if containerMouse == nil then containerMouse = c:IsMouseEnabled() and true or false end
+        c:EnableMouse(false)
+    elseif containerMouse ~= nil then
+        if containerMouse then c:EnableMouse(true) end
+        containerMouse = nil
+    end
+end
+
+function L.MuteGameFrame(f)
+    if not f or muted[f] then return end
+    local saved = {}
+    eachFrame(f, function(x)
+        if x.EnableMouse and x.IsMouseEnabled then
+            saved[x] = x:IsMouseEnabled() and true or false
+            x:EnableMouse(false)
+        end
+    end)
+    muted[f] = saved
+    if f.SetAlpha then f:SetAlpha(0) end
+    containerMute(true)
+end
+
+function L.UnmuteGameFrame(f)
+    local saved = f and muted[f]
+    if not saved then return end
+    muted[f] = nil
+    for x, on in pairs(saved) do if on then x:EnableMouse(true) end end
+    if f.SetAlpha then f:SetAlpha(1) end
+    if not anyMuted() then containerMute(false) end
+end
+
+function L.GameFrameMuted(f) return muted[f] ~= nil end
+
+function L.UnmuteAll()
+    for f in pairs(muted) do L.UnmuteGameFrame(f) end
+    containerMute(false)
+end
+
+-- true when the game's window of a roll with a card is made invisible (it stays shown for the game)
 function L.HideGameFrame(f)
-    if not (f and L.Enabled()) then return false end
+    if not f then return false end
     local id = f.rollID
-    if type(id) ~= "number" or not L.HasCard(id) then return false end
-    if f.IsShown and f:IsShown() then f:Hide() end
+    if not (L.Enabled() and type(id) == "number" and L.HasCard(id)) then
+        L.UnmuteGameFrame(f)
+        return false
+    end
+    if f.IsShown and not f:IsShown() then return false end
+    L.MuteGameFrame(f)
     return true
 end
 
@@ -378,11 +442,9 @@ function L.HookGameFrames()
         if f and not hooked[f] and f.HookScript then
             hooked[f] = true
             f:HookScript("OnShow", function(self) L.HideGameFrame(self) end)
+            -- the game took the frame away: it comes back visible for the next roll
+            f:HookScript("OnHide", function(self) L.UnmuteGameFrame(self) end)
         end
-    end
-    if not hooked.open and hooksecurefunc and _G.GroupLootFrame_OpenNewFrame then
-        hooked.open = true
-        hooksecurefunc("GroupLootFrame_OpenNewFrame", function() L.HideGameFrames() end)
     end
 end
 
@@ -647,7 +709,7 @@ end
 function L.Render()
     if not holder then return end
     local list = entries
-    if not L.Enabled() then list = {} end
+    if not L.Enabled() then list = {}; L.UnmuteAll() end
     if moveMode and #list == 0 then list = { SAMPLE } end
     local prev
     for i, e in ipairs(list) do
