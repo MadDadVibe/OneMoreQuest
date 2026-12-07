@@ -108,9 +108,10 @@ function R.Units()
     return out
 end
 
+-- fix 870: also without the " (*)" the game puts after players of another realm, and without spaces
 local function shortName(n)
     if not str(n) then return nil end
-    return n:match("^[^%-]+") or n
+    return n:match("^[^%-%s%(]+") or n
 end
 
 ----------------------------------------------------------------------
@@ -518,8 +519,24 @@ function R.CleanName(name)
     return n
 end
 
--- one loot chat line -> the GUID of who got it (nil: not in the run), the item link; nil when it is no loot line
-function R.ParseLoot(msg, r)
+-- the member GUID of a looter: the GUID the event gives (fix 870), else the name the event gives, else the name in the line
+local function looter(r, name, sender, guid)
+    local units = R.Units()
+    if str(guid) and guid:find("^Player%-") and ((r and r.m and r.m[guid]) or units[guid]) then return guid end
+    for i = 1, 2 do
+        local raw = (i == 1) and sender or name
+        local n = str(raw) and shortName(R.CleanName(raw))
+        if n then
+            for g, m in pairs(r and r.m or {}) do if shortName(m.n) == n then return g end end
+            for g, u in pairs(units) do if shortName(call(UnitName, u)) == n then return g end end
+        end
+    end
+    return nil
+end
+
+-- one loot chat line -> the GUID of who got it (nil: not in the run), the item link; nil when it is no loot line.
+-- sender and guid: the looter's name and GUID the CHAT_MSG_LOOT event gives (arguments 2 and 12), when plain
+function R.ParseLoot(msg, r, sender, guid)
     if not str(msg) then return nil end
     local P = lootPatterns()
     for _, p in ipairs(P.self) do
@@ -532,12 +549,7 @@ function R.ParseLoot(msg, r)
         if a and b then
             local name, link
             if a:find("|Hitem:", 1, true) then link, name = a, b else name, link = a, b end   -- German puts the name first too
-            if link:find("|Hitem:", 1, true) then
-                local n = shortName(R.CleanName(name))
-                for g, m in pairs(r and r.m or {}) do if shortName(m.n) == n then return g, link end end
-                for g, u in pairs(R.Units()) do if shortName(call(UnitName, u)) == n then return g, link end end
-                return nil, link
-            end
+            if link:find("|Hitem:", 1, true) then return looter(r, name, sender, guid), link end
         end
     end
     return nil
@@ -550,15 +562,25 @@ local function addWon(r, g, id, how)
     w[how][id] = (w[how][id] or 0) + 1
 end
 
-function R.OnLootMsg(msg)
+function R.OnLootMsg(msg, sender, guid)
     local r = R.Current(false)
     if not r then return end
     if not str(msg) then diag("loot.secret"); return end
-    local g, link = R.ParseLoot(msg, r)
+    local g, link = R.ParseLoot(msg, r, str(sender) and sender or nil, str(guid) and guid or nil)
     local id = link and blue(link)
     if not id then return end
     diag("loot.chat")
-    if not g then diag("loot.who"); return end
+    if not g then
+        diag("loot.who")
+        -- fix 870: the last unmatched lines, to see their form in the SavedVariables
+        local s = R.Saved()
+        if s then
+            s.lootMiss = s.lootMiss or {}
+            table.insert(s.lootMiss, 1, (msg:gsub("|", "||")) .. " / " .. tostring(str(sender) and sender or "-") .. " / " .. tostring(str(guid) and guid or "-"))
+            while #s.lootMiss > 5 do table.remove(s.lootMiss) end
+        end
+        return
+    end
     addWon(r, g, id, "c")
     if g == me() and OMQ.GetChannel and OMQ:GetChannel() then OMQ:Send("EL", r.id, g, id) end
     R.LootChanged(r)
@@ -1631,7 +1653,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         if event == "ENCOUNTER_START" then R.OnEncounterStart(...)
         elseif event == "ENCOUNTER_END" then R.OnEncounterEnd(...)
         elseif event == "PLAYER_REGEN_ENABLED" then if R.Current(true) then afterFight() end
-        elseif event == "CHAT_MSG_LOOT" then R.OnLootMsg((...))
+        elseif event == "CHAT_MSG_LOOT" then local a = { ... }; R.OnLootMsg(a[1], a[2], a[12])
         elseif event == "START_LOOT_ROLL" then R.OnRoll((...))
         elseif event == "LOOT_OPENED" then R.OnLootOpened()
         else local r = R.Current(false); if r then R.Roster(r) end end
