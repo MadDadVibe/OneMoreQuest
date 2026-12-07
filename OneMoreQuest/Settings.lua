@@ -641,6 +641,14 @@ local function allSections()
               label = function() return "Show hidden messages (" .. OMQ.ChatFilter:Count() .. ")" end,
               closeOptions = true,          -- decision 252: the options window closes
               click = function() OMQ.ChatWindow:Toggle() end },
+            -- decision 869: the roll view
+            { type = "check", label = "Item rolls in their own view",
+              tip = "The need/greed/disenchant/pass lines and the roll numbers of group loot leave the chat. A small view on the left shows one card per item: your roll, the highest roll (green when you are in front) and + for every roll. The winner line stays in the chat. Move mode: drag the item icon. /omq rolls test shows a test.",
+              get = function() return OMQ.db.options.lootRolls ~= false end,
+              set = function(v)
+                  OMQ.db.options.lootRolls = v and true or false
+                  if OMQ.LootRolls then OMQ.LootRolls.Render() end
+              end },
         } },
         { title = "CLASS", col = 2, class = true, items = classItems() },
         { title = "FLIP", col = 2, items = flipItems(
@@ -699,7 +707,7 @@ local function allSections()
               click = function() OMQ:Fire("MINIMAP_LEFT_CLICK") end },
             { type = "button", label = "Reset all positions", done = "Positions reset",
               click = function()
-                  OMQ:RunCommand("arrow", "reset"); OMQ:RunCommand("bar", "reset"); OMQ:RunCommand("alerts", "position"); OMQ:RunCommand("chat", "position"); OMQ:RunCommand("qtrack", "position")
+                  OMQ:RunCommand("arrow", "reset"); OMQ:RunCommand("bar", "reset"); OMQ:RunCommand("alerts", "position"); OMQ:RunCommand("chat", "position"); OMQ:RunCommand("qtrack", "position"); OMQ:RunCommand("rolls", "reset")
                   OMQ.db.options.rangePos = nil
                   if OMQ.Range then OMQ.Range.Refresh() end
               end },

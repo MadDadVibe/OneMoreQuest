@@ -1,0 +1,584 @@
+-- One More Quest: roll view (decision 869)
+-- The need/greed/disenchant/pass lines and the roll numbers of group loot are hidden in the chat and shown in a
+-- small view on the left instead: one card per item (icon with the item tooltip, time left, my roll, the highest
+-- roll, green when I am in front) and a +/- button that lists every roll. Several items at once = several cards.
+-- The winner line ("X won: item", "Everyone passed on: item") stays in the chat; a finished card stays 30 s
+-- grey and goes away. The game's own need/greed popup stays as it is: this view only shows.
+-- Lines are read with the game's own text templates (LOOT_ROLL_*), so German and English clients both work.
+-- Move mode: drag the item icon (left mouse, Shift + left as asked by MadDadVibe works too).
+local ADDON, OMQ = ...
+OMQ = _G.OneMoreQuest
+
+local L = {}
+OMQ.LootRolls = L
+
+L.KEEP = 30              -- seconds a finished card stays (grey)
+L.LATE = 120             -- seconds after the roll time a card without winner ends by itself
+L.NO_TIME = 300          -- the same for a card that started from a chat line (no roll time known)
+L.WIDTH = 250
+L.MAX_ROWS = 20          -- rows of the open list, more = "... and N more"
+L.PRIO = { need = 3, greed = 2, de = 2, pass = 0 }
+L.WORD = { need = "Need", greed = "Greed", de = "Disenchant", pass = "Pass" }
+
+local entries = {}       -- oldest first
+local moveMode = false
+local holder
+local cards = {}
+
+local function str(x) return type(x) == "string" and not (issecretvalue and issecretvalue(x)) end
+local function now() return GetTime and GetTime() or 0 end
+
+function L.Enabled()
+    return not (OMQ.db and OMQ.db.options and OMQ.db.options.lootRolls == false)
+end
+
+----------------------------------------------------------------------
+-- Parsing the chat lines
+----------------------------------------------------------------------
+-- which template means what; captures are told apart by their content (link, number, name), so the
+-- order of the arguments in a translated template (%2$s ...) does not matter
+L.TEMPLATES = {
+    { "LOOT_ROLL_NEED", "choice", "need" }, { "LOOT_ROLL_GREED", "choice", "greed" },
+    { "LOOT_ROLL_DISENCHANT", "choice", "de" }, { "LOOT_ROLL_PASSED", "choice", "pass" },
+    { "LOOT_ROLL_PASSED_AUTO", "choice", "pass" }, { "LOOT_ROLL_PASSED_AUTO_FEMALE", "choice", "pass" },
+    { "LOOT_ROLL_NEED_SELF", "choice", "need", true }, { "LOOT_ROLL_GREED_SELF", "choice", "greed", true },
+    { "LOOT_ROLL_DISENCHANT_SELF", "choice", "de", true }, { "LOOT_ROLL_PASSED_SELF", "choice", "pass", true },
+    { "LOOT_ROLL_PASSED_SELF_AUTO", "choice", "pass", true },
+    { "LOOT_ROLL_ROLLED_NEED", "roll", "need" }, { "LOOT_ROLL_ROLLED_NEED_ROLE_BONUS", "roll", "need" },
+    { "LOOT_ROLL_ROLLED_GREED", "roll", "greed" }, { "LOOT_ROLL_ROLLED_DE", "roll", "de" },
+    { "LOOT_ROLL_WON", "won" }, { "LOOT_ROLL_YOU_WON", "won", nil, true },
+    { "LOOT_ROLL_WON_NO_SPAM_NEED", "won", "need" }, { "LOOT_ROLL_WON_NO_SPAM_GREED", "won", "greed" },
+    { "LOOT_ROLL_WON_NO_SPAM_DE", "won", "de" },
+    { "LOOT_ROLL_YOU_WON_NO_SPAM_NEED", "won", "need", true }, { "LOOT_ROLL_YOU_WON_NO_SPAM_GREED", "won", "greed", true },
+    { "LOOT_ROLL_YOU_WON_NO_SPAM_DE", "won", "de", true },
+    { "LOOT_ROLL_ALL_PASSED", "allpass" },
+}
+L.HIDE = { choice = true, roll = true }      -- what leaves the chat; won/allpass stay (MadDadVibe point 1)
+
+function L.ToPattern(fmt)
+    if not str(fmt) or fmt == "" then return nil end
+    local p = fmt:gsub("%%%d*%$?s", "\001"):gsub("%%%d*%$?d", "\002")
+    p = p:gsub("([%(%)%.%%%+%-%*%?%[%]%^%$])", "%%%1")
+    p = p:gsub("\001", "(.-)"):gsub("\002", "(%%d+)")
+    return "^" .. p .. "$"
+end
+
+local pats
+function L.Patterns()
+    if pats then return pats end
+    pats = {}
+    for _, t in ipairs(L.TEMPLATES) do
+        local fmt = _G[t[1]]
+        local p = L.ToPattern(fmt)
+        if p then pats[#pats + 1] = { p = p, kind = t[2], how = t[3], self = t[4], len = #fmt } end
+    end
+    -- the longest template first: "... + Role Bonus" before the plain roll, "automatically passed" before "passed"
+    table.sort(pats, function(a, b) return a.len > b.len end)
+    return pats
+end
+function L._ResetPatterns() pats = nil end
+
+function L.CleanName(name)
+    if not str(name) then return nil end
+    local n = name:match("|Hplayer:([^|:]+)") or name
+    n = n:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+    n = n:gsub("^%s*%[", ""):gsub("%]%s*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
+    n = n:gsub("%-.*$", "")                   -- realm off
+    return n ~= "" and n or nil
+end
+
+function L.Me()
+    local n = UnitName and UnitName("player")
+    return str(n) and n or "?"
+end
+
+-- one chat line -> { kind, how, who, num, link } or nil
+function L.Parse(msg)
+    if not str(msg) or not msg:find("|Hitem:", 1, true) then return nil end
+    for _, t in ipairs(L.Patterns()) do
+        local caps = { msg:match(t.p) }
+        if caps[1] then
+            local link, num, name
+            for _, c in ipairs(caps) do
+                if c:find("|Hitem:", 1, true) then link = c
+                elseif c:match("^%d+$") then num = tonumber(c)
+                else name = c end
+            end
+            if link then
+                local who = t.self and L.Me() or L.CleanName(name)
+                if t.kind == "allpass" or who then
+                    return { kind = t.kind, how = t.how, who = who, num = num, link = link }
+                end
+            end
+        end
+    end
+    return nil
+end
+
+-- item id + random suffix: the chat link and the roll window's link may differ in the other fields
+function L.ItemKey(link)
+    if not str(link) then return nil end
+    local s = link:match("|Hitem:([^|]+)|h")
+    if not s then return link end
+    local f, i = {}, 0
+    for part in (s .. ":"):gmatch("([^:]*):") do i = i + 1; f[i] = part end
+    return (f[1] or "") .. ":" .. (f[7] or "")
+end
+
+----------------------------------------------------------------------
+-- State
+----------------------------------------------------------------------
+local function newEntry(link, rollID, seconds)
+    local e = { link = link, key = L.ItemKey(link), rollID = rollID, t0 = now(), dur = seconds,
+                rolls = {}, order = {} }
+    entries[#entries + 1] = e
+    return e
+end
+
+local function roll(e, who)
+    local r = e.rolls[who]
+    if not r then r = {}; e.rolls[who] = r; e.order[#e.order + 1] = who end
+    return r
+end
+
+-- the open card of this item that still waits for this player's choice / number
+local function findEntry(key, test)
+    for _, e in ipairs(entries) do
+        if not e.done and e.key == key and test(e) then return e end
+    end
+end
+
+function L.Start(rollID, ms)
+    local link = GetLootRollItemLink and GetLootRollItemLink(rollID)
+    if not str(link) then return nil end
+    for _, e in ipairs(entries) do if e.rollID == rollID and not e.done then return e end end
+    -- a card the chat already started for the same item takes the roll id
+    local key = L.ItemKey(link)
+    for _, e in ipairs(entries) do
+        if not e.done and not e.rollID and e.key == key then e.rollID = rollID; e.dur = (tonumber(ms) or 0) / 1000; L.Render(); return e end
+    end
+    local e = newEntry(link, rollID, (tonumber(ms) or 60000) / 1000)
+    L.Render()
+    return e
+end
+
+function L.OnMsg(msg)
+    local x = L.Parse(msg)
+    if not x then return nil end
+    local key = L.ItemKey(x.link)
+    if x.kind == "choice" then
+        local e = findEntry(key, function(e) return not (e.rolls[x.who] and e.rolls[x.who].how) end) or newEntry(x.link)
+        roll(e, x.who).how = x.how
+    elseif x.kind == "roll" then
+        local e = findEntry(key, function(e) local r = e.rolls[x.who]; return not (r and r.num) end) or newEntry(x.link)
+        local r = roll(e, x.who)
+        r.how, r.num = x.how, x.num
+    elseif x.kind == "won" then
+        local e = findEntry(key, function(e) return e.rolls[x.who] ~= nil end) or findEntry(key, function() return true end)
+        if e then
+            e.done, e.winner = now(), x.who
+            local r = e.rolls[x.who]
+            e.winHow, e.winNum = x.how or (r and r.how), x.num or (r and r.num)
+        end
+    elseif x.kind == "allpass" then
+        local e = findEntry(key, function() return true end)
+        if e then e.done, e.allPassed = now(), true end
+    end
+    L.Render()
+    return x
+end
+
+-- the best roll so far: { who, how, num } (only rolls with a number)
+function L.Top(e)
+    local best
+    for _, who in ipairs(e.order) do
+        local r = e.rolls[who]
+        if r.num and r.how and r.how ~= "pass" then
+            local p = L.PRIO[r.how] or 0
+            if not best or p > best.p or (p == best.p and r.num > best.num) then
+                best = { who = who, how = r.how, num = r.num, p = p }
+            end
+        end
+    end
+    return best
+end
+
+function L.IAmTop(e)
+    local t = L.Top(e)
+    if e.done then return e.winner == L.Me() end
+    return t ~= nil and t.who == L.Me()
+end
+
+-- every roll, best first: need before greed/disenchant before pass before not chosen yet, then the number
+function L.Sorted(e)
+    local list = {}
+    for _, who in ipairs(e.order) do
+        local r = e.rolls[who]
+        list[#list + 1] = { who = who, how = r.how, num = r.num, p = r.how and (L.PRIO[r.how] or 0) or -1 }
+    end
+    table.sort(list, function(a, b)
+        if a.p ~= b.p then return a.p > b.p end
+        if (a.num or -1) ~= (b.num or -1) then return (a.num or -1) > (b.num or -1) end
+        return a.who < b.who
+    end)
+    return list
+end
+
+function L.RollText(r)
+    if not r or not r.how then return "-" end
+    local t = L.WORD[r.how] or r.how
+    if r.num then t = t .. " " .. r.num end
+    return t
+end
+
+function L.Chosen(e)
+    local n = 0
+    for _, who in ipairs(e.order) do if e.rolls[who].how then n = n + 1 end end
+    return n
+end
+
+local function groupSize()
+    local n = GetNumGroupMembers and GetNumGroupMembers() or 0
+    return (type(n) == "number" and n > 0) and n or nil
+end
+
+-- the three text lines of a card
+function L.Lines(e)
+    local me = L.Me()
+    local mine = e.rolls[me]
+    local you = "You: " .. (mine and L.RollText(mine) or "-")
+    local top
+    if e.allPassed then
+        top = "Everyone passed"
+    elseif e.done then
+        if e.winner == me then top = "You won!"
+        else top = "Won by " .. tostring(e.winner) .. (e.winHow and (" (" .. L.RollText({ how = e.winHow, num = e.winNum }) .. ")") or "") end
+    else
+        local t = L.Top(e)
+        if t then
+            top = "Top: " .. (t.who == me and "You" or t.who) .. " - " .. L.RollText(t)
+        else
+            local size = groupSize()
+            top = "Chosen: " .. L.Chosen(e) .. (size and (" of " .. size) or "")
+        end
+    end
+    return you, top
+end
+
+function L.TimeLeft(e)
+    if e.done or not e.dur then return nil end
+    local left = e.t0 + e.dur - now()
+    if left <= 0 then return nil end
+    return math.floor(left + 0.5)
+end
+
+-- cards whose time is over go away
+function L.Tick()
+    local t = now()
+    local changed = false
+    for i = #entries, 1, -1 do
+        local e = entries[i]
+        if e.done and t - e.done >= L.KEEP then
+            table.remove(entries, i); changed = true
+        elseif not e.done and t - e.t0 > ((e.dur and e.rollID) and (e.dur + L.LATE) or L.NO_TIME) then
+            e.done, e.ended = t, true; changed = true
+        end
+    end
+    if changed or #entries > 0 then L.Render() end
+end
+
+function L.Entries() return entries end
+function L.Clear() entries = {}; L.Render() end
+
+----------------------------------------------------------------------
+-- Chat filter
+----------------------------------------------------------------------
+function L.Filter(_, _, msg)
+    if not L.Enabled() or not str(msg) then return false end
+    local x = L.Parse(msg)
+    return (x and L.HIDE[x.kind]) and true or false
+end
+
+----------------------------------------------------------------------
+-- Frames
+----------------------------------------------------------------------
+local function qualityColor(link)
+    local hex = str(link) and link:match("|c(%x%x%x%x%x%x%x%x)")
+    return hex and ("|c" .. hex) or "|cffffffff"
+end
+
+local function itemName(link)
+    return str(link) and link:match("|h%[(.-)%]|h") or "?"
+end
+
+local function icon(e)
+    if e.rollID and GetLootRollItemInfo then
+        local tex = GetLootRollItemInfo(e.rollID)
+        if tex then return tex end
+    end
+    local f = C_Item and C_Item.GetItemIconByID or GetItemIcon
+    local id = str(e.link) and tonumber(e.link:match("item:(%d+)"))
+    local tex = (f and id) and f(id) or nil
+    return tex or 134400
+end
+
+function L.ApplyPosition()
+    if not holder then return end
+    holder:ClearAllPoints()
+    local p = OMQ.db and OMQ.db.lootRollPos
+    if p and p[1] == "TOPLEFT" then
+        holder:SetPoint("TOPLEFT", UIParent, "TOPLEFT", p[3], p[4])
+    else
+        holder:SetPoint("LEFT", UIParent, "LEFT", 30, 120)
+    end
+end
+
+local function savePosition()
+    if not holder then return end
+    local left, top = holder:GetLeft(), holder:GetTop()
+    if not (left and top) then return end
+    local pl, pt = UIParent:GetLeft() or 0, UIParent:GetTop() or 0
+    OMQ.db.lootRollPos = { "TOPLEFT", "TOPLEFT", left - pl, top - pt }
+end
+
+local function build()
+    if holder then return end
+    holder = CreateFrame("Frame", "OneMoreQuestLootRolls", UIParent)
+    holder:SetSize(L.WIDTH, 10)
+    holder:SetMovable(true)
+    holder:SetClampedToScreen(true)
+    holder:SetFrameStrata("MEDIUM")
+    L.ApplyPosition()
+    holder:Hide()
+end
+
+local function makeCard(i)
+    local c = CreateFrame("Frame", "OneMoreQuestLootRoll" .. i, holder, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    c:SetWidth(L.WIDTH)
+    if c.SetBackdrop then
+        c:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+    end
+    local b = CreateFrame("Button", nil, c)
+    b:SetSize(34, 34)
+    b:SetPoint("TOPLEFT", c, "TOPLEFT", 5, -5)
+    b.tex = b:CreateTexture(nil, "ARTWORK")
+    b.tex:SetAllPoints()
+    b.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    b:RegisterForDrag("LeftButton")
+    b:SetScript("OnDragStart", function() if moveMode then holder:StartMoving() end end)
+    b:SetScript("OnDragStop", function() holder:StopMovingOrSizing(); savePosition(); L.ApplyPosition() end)
+    b:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if moveMode then
+            GameTooltip:AddLine("Roll view", 1, 0.82, 0)
+            GameTooltip:AddLine("Drag the icon to move the view", 0.7, 0.85, 1)
+        elseif c.entry and str(c.entry.link) and GameTooltip.SetHyperlink then
+            GameTooltip:SetHyperlink(c.entry.link)
+        end
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    b:SetScript("OnClick", function()
+        if moveMode or not (c.entry and str(c.entry.link)) then return end
+        if HandleModifiedItemClick then HandleModifiedItemClick(c.entry.link) end
+    end)
+    c.icon = b
+    c.name = c:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    c.name:SetPoint("TOPLEFT", b, "TOPRIGHT", 6, 0)
+    c.name:SetPoint("RIGHT", c, "RIGHT", -44, 0)
+    c.name:SetJustifyH("LEFT")
+    c.name:SetWordWrap(false)
+    c.time = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    c.time:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24, -7)
+    c.you = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    c.you:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -2)
+    c.you:SetJustifyH("LEFT")
+    c.top = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    c.top:SetPoint("TOPLEFT", c.you, "BOTTOMLEFT", 0, -1)
+    c.top:SetJustifyH("LEFT")
+    local t = CreateFrame("Button", nil, c)
+    t:SetSize(18, 18)
+    t:SetPoint("TOPRIGHT", c, "TOPRIGHT", -3, -3)
+    t.label = t:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    t.label:SetPoint("CENTER")
+    t:SetScript("OnClick", function()
+        if c.entry then c.entry.open = not c.entry.open; L.Render() end
+    end)
+    t:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine((c.entry and c.entry.open) and "Hide the rolls" or "Show all rolls", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    t:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    c.toggle = t
+    c.rows = {}
+    cards[i] = c
+    return c
+end
+
+local function row(c, i)
+    local r = c.rows[i]
+    if r then return r end
+    r = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    r:SetPoint("TOPLEFT", c, "TOPLEFT", 12, -44 - (i - 1) * 13)
+    r:SetJustifyH("LEFT")
+    c.rows[i] = r
+    return r
+end
+
+local SAMPLE = { link = "|cff0070dd|Hitem:0|h[Roll view]|h|r", rolls = {}, order = {}, sample = true }
+
+local function paint(c, e)
+    c.entry = e
+    local me = L.Me()
+    local front = not e.sample and L.IAmTop(e)
+    local grey = e.done and not e.sample
+    c.icon.tex:SetTexture(e.sample and 134400 or icon(e))
+    if c.icon.tex.SetDesaturated then c.icon.tex:SetDesaturated(grey and true or false) end
+    c.name:SetText(e.sample and "Roll view - drag the icon" or (qualityColor(e.link) .. itemName(e.link) .. "|r"))
+    local left = L.TimeLeft(e)
+    c.time:SetText(left and string.format("%d:%02d", math.floor(left / 60), left % 60) or "")
+    if e.sample then
+        c.you:SetText("You: Need 87"); c.top:SetText("Top: You - Need 87")
+    else
+        local you, top = L.Lines(e)
+        c.you:SetText(you); c.top:SetText(top)
+    end
+    if front then c.you:SetTextColor(0.3, 1, 0.3) elseif grey then c.you:SetTextColor(0.6, 0.6, 0.6) else c.you:SetTextColor(1, 1, 1) end
+    if grey then c.top:SetTextColor(0.75, 0.75, 0.75) else c.top:SetTextColor(1, 0.82, 0) end
+    if c.SetBackdropColor then
+        c:SetBackdropColor(0.05, 0.05, 0.05, grey and 0.55 or 0.8)
+        if front then c:SetBackdropBorderColor(0.2, 1, 0.2, 1)
+        elseif grey then c:SetBackdropBorderColor(0.35, 0.35, 0.35, 1)
+        else c:SetBackdropBorderColor(0.64, 0.50, 0.21, 1) end
+    end
+    c.toggle.label:SetText(e.open and "-" or "+")
+    if e.sample then c.toggle:Hide() else c.toggle:Show() end
+    local n = 0
+    if e.open and not e.sample then
+        local list = L.Sorted(e)
+        for i, r in ipairs(list) do
+            if i > L.MAX_ROWS then
+                n = n + 1
+                local fs = row(c, n)
+                fs:SetText("... and " .. (#list - L.MAX_ROWS) .. " more"); fs:SetTextColor(0.6, 0.6, 0.6); fs:Show()
+                break
+            end
+            n = n + 1
+            local fs = row(c, n)
+            fs:SetText((r.how and L.RollText(r) or "not chosen yet") .. "  " .. (r.who == me and "You" or r.who))
+            if r.who == me then fs:SetTextColor(0.3, 1, 0.3)
+            elseif r.who == e.winner then fs:SetTextColor(1, 0.82, 0)
+            elseif not r.how or r.how == "pass" then fs:SetTextColor(0.6, 0.6, 0.6)
+            else fs:SetTextColor(1, 1, 1) end
+            fs:Show()
+        end
+        if n == 0 then
+            n = 1
+            local fs = row(c, 1)
+            fs:SetText("No rolls yet"); fs:SetTextColor(0.6, 0.6, 0.6); fs:Show()
+        end
+    end
+    for i = n + 1, #c.rows do c.rows[i]:Hide() end
+    c:SetHeight(44 + n * 13 + (n > 0 and 4 or 0))
+    c:Show()
+end
+
+function L.Render()
+    if not holder then return end
+    local list = entries
+    if not L.Enabled() then list = {} end
+    if moveMode and #list == 0 then list = { SAMPLE } end
+    local prev
+    for i, e in ipairs(list) do
+        local c = cards[i] or makeCard(i)
+        c:ClearAllPoints()
+        if prev then c:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -4) else c:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0) end
+        paint(c, e)
+        prev = c
+    end
+    for i = #list + 1, #cards do cards[i]:Hide(); cards[i].entry = nil end
+    if #list > 0 then holder:Show() else holder:Hide() end
+end
+
+function L.Frames() return holder, cards end
+
+----------------------------------------------------------------------
+-- Test: two items, choices, numbers and winners with the game's own templates
+----------------------------------------------------------------------
+local function fmt(name, ...)
+    local f = _G[name]
+    if not str(f) then return nil end
+    local ok, s = pcall(string.format, f, ...)
+    return ok and s or nil
+end
+
+function L.Test()
+    local me = L.Me()
+    local function linkOf(id, fallback)
+        local l
+        if GetItemInfo then l = select(2, GetItemInfo(id)) end
+        return str(l) and l or fallback
+    end
+    local a = linkOf(2140, "|cff1eff00|Hitem:2140::::::::1:::::::::|h[Test Sword]|h|r")
+    local b = linkOf(4369, "|cff0070dd|Hitem:4369::::::::1:::::::::|h[Test Rifle]|h|r")
+    local steps = {
+        { 0, "LOOT_ROLL_NEED_SELF", a }, { 0.5, "LOOT_ROLL_NEED", "Karl", a }, { 1, "LOOT_ROLL_GREED", "Hans", a },
+        { 1.5, "LOOT_ROLL_GREED_SELF", b }, { 2, "LOOT_ROLL_PASSED", "Karl", b }, { 2.5, "LOOT_ROLL_GREED", "Hans", b },
+        { 4, "LOOT_ROLL_ROLLED_NEED", 87, a, me }, { 4, "LOOT_ROLL_ROLLED_NEED", 91, a, "Karl" },
+        { 4, "LOOT_ROLL_ROLLED_GREED", 55, a, "Hans" }, { 4.2, "LOOT_ROLL_WON", "Karl", a },
+        { 5, "LOOT_ROLL_ROLLED_GREED", 64, b, me }, { 5, "LOOT_ROLL_ROLLED_GREED", 12, b, "Hans" },
+        { 5.2, "LOOT_ROLL_YOU_WON", b },
+    }
+    for _, s in ipairs(steps) do
+        local args = { select(3, unpack(s)) }
+        local fire = function() local m = fmt(s[2], unpack(args)); if m then L.OnMsg(m) end end
+        if C_Timer and s[1] > 0 then C_Timer.After(s[1], fire) else fire() end
+    end
+end
+
+----------------------------------------------------------------------
+-- Wiring
+----------------------------------------------------------------------
+local ev = CreateFrame("Frame")
+ev:RegisterEvent("START_LOOT_ROLL")
+ev:RegisterEvent("CHAT_MSG_LOOT")
+ev:SetScript("OnEvent", function(_, event, a, b)
+    if not L.Enabled() then return end
+    if event == "START_LOOT_ROLL" then L.Start(a, b)
+    elseif event == "CHAT_MSG_LOOT" then L.OnMsg(a) end
+end)
+
+local registered = false
+OMQ:On("READY", function()
+    build()
+    if not registered and ChatFrame_AddMessageEventFilter then
+        registered = true
+        pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_LOOT", L.Filter)
+    end
+    if C_Timer and C_Timer.NewTicker then C_Timer.NewTicker(0.5, function() if #entries > 0 then L.Tick() end end) end
+    L.Render()
+end)
+
+OMQ:On("MOVE_MODE", function(on)
+    moveMode = on and true or false
+    if not moveMode then savePosition() end
+    L.Render()
+end)
+
+OMQ:RegisterCommand("rolls", function(arg)
+    arg = arg or ""
+    if arg == "reset" then
+        if OMQ.db then OMQ.db.lootRollPos = nil end
+        L.ApplyPosition()
+        OMQ:Print("Roll view: position reset")
+    elseif arg == "test" then
+        L.Test()
+    elseif arg == "clear" then
+        L.Clear()
+    else
+        OMQ:Print("Roll view: " .. (L.Enabled() and "on" or "off") .. ", " .. #entries .. " item(s). /omq rolls test | reset | clear")
+    end
+end)
