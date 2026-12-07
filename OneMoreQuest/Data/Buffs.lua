@@ -9,6 +9,9 @@
 -- kind "aura": aura on the unit; kind "weapon": weapon enchantment (imbue, poison)
 -- minRage:     only asked for with at least this much rage (warrior)
 -- pets:        also checked on the group's hunter pets and Voidwalkers (option thornsPets, decision 715)
+-- raid:        the raid-wide version (decision 873): in a raid the whole raid is checked, and when two or more
+--              members lack the buff there is one card that casts this spell instead of one card per member
+-- raidOnly:    only asked for inside a raid (Shadow Protection, decision 873)
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -26,15 +29,18 @@ OMQ.buffGroups = {
     },
     PRIEST = {
         { id = "fortitude", label = "Fortitude", scope = "all", kind = "aura",
-          cast = { 1243 }, spells = { 1243, 21562 } },
+          cast = { 1243 }, spells = { 1243, 21562 }, raid = { 21562 } },             -- Prayer of Fortitude
         { id = "spirit", label = "Divine Spirit", scope = "all", kind = "aura",
-          cast = { 14752 }, spells = { 14752, 27681 } },
+          cast = { 14752 }, spells = { 14752, 27681 }, raid = { 27681 } },           -- Prayer of Spirit
+        -- decision 873: Shadow Protection only in a raid; from two members on Prayer of Shadow Protection
+        { id = "shadowprot", label = "Shadow Protection", scope = "all", kind = "aura", raidOnly = true,
+          cast = { 976 }, spells = { 976, 27683 }, raid = { 27683 } },
         { id = "innerfire", label = "Inner Fire", scope = "self", kind = "aura",
           cast = { 588 }, spells = { 588 } },
     },
     MAGE = {
         { id = "intellect", label = "Arcane Intellect", scope = "all", kind = "aura",
-          cast = { 1459 }, spells = { 1459, 23028 } },
+          cast = { 1459 }, spells = { 1459, 23028 }, raid = { 23028 } },             -- Arcane Brilliance
         -- Frost Armor, Ice Armor and Mage Armor: any one of them is fine. When none is up there
         -- are two cards: Mage Armor, and Ice Armor (the replacement of Frost Armor) or Frost
         -- Armor as long as Ice Armor is not learned. Highest rank first inside each choice.
@@ -76,7 +82,7 @@ OMQ.buffGroups = {
     },
     DRUID = {
         { id = "motw", label = "Mark of the Wild", scope = "all", kind = "aura",
-          cast = { 1126 }, spells = { 1126, 21849 } },
+          cast = { 1126 }, spells = { 1126, 21849 }, raid = { 21849 } },             -- Gift of the Wild
         -- pets = true (decision 715): also on the hunter pets and Voidwalkers of the group (partypet1-4)
         { id = "thorns", label = "Thorns", scope = "all", kind = "aura", pets = true,
           cast = { 467 }, spells = { 467 } },

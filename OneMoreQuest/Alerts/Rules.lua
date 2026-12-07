@@ -1408,6 +1408,7 @@ M:Register({
         local _, class = UnitClass("player")
         local groups = OMQ.buffGroups and OMQ.buffGroups[class]
         if not groups then return nil end
+        local inRaid = IsInRaid and IsInRaid() and true or false
         local result = {}
         for _, g in ipairs(groups) do
             if g.kind == "weaponchoice" then
@@ -1490,10 +1491,22 @@ M:Register({
                             }
                         end
                     end
-                else
+                elseif not (g.raidOnly and not inRaid) then
                     local units = { "player" }
                     local owners = {}
-                    if g.scope == "all" then
+                    -- decision 873: a buff with a raid-wide version is checked on the whole raid
+                    local raidWide = inRaid and g.scope == "all" and g.raid ~= nil
+                    local missing = {}
+                    if raidWide then
+                        local me = UnitGUID("player")
+                        for i = 1, 40 do
+                            local u = "raid" .. i
+                            local guid = UnitExists(u) and UnitGUID(u)
+                            if guid and not (me and not isSecret(guid) and not isSecret(me) and guid == me) then
+                                units[#units + 1] = u
+                            end
+                        end
+                    elseif g.scope == "all" then
                         for i = 1, 4 do units[#units + 1] = "party" .. i end
                         -- decision 715: Thorns also on the hunter pets and Voidwalkers of the group
                         if g.pets and OMQ.db.options.thornsPets ~= false then
@@ -1532,15 +1545,39 @@ M:Register({
                                             who = n .. " (pet of " .. o .. ") is"
                                         end
                                     end
-                                    result[#result + 1] = {
+                                    local card = {
                                         key = "buff:" .. (UnitGUID(unit) or unit) .. ":" .. g.id,
                                         text = who .. " missing " .. g.label,
                                         icon = gicon, color = PINK,
                                         cast = castFor(castId, unit), unit = unit,
                                     }
+                                    result[#result + 1] = card
+                                    missing[#missing + 1] = card
                                 end
                             end
                         end
+                    end
+                    -- decision 873: two or more raid members lack it -> one card with the raid-wide buff
+                    local raidId = raidWide and #missing >= 2 and knowsAny(g.raid)
+                    if raidId then
+                        -- the rank must work on the lowest member who lacks it
+                        local low
+                        for _, c in ipairs(missing) do
+                            local lvl = UnitLevel and UnitLevel(c.unit)
+                            if type(lvl) == "number" and not isSecret(lvl) and (not low or lvl < low) then low = lvl end
+                        end
+                        local unit = missing[1].unit
+                        local keep = {}
+                        for _, c in ipairs(missing) do keep[c] = true end
+                        for i = #result, 1, -1 do if keep[result[i]] then table.remove(result, i) end end
+                        local rname = spellName(raidId)
+                        result[#result + 1] = {
+                            key = "buff:raid:" .. g.id,
+                            text = #missing .. " in the raid are missing " .. g.label
+                                .. (rname and (": " .. rname) or ""),
+                            icon = spellIcon(raidId) or gicon, color = PINK,
+                            cast = castForLevel(raidId, low), unit = unit,
+                        }
                     end
                 end
             end
