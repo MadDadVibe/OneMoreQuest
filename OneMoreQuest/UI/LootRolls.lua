@@ -16,10 +16,10 @@ OMQ.LootRolls = L
 L.KEEP = 30              -- seconds a finished card stays (grey)
 L.LATE = 120             -- seconds after the roll time a card without winner ends by itself
 L.NO_TIME = 300          -- the same for a card that started from a chat line (no roll time known)
-L.WIDTH = 290
+L.WIDTH = 330
 L.MAX_ROWS = 20          -- rows of the open list, more = "... and N more"
 L.ROW_TOP = 49           -- first row of the open list below the card top
-L.BTN = 44               -- roll button size (fix 872: double size, right of the card)
+L.BTN = 33               -- roll button size (fix 874: 25 % smaller than 44, inside the card left of +/-)
 L.BUTTONS = {            -- roll type for RollOnLoot, texture, tooltip
     { 1, "Interface\\Buttons\\UI-GroupLoot-Dice-Up", "Need" },
     { 2, "Interface\\Buttons\\UI-GroupLoot-Coin-Up", "Greed" },
@@ -517,7 +517,7 @@ local function makeCard(i)
     for k, def in ipairs(L.BUTTONS) do
         local rb = CreateFrame("Button", nil, c)
         rb:SetSize(L.BTN, L.BTN)
-        rb:SetPoint("TOPLEFT", c, "TOPRIGHT", 4 + (k - 1) * (L.BTN + 2), 0)
+        rb:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24 - (#L.BUTTONS - k) * (L.BTN + 2), -4)
         rb.tex = rb:CreateTexture(nil, "ARTWORK")
         rb.tex:SetAllPoints()
         rb.tex:SetTexture(def[2])
@@ -584,7 +584,7 @@ local function paint(c, e)
             rb:Hide()
         end
     end
-    local shift = 0                      -- the buttons sit right of the card
+    local shift = choose and (#c.buttons * (L.BTN + 2)) or 0     -- time and name move left of the buttons
     c.time:ClearAllPoints()
     c.time:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24 - shift, -7)
     c.name:ClearAllPoints()
