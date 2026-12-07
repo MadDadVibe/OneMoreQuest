@@ -643,7 +643,7 @@ local function allSections()
               click = function() OMQ.ChatWindow:Toggle() end },
             -- decision 869: the roll view
             { type = "check", label = "Item rolls in their own view",
-              tip = "The need/greed/disenchant/pass lines and the roll numbers of group loot leave the chat. A small view on the left shows one card per item: your roll, the highest roll (green when you are in front) and + for every roll. The winner line stays in the chat. Move mode: drag the item icon. /omq rolls test shows a test.",
+              tip = "The need/greed/disenchant/pass lines and the roll numbers of group loot leave the chat. A small view on the left shows one card per item with Need / Greed / Pass buttons and a time bar (the game's own roll window is hidden), your roll, the highest roll (green when you are in front) and + for every roll. The winner line stays in the chat. Move mode: drag the item icon. /omq rolls test shows a test.",
               get = function() return OMQ.db.options.lootRolls ~= false end,
               set = function(v)
                   OMQ.db.options.lootRolls = v and true or false

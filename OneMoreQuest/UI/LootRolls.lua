@@ -3,7 +3,8 @@
 -- small view on the left instead: one card per item (icon with the item tooltip, time left, my roll, the highest
 -- roll, green when I am in front) and a +/- button that lists every roll. Several items at once = several cards.
 -- The winner line ("X won: item", "Everyone passed on: item") stays in the chat; a finished card stays 30 s
--- grey and goes away. The game's own need/greed popup stays as it is: this view only shows.
+-- grey and goes away. Decision 870 (v1.42.0): the card has Need / Greed / Pass buttons (RollOnLoot, no disenchant on
+-- Forever), a time bar and OMQ's upgrade arrow; the game's own roll window is hidden while the view is on.
 -- Lines are read with the game's own text templates (LOOT_ROLL_*), so German and English clients both work.
 -- Move mode: drag the item icon (left mouse, Shift + left as asked by MadDadVibe works too).
 local ADDON, OMQ = ...
@@ -15,8 +16,14 @@ OMQ.LootRolls = L
 L.KEEP = 30              -- seconds a finished card stays (grey)
 L.LATE = 120             -- seconds after the roll time a card without winner ends by itself
 L.NO_TIME = 300          -- the same for a card that started from a chat line (no roll time known)
-L.WIDTH = 250
+L.WIDTH = 290
 L.MAX_ROWS = 20          -- rows of the open list, more = "... and N more"
+L.ROW_TOP = 49           -- first row of the open list below the card top
+L.BUTTONS = {            -- roll type for RollOnLoot, texture, tooltip
+    { 1, "Interface\\Buttons\\UI-GroupLoot-Dice-Up", "Need" },
+    { 2, "Interface\\Buttons\\UI-GroupLoot-Coin-Up", "Greed" },
+    { 0, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", "Pass" },
+}
 L.PRIO = { need = 3, greed = 2, de = 2, pass = 0 }
 L.WORD = { need = "Need", greed = "Greed", de = "Disenchant", pass = "Pass" }
 
@@ -27,6 +34,13 @@ local cards = {}
 
 local function str(x) return type(x) == "string" and not (issecretvalue and issecretvalue(x)) end
 local function now() return GetTime and GetTime() or 0 end
+
+local function fmt(name, ...)
+    local f = _G[name]
+    if not str(f) then return nil end
+    local ok, s = pcall(string.format, f, ...)
+    return ok and s or nil
+end
 
 function L.Enabled()
     return not (OMQ.db and OMQ.db.options and OMQ.db.options.lootRolls == false)
@@ -287,6 +301,90 @@ function L.Tick()
     if changed or #entries > 0 then L.Render() end
 end
 
+-- may I still choose on this card (roll window of the game still open for it, no own choice yet)
+function L.CanChoose(e)
+    if not e or e.sample or e.done or e.closed or not (e.rollID or e.test) then return false end
+    local mine = e.rolls[L.Me()]
+    if (mine and mine.how) or e.picked then return false end
+    return true
+end
+
+-- the game's own flags: { need = bool, greed = bool }; nil from the game = allowed
+function L.Allowed(e)
+    local ok = { need = true, greed = true }
+    if e and e.rollID and GetLootRollItemInfo then
+        local r = { pcall(GetLootRollItemInfo, e.rollID) }
+        if r[1] then
+            if r[7] == false then ok.need = false end
+            if r[8] == false then ok.greed = false end
+        end
+    end
+    return ok
+end
+
+-- a click on a roll button
+function L.Choose(e, rollType)
+    if not L.CanChoose(e) then return false end
+    local allowed = L.Allowed(e)
+    if rollType == 1 and not allowed.need then return false end
+    if rollType == 2 and not allowed.greed then return false end
+    if e.test then
+        local m = fmt(L.TEST_TEMPLATE[rollType], e.link)
+        if m then L.OnMsg(m) end
+        return true
+    end
+    local f = RollOnLoot or (C_Loot and C_Loot.RollOnLoot)
+    if not f then return false end
+    f(e.rollID, rollType)
+    e.picked = rollType                 -- buttons go at once; the chat line names the choice
+    L.Render()
+    return true
+end
+
+function L.OnCancel(rollID)
+    for _, e in ipairs(entries) do if e.rollID == rollID then e.closed = true end end
+    L.Render()
+end
+
+----------------------------------------------------------------------
+-- The game's roll window: hidden while the view is on and has the card
+----------------------------------------------------------------------
+function L.HasCard(rollID)
+    for _, e in ipairs(entries) do if e.rollID == rollID and not e.done then return true end end
+    return false
+end
+
+function L.HideGameFrame(f)
+    if not (f and L.Enabled()) then return false end
+    local id = f.rollID
+    if type(id) ~= "number" or not L.HasCard(id) then return false end
+    if f.IsShown and f:IsShown() then f:Hide() end
+    return true
+end
+
+function L.HideGameFrames()
+    local n = 0
+    for i = 1, (NUM_GROUP_LOOT_FRAMES or 4) do
+        if L.HideGameFrame(_G["GroupLootFrame" .. i]) then n = n + 1 end
+    end
+    return n
+end
+
+local hooked = {}
+function L.HookGameFrames()
+    for i = 1, (NUM_GROUP_LOOT_FRAMES or 4) do
+        local f = _G["GroupLootFrame" .. i]
+        if f and not hooked[f] and f.HookScript then
+            hooked[f] = true
+            f:HookScript("OnShow", function(self) L.HideGameFrame(self) end)
+        end
+    end
+    if not hooked.open and hooksecurefunc and _G.GroupLootFrame_OpenNewFrame then
+        hooked.open = true
+        hooksecurefunc("GroupLootFrame_OpenNewFrame", function() L.HideGameFrames() end)
+    end
+end
+
 function L.Entries() return entries end
 function L.Clear() entries = {}; L.Render() end
 
@@ -391,6 +489,7 @@ local function makeCard(i)
     c.name:SetWordWrap(false)
     c.time = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     c.time:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24, -7)
+    c.time:SetJustifyH("RIGHT")
     c.you = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     c.you:SetPoint("TOPLEFT", c.name, "BOTTOMLEFT", 0, -2)
     c.you:SetJustifyH("LEFT")
@@ -413,6 +512,36 @@ local function makeCard(i)
     end)
     t:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     c.toggle = t
+    c.buttons = {}
+    for k, def in ipairs(L.BUTTONS) do
+        local rb = CreateFrame("Button", nil, c)
+        rb:SetSize(22, 22)
+        rb:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24 - (#L.BUTTONS - k) * 24, -2)
+        rb.tex = rb:CreateTexture(nil, "ARTWORK")
+        rb.tex:SetAllPoints()
+        rb.tex:SetTexture(def[2])
+        local hl = rb:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.2)
+        rb.rollType, rb.word = def[1], def[3]
+        rb:SetScript("OnClick", function(self) if self.allowed and c.entry then L.Choose(c.entry, self.rollType) end end)
+        rb:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+            GameTooltip:AddLine(self.word, 1, 1, 1)
+            if not self.allowed then GameTooltip:AddLine("The game does not allow it for this item", 1, 0.3, 0.3) end
+            GameTooltip:Show()
+        end)
+        rb:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        c.buttons[k] = rb
+    end
+    local bar = CreateFrame("StatusBar", nil, c)
+    bar:SetPoint("TOPLEFT", c, "TOPLEFT", 5, -42)
+    bar:SetPoint("TOPRIGHT", c, "TOPRIGHT", -5, -42)
+    bar:SetHeight(3)
+    if bar.SetStatusBarTexture then bar:SetStatusBarTexture("Interface\\Buttons\\WHITE8x8") end
+    if bar.SetStatusBarColor then bar:SetStatusBarColor(1, 0.82, 0) end
+    c.bar = bar
     c.rows = {}
     cards[i] = c
     return c
@@ -422,7 +551,7 @@ local function row(c, i)
     local r = c.rows[i]
     if r then return r end
     r = c:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    r:SetPoint("TOPLEFT", c, "TOPLEFT", 12, -44 - (i - 1) * 13)
+    r:SetPoint("TOPLEFT", c, "TOPLEFT", 12, -L.ROW_TOP - (i - 1) * 13)
     r:SetJustifyH("LEFT")
     c.rows[i] = r
     return r
@@ -440,6 +569,34 @@ local function paint(c, e)
     c.name:SetText(e.sample and "Roll view - drag the icon" or (qualityColor(e.link) .. itemName(e.link) .. "|r"))
     local left = L.TimeLeft(e)
     c.time:SetText(left and string.format("%d:%02d", math.floor(left / 60), left % 60) or "")
+    -- roll buttons while I may still choose; the time and the name move left of them
+    local choose = L.CanChoose(e)
+    local allowed = choose and L.Allowed(e) or nil
+    for _, rb in ipairs(c.buttons) do
+        if choose then
+            rb.allowed = (rb.rollType == 1 and allowed.need) or (rb.rollType == 2 and allowed.greed) or rb.rollType == 0
+            if rb.tex.SetDesaturated then rb.tex:SetDesaturated(not rb.allowed) end
+            rb.tex:SetAlpha(rb.allowed and 1 or 0.4)
+            rb:Show()
+        else
+            rb.allowed = false
+            rb:Hide()
+        end
+    end
+    local shift = choose and (#c.buttons * 24) or 0
+    c.time:ClearAllPoints()
+    c.time:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24 - shift, -7)
+    c.name:ClearAllPoints()
+    c.name:SetPoint("TOPLEFT", c.icon, "TOPRIGHT", 6, 0)
+    c.name:SetPoint("RIGHT", c, "RIGHT", -60 - shift, 0)
+    if left and e.dur and e.dur > 0 then
+        if c.bar.SetMinMaxValues then c.bar:SetMinMaxValues(0, e.dur) end
+        if c.bar.SetValue then c.bar:SetValue(left) end
+        c.bar:Show()
+    else
+        c.bar:Hide()
+    end
+    if not e.sample and OMQ.UpgradeArrows and OMQ.UpgradeArrows.Mark then pcall(OMQ.UpgradeArrows.Mark, c.icon, e.link) end
     if e.sample then
         c.you:SetText("You: Need 87"); c.top:SetText("Top: You - Need 87")
     else
@@ -482,7 +639,7 @@ local function paint(c, e)
         end
     end
     for i = n + 1, #c.rows do c.rows[i]:Hide() end
-    c:SetHeight(44 + n * 13 + (n > 0 and 4 or 0))
+    c:SetHeight(L.ROW_TOP - 1 + n * 13 + (n > 0 and 4 or 0))
     c:Show()
 end
 
@@ -508,13 +665,12 @@ function L.Frames() return holder, cards end
 ----------------------------------------------------------------------
 -- Test: two items, choices, numbers and winners with the game's own templates
 ----------------------------------------------------------------------
-local function fmt(name, ...)
-    local f = _G[name]
-    if not str(f) then return nil end
-    local ok, s = pcall(string.format, f, ...)
-    return ok and s or nil
-end
 
+L.TEST_TEMPLATE = { [1] = "LOOT_ROLL_NEED_SELF", [2] = "LOOT_ROLL_GREED_SELF", [0] = "LOOT_ROLL_PASSED_SELF" }
+L.TEST_ROLL = { need = "LOOT_ROLL_ROLLED_NEED", greed = "LOOT_ROLL_ROLLED_GREED" }
+
+-- /omq rolls test: two cards with buttons (a click only writes the game's own line, nothing is rolled), the others
+-- choose, after 7 s my choice is made for me if I did not click, after 9 s the numbers and the winner come
 function L.Test()
     local me = L.Me()
     local function linkOf(id, fallback)
@@ -524,19 +680,33 @@ function L.Test()
     end
     local a = linkOf(2140, "|cff1eff00|Hitem:2140::::::::1:::::::::|h[Test Sword]|h|r")
     local b = linkOf(4369, "|cff0070dd|Hitem:4369::::::::1:::::::::|h[Test Rifle]|h|r")
-    local steps = {
-        { 0, "LOOT_ROLL_NEED_SELF", a }, { 0.5, "LOOT_ROLL_NEED", "Karl", a }, { 1, "LOOT_ROLL_GREED", "Hans", a },
-        { 1.5, "LOOT_ROLL_GREED_SELF", b }, { 2, "LOOT_ROLL_PASSED", "Karl", b }, { 2.5, "LOOT_ROLL_GREED", "Hans", b },
-        { 4, "LOOT_ROLL_ROLLED_NEED", 87, a, me }, { 4, "LOOT_ROLL_ROLLED_NEED", 91, a, "Karl" },
-        { 4, "LOOT_ROLL_ROLLED_GREED", 55, a, "Hans" }, { 4.2, "LOOT_ROLL_WON", "Karl", a },
-        { 5, "LOOT_ROLL_ROLLED_GREED", 64, b, me }, { 5, "LOOT_ROLL_ROLLED_GREED", 12, b, "Hans" },
-        { 5.2, "LOOT_ROLL_YOU_WON", b },
-    }
-    for _, s in ipairs(steps) do
-        local args = { select(3, unpack(s)) }
-        local fire = function() local m = fmt(s[2], unpack(args)); if m then L.OnMsg(m) end end
-        if C_Timer and s[1] > 0 then C_Timer.After(s[1], fire) else fire() end
-    end
+    local ea, eb = newEntry(a, nil, 12), newEntry(b, nil, 12)
+    ea.test, eb.test = true, true
+    L.Render()
+    local function at(t, fn) if C_Timer and t > 0 then C_Timer.After(t, fn) else fn() end end
+    local function line(name, ...) local m = fmt(name, ...); if m then L.OnMsg(m) end end
+    at(0.5, function() line("LOOT_ROLL_NEED", "Karl", a) end)
+    at(1, function() line("LOOT_ROLL_GREED", "Hans", a) end)
+    at(2, function() line("LOOT_ROLL_PASSED", "Karl", b) end)
+    at(2.5, function() line("LOOT_ROLL_GREED", "Hans", b) end)
+    at(7, function()
+        if not (ea.rolls[me] and ea.rolls[me].how) then L.Choose(ea, 1) end
+        if not (eb.rolls[me] and eb.rolls[me].how) then L.Choose(eb, 2) end
+    end)
+    local nums = { [ea] = { me = 87, Karl = 91, Hans = 55 }, [eb] = { me = 64, Hans = 12 } }
+    at(9, function()
+        for _, e in ipairs({ ea, eb }) do
+            for who, r in pairs(e.rolls) do
+                local t = r.how and L.TEST_ROLL[r.how]
+                local num = nums[e][who == me and "me" or who]
+                if t and num then line(t, num, e.link, who) end
+            end
+            local top = L.Top(e)
+            if not top then line("LOOT_ROLL_ALL_PASSED", e.link)
+            elseif top.who == me then line("LOOT_ROLL_YOU_WON", e.link)
+            else line("LOOT_ROLL_WON", top.who, e.link) end
+        end
+    end)
 end
 
 ----------------------------------------------------------------------
@@ -545,15 +715,21 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("START_LOOT_ROLL")
 ev:RegisterEvent("CHAT_MSG_LOOT")
+ev:RegisterEvent("CANCEL_LOOT_ROLL")
 ev:SetScript("OnEvent", function(_, event, a, b)
     if not L.Enabled() then return end
-    if event == "START_LOOT_ROLL" then L.Start(a, b)
-    elseif event == "CHAT_MSG_LOOT" then L.OnMsg(a) end
+    if event == "START_LOOT_ROLL" then
+        L.Start(a, b)
+        L.HookGameFrames()
+        L.HideGameFrames()
+    elseif event == "CHAT_MSG_LOOT" then L.OnMsg(a)
+    elseif event == "CANCEL_LOOT_ROLL" then L.OnCancel(a) end
 end)
 
 local registered = false
 OMQ:On("READY", function()
     build()
+    L.HookGameFrames()
     if not registered and ChatFrame_AddMessageEventFilter then
         registered = true
         pcall(ChatFrame_AddMessageEventFilter, "CHAT_MSG_LOOT", L.Filter)
