@@ -25,6 +25,11 @@ L.BUTTONS = {            -- roll type for RollOnLoot, texture, tooltip
     { 2, "Interface\\Buttons\\UI-GroupLoot-Coin-Up", "Greed" },
     { 0, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", "Pass" },
 }
+-- decision 877: a new card appears in the screen middle at 150 %, waits a moment, then glides to its place while it
+-- shrinks to 100 % (plain frames only, the buttons stay clickable on the way, also in a fight)
+L.FLY_SCALE = 1.5
+L.FLY_HOLD = 0.4         -- seconds in the middle
+L.FLY_TIME = 1.0         -- seconds of the way to its place
 L.PRIO = { need = 3, greed = 2, de = 2, pass = 0 }
 L.WORD = { need = "Need", greed = "Greed", de = "Disenchant", pass = "Pass" }
 
@@ -145,7 +150,7 @@ end
 ----------------------------------------------------------------------
 local function newEntry(link, rollID, seconds)
     local e = { link = link, key = L.ItemKey(link), rollID = rollID, t0 = now(), dur = seconds,
-                rolls = {}, order = {} }
+                rolls = {}, order = {}, fly = now() }
     entries[#entries + 1] = e
     return e
 end
@@ -723,7 +728,8 @@ local function paint(c, e)
         end
     end
     for i = n + 1, #c.rows do c.rows[i]:Hide() end
-    c:SetHeight(L.ROW_TOP - 1 + n * 13 + (n > 0 and 4 or 0))
+    c.h = L.ROW_TOP - 1 + n * 13 + (n > 0 and 4 or 0)
+    c:SetHeight(c.h)
     c:Show()
 end
 
@@ -732,16 +738,86 @@ function L.Render()
     local list = entries
     if not L.Enabled() then list = {}; L.UnmuteAll() end
     if moveMode and #list == 0 then list = { SAMPLE } end
-    local prev
+    -- every card sits at its own offset below the holder top (not chained to the card above), so a flying card
+    -- does not pull the cards below it along
+    local y = 0
     for i, e in ipairs(list) do
         local c = cards[i] or makeCard(i)
-        c:ClearAllPoints()
-        if prev then c:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, -4) else c:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0) end
         paint(c, e)
-        prev = c
+        c.y = y
+        L.Place(c)
+        y = y + (c.h or 40) + 4
     end
-    for i = #list + 1, #cards do cards[i]:Hide(); cards[i].entry = nil end
+    for i = #list + 1, #cards do cards[i]:Hide(); cards[i].entry = nil; cards[i].flying = false; cards[i]:SetScale(1) end
     if #list > 0 then holder:Show() else holder:Hide() end
+    L.FlyWatch()
+end
+
+----------------------------------------------------------------------
+-- Entrance (decision 877)
+----------------------------------------------------------------------
+local function ease(p) return 1 - (1 - p) * (1 - p) * (1 - p) end   -- fast start, soft arrival
+
+-- the share of the way done (0 = middle, 1 = at its place), nil = not flying (any more)
+function L.FlyProgress(e, t)
+    if type(e) ~= "table" or not e.fly or e.sample or moveMode then return nil end
+    local dt = (t or now()) - e.fly
+    if dt < 0 then dt = 0 end
+    if dt >= L.FLY_HOLD + L.FLY_TIME then e.fly = nil; return nil end
+    if dt <= L.FLY_HOLD then return 0 end
+    return ease((dt - L.FLY_HOLD) / L.FLY_TIME)
+end
+
+-- the card at its place, or on its way from the screen middle (centre and scale in UIParent units)
+function L.Place(c, t)
+    local e = c.entry
+    local p = L.FlyProgress(e, t)
+    c:ClearAllPoints()
+    if not p then
+        c.flying = false
+        c:SetScale(1)
+        c:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0 - (c.y or 0))
+        return
+    end
+    local w, h = L.WIDTH, c.h or 40
+    local left, top = holder:GetLeft(), holder:GetTop()
+    local uw, uh = UIParent:GetWidth(), UIParent:GetHeight()
+    if not (left and top and uw and uh) then
+        c.flying = false; c:SetScale(1); c:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0 - (c.y or 0)); return
+    end
+    local tx, ty = left + w / 2, top - (c.y or 0) - h / 2
+    local sx, sy = uw / 2, uh / 2
+    local cx, cy = sx + (tx - sx) * p, sy + (ty - sy) * p
+    local scale = L.FLY_SCALE + (1 - L.FLY_SCALE) * p
+    c.flying = true
+    c:SetScale(scale)
+    if c.SetFrameStrata then c:SetFrameStrata(p < 1 and "HIGH" or "MEDIUM") end
+    -- the offsets of a scaled frame count in its own units: divide by the scale
+    c:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / scale, cy / scale)
+    c.flyX, c.flyY, c.flyScale = cx, cy, scale
+end
+
+-- one step of every flying card; the driver runs only while a card flies
+local driver
+function L.FlyStep(t)
+    local any = false
+    for _, c in ipairs(cards) do
+        if type(c.entry) == "table" and (c.flying or (c.entry.fly and not c.entry.sample)) then
+            L.Place(c, t)
+            if c.flying then any = true elseif c.SetFrameStrata then c:SetFrameStrata("MEDIUM") end
+        end
+    end
+    return any
+end
+
+function L.FlyWatch()
+    local any = false
+    for _, c in ipairs(cards) do if type(c.entry) == "table" and c.flying then any = true end end
+    if not any then if driver then driver:SetScript("OnUpdate", nil) end; return end
+    driver = driver or CreateFrame("Frame")
+    driver:SetScript("OnUpdate", function()
+        if not L.FlyStep() then driver:SetScript("OnUpdate", nil) end
+    end)
 end
 
 function L.Frames() return holder, cards end
