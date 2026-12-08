@@ -78,6 +78,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - **PvP numbers on enemy nameplates:** how often you or your group killed him, how often he killed you, how often he killed the other dads.
 - **Shadow Word: Death kill glow** (priests) and **Overpower mark** on the mob that dodged (warriors).
 - Weapon set button that swaps between your two weapon sets, also in a fight; the bag key also opens the reagent bag.
+- **Equipment set button:** with two or more sets in the game's Equipment Manager, a button right of the weapon set button shows your set's icon; a click puts on the next set, Shift-click stores the gear you wear now in the shown set (out of a fight only).
 - **Trinket bar:** the trinkets in your bags as icons, one click puts one on; in a fight it shows your two worn trinkets and a click uses them.
 
 ### Crafting
