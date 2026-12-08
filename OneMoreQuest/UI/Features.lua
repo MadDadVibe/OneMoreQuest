@@ -61,6 +61,7 @@ FE.SECTIONS = {
         "Profession training and the tool a profession needs",
         "Find Minerals and Find Herbs switched on with one click",
         "A weapon set button right of the action bar: one click (or a key) swaps between your two weapon sets, also in a fight; filled on their own or with Shift-click (two buttons as an option)",
+        "An equipment set button right of the weapon set button (two or more sets in the game's Equipment Manager): one click puts on the next set, Shift-click stores your gear in the shown set; out of a fight only",
         "The bag key (B) opens the reagent bag together with your bags, like Shift-B (/omq qol bags)",
         "Pet basics: hunters call, revive and feed their pet, warlocks summon one of their last three demons",
         "Unspent talent points, opens the talent tree",

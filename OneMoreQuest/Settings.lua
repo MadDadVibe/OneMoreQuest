@@ -209,6 +209,11 @@ local function classItems()
           tip = "One button swaps between the two sets with each click, also in a fight; its icon shows the set you wear and it glows green. Shift + left click stores the weapons you wear now as that set. Off: two buttons, one per set.",
           get = function() return OMQ.db.options.weaponOneButton ~= false end,
           set = function(v) OMQ.db.options.weaponOneButton = v and true or false; if OMQ.WeaponSets then OMQ.WeaponSets.Apply() end end },
+        -- decision 878: equipment set button right of the weapon set button (every class)
+        { type = "check", label = "Equipment set button",
+          tip = "With two or more sets in the game's Equipment Manager, a button right of the weapon set button shows the icon of your set (green while worn). A left click puts on the next set, Shift + left click stores the gear you wear now in the shown set. Only out of a fight. /omq eset shows the state.",
+          get = function() return OMQ.db.options.equipSets ~= false end,
+          set = function(v) OMQ.db.options.equipSets = v and true or false; if OMQ.EquipSets then OMQ.EquipSets.Apply() end end },
         -- decision 863: trinket bar above the weapon set button (every class)
         { type = "check", label = "Trinket bar",
           tip = "Out of a fight: icons of the trinkets in your bags that you can wear (not the two you wear); a left click puts one into the first trinket slot, a right click into the second. In a fight: your two worn trinkets, a left click uses one (grey = no use effect). Movable in move mode. /omq trinket shows the state.",
