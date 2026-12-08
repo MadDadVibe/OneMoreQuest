@@ -96,7 +96,7 @@ function L._ResetPatterns() pats = nil end
 function L.CleanName(name)
     if not str(name) then return nil end
     local n = name:match("|Hplayer:([^|:]+)") or name
-    n = n:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+    n = n:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|cn[^:]*:", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
     n = n:gsub("^%s*%[", ""):gsub("%]%s*$", ""):gsub("^%s+", ""):gsub("%s+$", "")
     n = n:gsub("%-.*$", "")                   -- realm off
     return n ~= "" and n or nil
@@ -463,10 +463,31 @@ end
 ----------------------------------------------------------------------
 -- Frames
 ----------------------------------------------------------------------
-local function qualityColor(link)
+-- fix 876: Forever writes item links as "|cnIQ4:|Hitem...", without "|cffxxxxxx": the quality number gives the colour
+-- (ITEM_QUALITY_COLORS / C_Item.GetItemQualityColor), the old 8-digit colour still works, else the roll's quality
+function L.QualityColor(link, quality)
     local hex = str(link) and link:match("|c(%x%x%x%x%x%x%x%x)")
-    return hex and ("|c" .. hex) or "|cffffffff"
+    if hex then return "|c" .. hex end
+    local q = str(link) and tonumber(link:match("|cnIQ(%d+):")) or quality
+    if type(q) == "number" then
+        local c = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        if c and str(c.hex) then return c.hex end
+        local r, g, b
+        if C_Item and C_Item.GetItemQualityColor then r, g, b = C_Item.GetItemQualityColor(q) end
+        if not r and GetItemQualityColor then r, g, b = GetItemQualityColor(q) end
+        if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return string.format("|cff%02x%02x%02x", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
+        end
+    end
+    return "|cffffffff"
 end
+-- quality of a roll from the game's roll info (4th value), nil without a roll id
+function L.RollQuality(e)
+    if not (e and e.rollID and GetLootRollItemInfo) then return nil end
+    local ok, _, _, _, q = pcall(GetLootRollItemInfo, e.rollID)
+    return (ok and type(q) == "number") and q or nil
+end
+local function qualityColor(link, quality) return L.QualityColor(link, quality) end
 
 local function itemName(link)
     return str(link) and link:match("|h%[(.-)%]|h") or "?"
@@ -629,7 +650,7 @@ local function paint(c, e)
     local grey = e.done and not e.sample
     c.icon.tex:SetTexture(e.sample and 134400 or icon(e))
     if c.icon.tex.SetDesaturated then c.icon.tex:SetDesaturated(grey and true or false) end
-    c.name:SetText(e.sample and "Roll view - drag the icon" or (qualityColor(e.link) .. itemName(e.link) .. "|r"))
+    c.name:SetText(e.sample and "Roll view - drag the icon" or (qualityColor(e.link, L.RollQuality(e)) .. itemName(e.link) .. "|r"))
     local left = L.TimeLeft(e)
     c.time:SetText(left and string.format("%d:%02d", math.floor(left / 60), left % 60) or "")
     -- roll buttons while I may still choose; the time and the name move left of them
