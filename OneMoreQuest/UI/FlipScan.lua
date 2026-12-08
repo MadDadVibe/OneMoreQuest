@@ -876,6 +876,9 @@ end
 function F.Remember(id, paid, sell, sfx)
     if not id then return end
     local o = db().owned
+    -- fix 879 (MadDadVibe): a new piece of an item whose old flip record is done (unsold too long or not posted in
+    -- time) or forgotten starts a fresh record - it never takes over the old unsold hours ("96 h unsold" at once)
+    if o[id] and (F.Gone(id) or stamp() - (o[id].t or 0) > F.KEEP_DAYS * 86400) then o[id] = nil end
     local x = o[id] or { n = 0, paid = 0 }
     x.n, x.paid, x.sell, x.t = x.n + 1, math.max(x.paid or 0, paid or 0), sell or x.sell, stamp()
     if sfx then                                            -- per suffix (decision 725)
@@ -1159,6 +1162,26 @@ function F.MigrateHours()
             if x.released and x.ahHours < F.UNSOLD_HOURS and (x.n or 1) < 100 then x.released = nil end
         end
     end
+end
+-- fix 879: once, a record that a new purchase joined after it was done (bought after its last post, still marked
+-- done) is a fresh flip again: no unsold hours, its 48 h run from the purchase. Returns how many were repaired.
+function F.FixRebought()
+    local d = db()
+    if d.rebuyFixed then return 0 end
+    d.rebuyFixed = true
+    local last = {}
+    for _, e in ipairs(d.postLog or {}) do
+        if e.id and (e.t or 0) > (last[e.id] or 0) then last[e.id] = e.t end
+    end
+    local n, nowT = 0, stamp()
+    for id, x in pairs(d.owned) do
+        if type(x) == "table" and x.released and nowT - (x.t or 0) <= (F.POSTLOG_DAYS or 4) * 86400
+           and (x.t or 0) > (last[id] or 0) + 60 then
+            x.released, x.exit, x.ahHours, x.unsold, x.durs, x.posts, x.why, x.dep = nil, nil, 0, 0, nil, 0, nil, nil
+            n = n + 1
+        end
+    end
+    return n
 end
 -- fix 790 (MadDadVibe): the unsold limit is checked against the limit set now, not only when the auction came back.
 -- A flip released under a lower limit (24 h unsold, limit was 16 h, now 34 h) is a flip again; when its 48 h without
@@ -3579,7 +3602,7 @@ end
 local considerAt = nil
 ev:SetScript("OnEvent", function(_, event, a1)
     local ok, err = pcall(function()
-        if event == "PLAYER_LOGIN" then F.ApplyCfg(); F.MigrateHours(); F.RegisterAlert(); return       -- fix 759: the options
+        if event == "PLAYER_LOGIN" then F.ApplyCfg(); F.MigrateHours(); F.FixRebought(); F.RegisterAlert(); return       -- fix 759: the options
         elseif event == "BAG_UPDATE_DELAYED" then F.CheckGone(); return   -- decision 745
         elseif event == "AUCTION_HOUSE_CLOSED" then
             F.loop, F.loopAt = nil, nil                    -- decision 794
