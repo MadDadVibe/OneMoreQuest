@@ -430,7 +430,8 @@ U.ROW_H = 18
 -- key, head, width, value of a player (nil: text column)
 U.TCOLS = {
     { "rank", "#", 30 }, { "name", "Name", 190 }, { "title", "Title", 230 },
-    { "dps", "DPS", 80, 1 }, { "bdps", "Boss DPS", 80, 3 }, { "hps", "HPS", 80, 5 }, { "kick", "Kicks", 56, 9 },
+    { "dps", "DPS", 80, 1 }, { "bdps", "Boss DPS", 80, 3 }, { "hps", "HPS", 80, 5 }, { "bhps", "Boss HPS", 80, 7 },
+    { "kick", "Kicks", 56, 9 },
     { "deaths", "Deaths", 56, 11 }, { "taken", "Taken", 80, 10 }, { "items", "Items", 50, 12 },
 }
 U.sortKey, U.sortUp = "dps", false
@@ -487,7 +488,7 @@ function U.RowTexts(p, i)
             out[k] = tt ~= "" and tt or ((p.a and p.a ~= "") and ("|cff9aa0aa" .. p.a .. "|r") or "")
         elseif type(p.m) ~= "table" then out[k] = ""
         elseif x[1] == "taken" then out[k] = U.Short(U.TValue(p, "taken"))
-        elseif x[4] == 1 or x[4] == 3 or x[4] == 5 then out[k] = U.Short(U.TValue(p, x[1]))
+        elseif x[4] == 1 or x[4] == 3 or x[4] == 5 or x[4] == 7 then out[k] = U.Short(U.TValue(p, x[1]))
         else out[k] = tostring(U.TValue(p, x[1])) end
     end
     return out
