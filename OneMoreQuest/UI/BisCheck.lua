@@ -17,6 +17,7 @@ OMQ.BisCheck = BC
 
 local GOLD = { 0.89, 0.71, 0.29 }
 local W, ROW_H, MAX_ROWS, NEXT_ROWS = 600, 22, 17, 4
+local TOP = -92                                   -- first row, below the spec buttons and the tabs (decision 882)
 BC.MAX_ROWS = MAX_ROWS
 
 BC.SLOT_LABEL = { head = "Head", neck = "Neck", shoulder = "Shoulder", back = "Back", chest = "Chest", wrist = "Wrist",
@@ -152,6 +153,14 @@ end
 function BC.SetSpec(key) store().spec = key; BC:Render() end
 function BC.ListKind() return store().list or "B" end
 function BC.SetList(k) store().list = k; BC:Render() end
+-- the tab: "gear" (the BiS items), "ench" (enchants) or "cons" (consumables), decision 882
+BC.TABS = { { "gear", "Gear" }, { "ench", "Enchants" }, { "cons", "Consumables" } }
+function BC.Tab() return store().tab or "gear" end
+function BC.SetTab(t)
+    store().tab = t
+    if OMQ.BisExtras then OMQ.BisExtras.ClearNote() end
+    BC:Render()
+end
 
 ----------------------------------------------------------------------
 -- Rows and "Where next?"
@@ -339,7 +348,7 @@ end
 ----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
-local win, title, sub, rows, specBtns, listBtns, nextHead, nextRows, noteFs
+local win, title, sub, rows, specBtns, listBtns, tabBtns, nextHead, nextRows, noteFs
 local view = {}
 
 local function tip(self)
@@ -404,12 +413,21 @@ local function build()
     listBtns[1]:SetText("Pre-Raid BiS"); listBtns[2]:SetText("Realistic")
     listBtns[2]:SetPoint("TOPRIGHT", -14, -38)
     listBtns[1]:SetPoint("RIGHT", listBtns[2], "LEFT", -4, 0)
+    tabBtns = {}
+    for i, t in ipairs(BC.TABS) do
+        local b = smallButton(win, 110, function() BC.SetTab(t[1]) end)
+        b:SetText(t[2])
+        b.key = t[1]
+        b:SetPoint("TOPLEFT", 14 + (i - 1) * 114, -64)
+        tabBtns[i] = b
+    end
+    BC._tabBtns = tabBtns
     rows = {}
     BC._rows = rows
     for i = 1, MAX_ROWS do
         local r = CreateFrame("Button", nil, win)
         r:SetSize(W - 28, ROW_H)
-        r:SetPoint("TOPLEFT", 14, -66 - (i - 1) * ROW_H)
+        r:SetPoint("TOPLEFT", 14, TOP - (i - 1) * ROW_H)
         r.hl = r:CreateTexture(nil, "HIGHLIGHT")
         r.hl:SetAllPoints()
         r.hl:SetColorTexture(1, 1, 1, 0.08)
@@ -450,6 +468,8 @@ local function build()
     win:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
     win:RegisterEvent("BAG_UPDATE_DELAYED")
     win:RegisterEvent("PLAYER_LEVEL_UP")
+    win:RegisterEvent("UNIT_INVENTORY_CHANGED")
+    if OMQ.BisExtras then OMQ.BisExtras.Build(win, W) end
     local pending = false
     win:SetScript("OnEvent", function()
         if not win:IsShown() or pending then return end
@@ -496,6 +516,26 @@ function BC:Render()
     end
     if kind == "B" then listBtns[1]:LockHighlight(); listBtns[2]:UnlockHighlight()
     else listBtns[2]:LockHighlight(); listBtns[1]:UnlockHighlight() end
+    local tab = BC.Tab()
+    if not OMQ.BisExtras then tab = "gear" end
+    view.tab = tab
+    for _, b in ipairs(tabBtns) do if b.key == tab then b:LockHighlight() else b:UnlockHighlight() end end
+    if tab ~= "gear" then
+        for _, f in ipairs(rows) do f.r = nil; f:Hide() end
+        for _, b in ipairs(nextRows) do b.g = nil; b:Hide() end
+        nextHead:Hide(); noteFs:Hide()
+        listBtns[1]:Hide(); listBtns[2]:Hide()
+        local what = (tab == "ench") and "Enchants" or "Raid consumables"
+        view.sub = cur and string.format("%s %s - %s", cur.name, (kind == "B") and "Pre-Raid BiS" or "Realistic", what)
+            or "No BiS list for your class."
+        sub:SetText(view.sub)
+        local y = OMQ.BisExtras.Render(win, tab, cur, kind, TOP)
+        win:SetHeight(-y + 14)
+        return
+    end
+    if OMQ.BisExtras then OMQ.BisExtras.Hide() end
+    nextHead:Show(); noteFs:Show()
+    listBtns[1]:Show(); listBtns[2]:Show()
     local have = 0
     for i = 1, MAX_ROWS do
         local f, r = rows[i], list[i]
@@ -532,7 +572,7 @@ function BC:Render()
     view.sub = cur and string.format("%s %s - %d of %d items", cur.name, (kind == "B") and "Pre-Raid BiS" or "Realistic", have, n)
         or "No BiS list for your class."
     sub:SetText(view.sub)
-    local y = -66 - n * ROW_H - 8
+    local y = TOP - n * ROW_H - 8
     nextHead:ClearAllPoints()
     nextHead:SetPoint("TOPLEFT", 14, y)
     y = y - 18
@@ -572,6 +612,7 @@ end
 function BC:Open()
     if not win then build() end
     note = ""
+    if OMQ.BisExtras then OMQ.BisExtras.ClearNote() end
     win:Show()
     BC:Render()
 end

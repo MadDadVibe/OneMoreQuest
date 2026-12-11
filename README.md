@@ -54,7 +54,7 @@ All runs live in the run bar above the check bar; one run at a time, with a smal
 - **Roll view:** replaces the game's roll window and the roll chat lines: a small view on the left with one card per item, Need / Greed / Pass buttons, a time bar, your roll and the highest roll (green when you are in front), + lists every roll, several items at once; the winner line stays in the chat. Drag the item icon in move mode.
 - **Upgrade arrows:** a green arrow on items that are an upgrade for you, a blue one for another dad, in bags, bank, loot, rolls, merchants and quest rewards.
 - **Progress Check:** the milestone timeline of your class and the dungeons, and the quest zones by level.
-- **BiS Check:** the pre-raid best-in-slot items of your spec (Pre-Raid BiS or Realistic), where each comes from, which dungeons and quests are worth it at your level; a click puts an item on a shopping list or sets the arrow.
+- **BiS Check:** the pre-raid best-in-slot items of your spec (Pre-Raid BiS or Realistic), where each comes from, which dungeons and quests are worth it at your level; a click puts an item on a shopping list or sets the arrow. Two more tabs show the best enchant per slot and a full raid consumables list, each with a cheaper choice and shopping list support.
 
 ### Finding your way
 - **Arrows** to class and profession trainers, vendors, repair, flight masters, mailboxes, inns, banks, auction houses, map pins, the meeting point, your corpse and map coordinates (`/omq 24.1 65.1`). The arrow follows a route over the walkable ground and names flights ("fly from A to B"); Shift at the flight master flies there.
