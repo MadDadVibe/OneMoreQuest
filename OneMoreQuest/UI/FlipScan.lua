@@ -1055,7 +1055,7 @@ function F.Result(id, sold, got, name, at)
     local h = x.durs and table.remove(x.durs, 1) or F.PostHours()   -- decision 761: the hours this auction ran (842: unknown = the switch)
     x.ahHours = (x.ahHours or 0) + (tonumber(h) or 0)
     if F.UNSOLD_HOURS then
-        if x.ahHours >= F.UNSOLD_HOURS then x.released = true; return false end   -- to the vendor now
+        if F.PieceHours(x) >= F.UNSOLD_HOURS then x.released = true; return false end   -- to the vendor now (fix 881: per piece)
     elseif x.unsold >= F.REPOSTS then x.released = true; return false end
     return true
 end
@@ -1104,6 +1104,7 @@ function F.Vendored(id, price, link)
     if x.released or F.Expired(x) then F.NoteVendored(id, price, x) end   -- 5x unsold or 48 hours (decision 745)
     it = items()[id]
     it.cost = (it.cost or 0) + (F.PaidAny(id) or 0)
+    if x.ahHours and (x.n or 1) > 1 then x.ahHours = x.ahHours - x.ahHours / x.n end   -- fix 881: its share of the hours goes with it
     x.n = (x.n or 1) - 1
     if x.n <= 0 then db().owned[id] = nil end
 end
@@ -1151,6 +1152,12 @@ function F.VerdictText(id)
     if type(h) ~= "number" then return w.s end
     return string.format("%s (%02d:%02d)", w.s, h, m or 0)
 end
+-- fix 881 (MadDadVibe): the unsold hours of a record are summed over all its pieces (two of the same item in the AH
+-- at once, both back after 8 h = 16 h), so the limit is checked per piece: the summed hours / the pieces held
+function F.PieceHours(x)
+    if type(x) ~= "table" then return 0 end
+    return (x.ahHours or (x.unsold or 0) * 2) / math.max(1, tonumber(x.n) or 1)
+end
 -- decision 761: once, the old records get hours for their unsold rounds (2 h each); released early ones come back
 function F.MigrateHours()
     local d = db()
@@ -1190,7 +1197,7 @@ function F.RecheckUnsold()
     if not (F.UNSOLD_HOURS and OMQDB and OMQDB.flip and type(OMQDB.flip.owned) == "table") then return 0 end
     local n = 0
     for _, x in pairs(OMQDB.flip.owned) do
-        local h = type(x) == "table" and (x.ahHours or (x.unsold or 0) * 2) or nil
+        local h = type(x) == "table" and F.PieceHours(x) or nil   -- fix 881: per piece (also brings back the ones done too early)
         if h and x.released and h < F.UNSOLD_HOURS then
             x.released, x.exit = nil, nil
             if (stamp() - (x.t or 0)) > F.EXPIRE_HOURS * 3600 then x.t = stamp() end
@@ -2686,6 +2693,7 @@ function F.Disenchanted(id, value)
     F.Release(id)                                          -- fix 750
     local it = items()[id]
     it.cost = (it.cost or 0) + paid
+    if x.ahHours and (x.n or 1) > 1 then x.ahHours = x.ahHours - x.ahHours / x.n end   -- fix 881: its share of the hours goes with it
     x.n = (x.n or 1) - 1
     if x.n <= 0 then db().owned[id] = nil end
 end
@@ -3341,7 +3349,7 @@ end
 
 -- decision 775 (MadDadVibe): why a former flip goes to the vendor / the enchanter, and where a flip stands
 local function hoursOf(x)
-    return math.floor((x.ahHours or (x.unsold or 0) * 2) + 0.5)
+    return math.floor(F.PieceHours(x) + 0.5)               -- fix 881: per piece
 end
 -- long: for a done flip "Flip done: 18 h unsold in the AH (limit 16 h), bought for 12s"; short: "flip done: 18 h unsold"
 function F.DoneReason(id)
