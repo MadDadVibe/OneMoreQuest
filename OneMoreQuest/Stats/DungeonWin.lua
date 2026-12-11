@@ -299,6 +299,22 @@ end
 
 local function changed() OMQ:Fire("DUNGEON_WIN_CHANGED") end
 
+-- decision 883: the reset button of the window: the visit in this dungeon starts again from zero (time, mob XP,
+-- gold, dead bosses and rares). Same dungeon, wing and raid flag; a new start time, so the dungeon report starts
+-- a new run too. Only inside the dungeon of the visit.
+function W.Restart()
+    local v = W.Inside()
+    if not v then return nil end
+    local t = v.t
+    local n = newVisit(v.id, v.nm, v.key)
+    if not n then return nil end
+    if num(t) and n.t <= t then n.t = t + 1 end
+    n.raid, n.wings = v.raid, v.wings
+    snapshot()
+    changed()
+    return n
+end
+
 -- every second: the visit follows where I am
 function W.Tick(secs)
     secs = secs or W.TICK

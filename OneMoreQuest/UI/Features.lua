@@ -34,7 +34,7 @@ FE.SECTIONS = {
         { "Dungeon Run: one way through every pre-quest that picks up all dungeon quests of a dungeon, from the Group Check", unlock = "dungeon" },
         { "Switch between the dungeons of your level in the Group Check", unlock = "dungeon" },
         "Upgrade arrows: a green arrow on items that are an upgrade for you, a blue one for another dad, in bags, bank, loot, rolls, merchants and quest rewards",
-        "Dungeon window: in every dungeon the time, the XP from mobs, the coins looted and the bosses and rares with a red X when dead; hover over a boss for its loot, fold it to one line",
+        "Dungeon window: in every dungeon the time, the XP from mobs, the coins looted and the bosses and rares with a red X when dead; hover over a boss for its loot, fold it to one line, the reset button starts it again from zero",
         "Dungeon XP: when you leave a dungeon, a card shows the XP you got inside and its XP per hour against your XP per hour outside",
         "End-of-dungeon report: after the last boss every member of the group stands on screen as a 3D model with a title and the best number of the run; a button at the bottom hides and shows it, the Report Check (check bar) lists the runs of this character, a switch top left shows all characters",
         "Dungeon map: in classic dungeons and raids the world map shows the layout of the dungeon, with its layers",

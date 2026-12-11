@@ -5,7 +5,8 @@
 -- with the X once dead. Hover over a boss or rare: its loot as item icons right under the icon; hover over an item:
 -- the game's own item tooltip at once (with the item score line, a green "+" marks an upgrade).
 -- No close button: the "-" button folds the window to one line (dungeon, time, mob XP, gold); a click on the line
--- or "+" opens it again. Drag to move; the place and the folded state are kept (OMQDB.dwin). /omq dwin reset puts it
+-- or "+" opens it again. Left of "-" the reset button (decision 883): after a Yes in the question the timer, mob XP,
+-- gold and dead bosses start again from zero (OMQ.DungeonWin.Restart). Drag to move; the place and the folded state are kept (OMQDB.dwin). /omq dwin reset puts it
 -- back. Option "Dungeon window" (options.dungeonWin). Numbers come from OMQ.DungeonWin (Stats/DungeonWin.lua).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -20,6 +21,8 @@ U.COLS = 5
 U.LOOT_ICON = 30
 U.LOOT_COLS = 4
 U.TEST_SECS = 60
+U.RESET_ICON = "Interface\\Buttons\\UI-RefreshButton"
+U.POPUP = "OMQ_DUNGEON_WIN_RESET"
 
 local GOLD = { 1.00, 0.82, 0.00 }
 local TAN = { 0.72, 0.68, 0.60 }
@@ -37,7 +40,7 @@ local function call(f, ...)
 end
 
 local dragged = false
-local win, head, title, minBtn, line, body, stats, divider, rareHead, fly
+local win, head, title, minBtn, resetBtn, line, body, stats, divider, rareHead, fly
 local icons, flyIcons = {}, {}
 local test                  -- the sample visit of /omq dwin test and when it ends
 U._icons, U._flyIcons = icons, flyIcons
@@ -308,6 +311,25 @@ local function build()
         U.SetMin(not (s and s.min))
     end)
 
+    -- decision 883: reset by hand, the automatic start does not always catch a new run
+    resetBtn = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    resetBtn:SetSize(22, 18)
+    resetBtn:SetPoint("RIGHT", minBtn, "LEFT", -2, 0)
+    local ri = resetBtn:CreateTexture(nil, "OVERLAY")
+    ri:SetSize(12, 12)
+    ri:SetPoint("CENTER", 0, 0)
+    ri:SetTexture(U.RESET_ICON)
+    U._resetIcon, U._resetBtn = ri, resetBtn
+    resetBtn:SetScript("OnClick", function() U.AskReset() end)
+    resetBtn:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Reset dungeon timer")
+        GameTooltip:AddLine("Time, mob XP, gold and dead bosses start again from zero.", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    resetBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
     body = CreateFrame("Frame", nil, win)
     body:SetPoint("TOPLEFT", 0, -28)
     body:SetPoint("TOPRIGHT", 0, -28)
@@ -351,6 +373,33 @@ function U.Current()
     -- decision 867: raids have a visit for the dungeon report, but no dungeon window
     if v and v.raid then return nil end
     return v
+end
+
+-- decision 883: the reset button asks first (the game's Yes/No in the client's language)
+function U.Reset()
+    if test then                -- /omq dwin test: the sample starts from zero
+        local v = test.v
+        v.s, v.xp, v.qxp, v.gold, v.dead, v.done = 0, 0, 0, 0, {}, nil
+        U.HideLoot()
+        U.Refresh()
+        return true
+    end
+    local w = W()
+    local v = w and w.Restart and w.Restart()
+    U.HideLoot()
+    U.Refresh()
+    return v and true or false
+end
+
+function U.AskReset()
+    if StaticPopupDialogs and StaticPopup_Show then
+        StaticPopupDialogs[U.POPUP] = { text = "Reset the dungeon timer?\nTime, mob XP, gold and dead bosses start again from zero.",
+            button1 = YES or "Yes", button2 = NO or "No", OnAccept = function() U.Reset() end,
+            timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3 }
+        StaticPopup_Show(U.POPUP)
+        return
+    end
+    U.Reset()
 end
 
 function U.SetMin(on)
@@ -398,7 +447,7 @@ function U.Refresh()
     if min then
         body:Hide()
         line:Show()
-        win:SetSize(math.max(WIDTH, 40 + (title:GetStringWidth() or 0) + 200), 28)
+        win:SetSize(math.max(WIDTH, 64 + (title:GetStringWidth() or 0) + 200), 28)
         U.HideLoot()
     else
         line:Hide()
