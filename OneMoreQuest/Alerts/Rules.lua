@@ -1658,6 +1658,8 @@ M:Register({
             -- the Talent Plan (decision 894): the card names the next planned point; with exactly one free point a
             -- click learns it, otherwise the click opens the talent window as before (never several points at once)
             local TP = OMQ.TalentPlan
+            -- right after the plan learned a point the game still counts it for a moment: no second card (fix 901)
+            if TP and TP.Recent and TP.Recent() then return nil end
             local plan = TP and TP.CardInfo and TP.CardInfo()
             if plan and plan.learn then
                 return { {

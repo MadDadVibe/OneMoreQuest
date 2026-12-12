@@ -3,7 +3,8 @@
 -- plan on the right - one row per point, level 10 first. The plan starts with the recommended levelling build of a
 -- spec (Data/TalentBuilds.lua, one per spec, no sharing). A click on a talent adds its next point to the end of the
 -- plan, a right click on a row takes it out, dragging a row moves it.
--- The talent card (Alerts/Rules.lua) names the next point of the plan. With EXACTLY ONE free point a left click on the
+-- The plan is off until it is activated in the window (fix 901). Then the talent card (Alerts/Rules.lua) names the next
+-- point of the plan. With EXACTLY ONE free point a left click on the
 -- card learns it (C_Traits.PurchaseRank + CommitConfig). With several free points (a respec) nothing is learned
 -- automatically and there is no "learn all" (MadDadVibe 2026-12-12).
 -- WoW Forever shows the talents in the modern trait tree (one tree per class, the three classic trees side by side).
@@ -388,9 +389,26 @@ function TP.Enabled()
     local o = OMQ.db and OMQ.db.options
     return not o or o.talentPlan ~= false
 end
+-- the plan only works on the card once it was activated in the window (fix 901, MadDadVibe: default off)
+function TP.Active()
+    local p = TP.Plan()
+    return (p and p.active) and true or false
+end
+function TP.SetActive(on)
+    local p = TP.Plan()
+    if not p then return false end
+    p.active = on and true or nil
+    TP.Changed()
+    return true
+end
+-- a point was learned a moment ago: the talent card stays away while the game updates (fix 901)
+TP.QUIET = 3
+function TP.Recent()
+    return TP.learnedAt ~= nil and (GetTime and GetTime() or 0) - TP.learnedAt < TP.QUIET
+end
 -- what the card shows: { text, tip, icon, learn = true when a click learns } or nil
 function TP.CardInfo()
-    if not TP.Enabled() or not TP.Trees() then return nil end
+    if not TP.Enabled() or not TP.Trees() or not TP.Active() then return nil end
     local snap = TP.ReadGame()
     if not snap then return nil end
     local p = TP.Plan()
@@ -416,6 +434,7 @@ end
 -- learns the next planned point; only with exactly one free point (never after a respec)
 function TP.LearnNext()
     if combat() then return false, "not in a fight" end
+    if not TP.Active() then return false, "the plan is not activated (Talent Plan window)" end
     local snap, why = TP.ReadGame(true)
     if not snap then return false, why end
     if not (snap.exact and snap.free == 1) then
@@ -435,9 +454,17 @@ function TP.LearnNext()
         ok = call(T.PurchaseRank, snap.configID, node.id)
     end
     if not ok then return false, "the game refused it" end
+    -- commit only what is staged: WoW Forever learns the rank at once, a commit without staged changes made the game
+    -- say the talent could not be set (fix 901)
+    local staged = true
+    if T.ConfigHasStagedChanges then staged = call(T.ConfigHasStagedChanges, snap.configID) and true or false end
     local commit = (C_ClassTalents and C_ClassTalents.CommitConfig) or T.CommitConfig
-    if commit then call(commit, snap.configID) end
+    if staged and commit then call(commit, snap.configID) end
     TP.Invalidate()
+    TP.learnedAt = GetTime and GetTime() or 0
+    if C_Timer and C_Timer.After then
+        C_Timer.After(TP.QUIET + 0.2, function() local M = OMQ.Alerts; if M and M.Evaluate then pcall(M.Evaluate, M) end end)
+    end
     local name, _, max = TP.Label(key, snap)
     OMQ:Print("Talent Plan: learned " .. name .. " (" .. rank .. "/" .. tostring(max) .. ")")
     TP.Changed()
@@ -629,6 +656,19 @@ local function build()
     clear:SetText("Clear")
     clear:SetScript("OnClick", function() TP.Clear() end)
     win.clear = clear
+    local act = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    act:SetSize(110, 22)
+    act:SetPoint("BOTTOMLEFT", 16 + #builds * 126 + 86, 14)
+    act:SetScript("OnClick", function() TP.SetActive(not TP.Active()) end)
+    act:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText(TP.Active() and "Plan active" or "Plan off")
+        GameTooltip:AddLine("Active: at a new level the talent card names the next planned point and learns it with one click (one free point only). Off: the card stays as before.", 0.8, 0.8, 0.8, true)
+        GameTooltip:Show()
+    end)
+    act:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    win.activate = act
     nextText = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     nextText:SetPoint("BOTTOMLEFT", LIST_X, 18)
     nextText:SetWidth(LIST_W)
@@ -698,11 +738,14 @@ function TP.Render()
             r:Hide()
         end
     end
-    if win.listHead then win.listHead:SetText("Plan  " .. #p.seq .. "/" .. TP.MAX_POINTS) end
+    if win.listHead then win.listHead:SetText("Plan  " .. #p.seq .. "/" .. TP.MAX_POINTS .. (TP.Active() and "  |cff40ff40active|r" or "  |cff9d9d9doff|r")) end
+    if win.activate then win.activate:SetText(TP.Active() and "Deactivate" or "Activate") end
+    view.active = TP.Active()
     local nt
     if not snap then nt = "The game's talent tree cannot be read"
     elseif nextI then nt = "Next point: " .. TP.Label(p.seq[nextI], snap)
     else nt = #p.seq > 0 and "Plan done" or "Plan empty: pick a recommended build" end
+    if snap and nextI and not TP.Active() then nt = nt .. " (press Activate)" end
     nextText:SetText(nt)
     view.next = nt
     TP._view = view

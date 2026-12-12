@@ -745,7 +745,7 @@ local function allSections()
               tip = "Opens the ring editor: switch entries on or off, change their order, drag your own items, spells or macros in (also /omq ring edit).",
               click = function() if OMQ.RingEdit then OMQ.RingEdit.Open() end end },
             { type = "check", label = "Talent Plan on the talent card",
-              tip = "The talent card names the next point of your Talent Plan (check bar). With exactly one free point a left click on the card learns it. With several free points (after a respec) nothing is learned automatically - set them in the talent window.",
+              tip = "The talent card names the next point of your Talent Plan (check bar) once you activated the plan there. With exactly one free point a left click on the card learns it. With several free points (after a respec) nothing is learned automatically - set them in the talent window.",
               get = function() return OMQ.db.options.talentPlan ~= false end,
               set = function(v) OMQ.db.options.talentPlan = v and true or false; if OMQ.Alerts and OMQ.Alerts.Evaluate then pcall(OMQ.Alerts.Evaluate, OMQ.Alerts) end end },
             { type = "check", label = "Hide Objective Tracker",
