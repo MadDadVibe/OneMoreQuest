@@ -19,6 +19,7 @@ FE.SECTIONS = {
         "Group quest tracker: every dad's progress on shared quests",
         "Meeting point and map pin shared with the group",
         "Item score in every item tooltip, for you and for every dad: what each one wears and whether the item is an upgrade for his class and role",
+        "Group item level: a round icon left of the group frames shows how far the group's average item level is from yours, hover lists every member (dads and everybody else), right click hides it for this group",
         "Follow the flights of the group",
         "Follow key for the nearest dad",
         { "Area Run: pick a zone, OMQ plans one way through all its quests and their follow-ups; quests that start outside the zone are named when you are near their giver; the quest card says how many quests turning in the quest opens (hover lists them)", unlock = "area" },

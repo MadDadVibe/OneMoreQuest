@@ -30,6 +30,7 @@ Design mockups made while building the addon (some still with German texts); the
 - **Quest sharing:** quests are shared and accepted automatically between dads up to 5 levels apart; when the whole group is in one zone, the quests of that zone are shared.
 - **Group quest tracker** with every dad's progress on shared quests.
 - **Meeting point** and map pin shared with the group; arrow to the nearest dad when you fell behind; follow key for the nearest dad; follow the group's flights.
+- **Group item level**: a round icon left of the group frames shows how far the average item level of your group is from yours; hover lists every member, right click hides it for this group.
 - **Item score** in every item tooltip, for you and every dad: what each one wears and whether the item is an upgrade for his class and role.
 - **Mana break note** when a dad drinks.
 

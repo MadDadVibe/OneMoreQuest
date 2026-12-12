@@ -372,6 +372,14 @@ local function allSections()
               tip = "Shares every quest of yours that a dad in the group lacks and can take (at most 5 levels apart). Only happens when you click here, not after a reload or when someone joins.",
               done = "Sharing your quests",
               click = function() if OMQ.QuestSync then OMQ.QuestSync:ShareNow() end end },
+            -- decision 885: group item level icon
+            { type = "check", label = "Group item level icon",
+              tip = "A round icon left of the group frames: the average item level of the others in your group minus yours (+4 green = the group wears 4 item levels more than you, red = less). Hover lists every member. Right click hides it for this group; a new group brings it back. /omq ilvl lists the values.",
+              get = function() return OMQ.db.options.groupILvl ~= false end,
+              set = function(v)
+                  OMQ.db.options.groupILvl = v and true or false
+                  if OMQ.GroupILvl then OMQ.GroupILvl.Render() end
+              end },
             { type = "check", label = "Alt on an item: compare with the group",
               tip = "Hold Alt while hovering an item to see how it compares for every group member.",
               get = function() return OMQ.db.options.compare ~= false end,
