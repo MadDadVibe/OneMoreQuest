@@ -82,6 +82,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - **Equipment set button:** with two or more sets in the game's Equipment Manager, a button right of the weapon set button shows your set's icon; a click puts on the next set, Shift-click stores the gear you wear now in the shown set (out of a fight only).
 - **Set items greyed out in the bags:** items of your equipment sets look a little greyed out in your bags and their tooltip names the set, so you see which blue and purple gear you may sell or disenchant. OMQ never sells them itself.
 - **Trinket bar:** the trinkets in your bags as icons, one click puts one on; in a fight it shows your two worn trinkets and a click uses them.
+- **Ring menu:** a key of your own opens a ring of icons around the mouse pointer: hearthstone, mount, your best food and drink, and your class travel spells. Click an icon, or (option) hold the key, point the mouse at an icon and let go.
 
 ### Crafting
 - **Crafting profit** in the profession window, the cheapest skill-up recipe by cost and by profit, and every recipe's skill-up chance.

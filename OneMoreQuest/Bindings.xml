@@ -2,5 +2,6 @@
 	<Binding name="CLICK OneMoreQuestWeaponSet1:LeftButton" header="ONEMOREQUEST" category="ADDONS"/>
 	<Binding name="CLICK OneMoreQuestWeaponSet2:LeftButton" category="ADDONS"/>
 	<Binding name="CLICK OneMoreQuestWeaponSwap:LeftButton" category="ADDONS"/>
+	<Binding name="CLICK OneMoreQuestRingKey:LeftButton" category="ADDONS"/>
 	<Binding name="ONEMOREQUEST_WHEELNEXT" category="ADDONS">if OneMoreQuest and OneMoreQuest.AuctionHelper and OneMoreQuest.AuctionHelper.WheelClick then OneMoreQuest.AuctionHelper.WheelClick() end</Binding>
 </Bindings>

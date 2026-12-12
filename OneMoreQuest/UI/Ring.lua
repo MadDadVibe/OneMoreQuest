@@ -1,0 +1,382 @@
+-- One More Quest: ring menu (decision 891, MadDadVibe)
+-- One key (game key bindings, AddOns > One More Quest: "Ring menu") opens a ring of icons around the mouse pointer:
+-- hearthstone, mount, the best food and the best drink in the bags, and the travel spells of the class (mage teleports,
+-- druid Teleport: Moonglade, shaman Astral Recall). Only what I have is shown, at most 8 icons, the first one on top.
+-- Two ways to use it (option, default "Click to open"):
+--   Click to open: a press of the key shows the ring, a left click on an icon uses it and closes the ring; the key
+--     again closes it without doing anything.
+--   Hold to open: hold the key, move the mouse towards an icon (it lights up), let go = that icon is used. Back in the
+--     middle (or far outside the ring) nothing is used when the key is let go.
+-- Taint: everything is the game's secure templates. The key is a secure action button; its click is wrapped by a
+-- secure handler (restricted code) that shows the ring at the mouse ("$cursor"), and on letting go in hold mode picks
+-- the icon by the mouse direction and copies that icon's action attributes onto the key, so the key itself casts it.
+-- The icons are secure action buttons of the ring; their click hides the ring in restricted code. So the ring works in
+-- a fight too. Its content (icons and their actions) is only changed out of a fight. Nothing here touches the action
+-- bars or opens a Blizzard window. The light of the icon under the mouse direction is a texture alpha (insecure, allowed).
+local ADDON, OMQ = ...
+OMQ = _G.OneMoreQuest
+
+local R = {}
+OMQ.Ring = R
+
+R.MAX = 8
+R.SIZE = 40              -- icon size
+R.RADIUS = 78            -- distance of the icon centres from the middle
+R.AREA = 900             -- size of the invisible square that reads the mouse direction in hold mode
+R.DEAD = 26              -- middle: letting go here does nothing (pixels)
+R.HEARTHSTONE = 6948
+-- the class travel spells (mage teleports of both factions, druid, shaman)
+R.TRAVEL = {
+    MAGE = { 3561, 3562, 3565, 3567, 3563, 3566 },
+    DRUID = { 18960 },
+    SHAMAN = { 556 },
+}
+R.MOUNT_ICON = "Interface\\Icons\\Ability_Mount_RidingHorse"
+R.QUESTION = "Interface\\Icons\\INV_Misc_QuestionMark"
+
+_G["BINDING_NAME_CLICK OneMoreQuestRingKey:LeftButton"] = "Ring menu"
+
+local ring, key
+local slices = {}
+local pending = false
+local entries = {}
+
+local function combat() return InCombatLockdown and InCombatLockdown() end
+local function secret(v) return issecretvalue and issecretvalue(v) end
+
+function R.Enabled()
+    local o = OMQ.db and OMQ.db.options
+    return not o or o.ring ~= false
+end
+-- "click" (default) or "hold"
+function R.Mode()
+    local o = OMQ.db and OMQ.db.options
+    return (o and o.ringMode == "hold") and "hold" or "click"
+end
+
+----------------------------------------------------------------------
+-- Content
+----------------------------------------------------------------------
+local function itemCount(id)
+    local f = (C_Item and C_Item.GetItemCount) or GetItemCount
+    if not f then return 0 end
+    local ok, n = pcall(f, id)
+    if ok and type(n) == "number" and not secret(n) then return n end
+    return 0
+end
+local function itemIcon(id)
+    if C_Item and C_Item.GetItemIconByID then
+        local ok, i = pcall(C_Item.GetItemIconByID, id)
+        if ok and i then return i end
+    end
+    local f = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if f then local _, _, _, _, icon = f(id); return icon end
+end
+local function spellKnown(id)
+    if C_SpellBook and C_SpellBook.IsSpellKnown then
+        local ok, k = pcall(C_SpellBook.IsSpellKnown, id)
+        if ok and k then return true end
+    end
+    if IsPlayerSpell then local ok, k = pcall(IsPlayerSpell, id); if ok and k then return true end end
+    if IsSpellKnown then local ok, k = pcall(IsSpellKnown, id); if ok and k then return true end end
+    return false
+end
+local function spellIcon(id)
+    if C_Spell and C_Spell.GetSpellTexture then local ok, t = pcall(C_Spell.GetSpellTexture, id); if ok and t then return t end end
+    if GetSpellTexture then local ok, t = pcall(GetSpellTexture, id); if ok and t then return t end end
+end
+local function level() return UnitLevel and tonumber((UnitLevel("player"))) or 1 end
+
+-- the best food or drink of one kind in the bags that I can use now: the highest need level, then the bigger stack
+function R.BestFood(kind)
+    local V = OMQ.Vendor
+    local Ct = C_Container
+    if not (V and V.FoodKind and Ct and Ct.GetContainerNumSlots and Ct.GetContainerItemInfo) then return nil end
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local lvl = level()
+    local counts, need = {}, {}
+    for bag = 0, (OMQ.LastBag and OMQ.LastBag() or 4) do
+        for s = 1, Ct.GetContainerNumSlots(bag) or 0 do
+            local it = Ct.GetContainerItemInfo(bag, s)
+            local id = it and it.itemID
+            if type(id) == "number" and not secret(id) and V.FoodKind(id) == kind then
+                counts[id] = (counts[id] or 0) + (tonumber(it.stackCount) or 1)
+                if need[id] == nil then need[id] = (info and select(5, info(id))) or 1 end
+            end
+        end
+    end
+    local best
+    for id, n in pairs(counts) do
+        local nd = need[id]
+        if nd <= lvl then
+            if not best or nd > need[best] or (nd == need[best] and (n > counts[best] or (n == counts[best] and id < best))) then
+                best = id
+            end
+        end
+    end
+    return best
+end
+
+-- the mount to call: 0 (a random favourite) when a collected favourite exists, else the first collected usable one
+function R.Mount()
+    local J = C_MountJournal
+    if not (J and J.GetMountIDs and J.GetMountInfoByID) then return nil end
+    local ok, ids = pcall(J.GetMountIDs)
+    if not ok or type(ids) ~= "table" then return nil end
+    local first, firstIcon
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local ok2, name, _, icon, _, usable, _, fav, _, _, hide, collected = pcall(J.GetMountInfoByID, id)
+        if ok2 and collected and not hide then
+            if fav then return 0, R.MOUNT_ICON end
+            if usable and not first then first, firstIcon = id, icon end
+        end
+    end
+    return first, firstIcon
+end
+
+-- the icons of the ring: { { kind, icon, attrs = { type, item / spell / macrotext }, id }, ... }
+function R.Entries()
+    local out = {}
+    if itemCount(R.HEARTHSTONE) > 0 then
+        out[#out + 1] = { kind = "hearth", id = R.HEARTHSTONE, icon = itemIcon(R.HEARTHSTONE) or R.QUESTION,
+                          attrs = { type = "item", item = "item:" .. R.HEARTHSTONE } }
+    end
+    local mount, micon = R.Mount()
+    if mount then
+        out[#out + 1] = { kind = "mount", id = mount, icon = micon or R.MOUNT_ICON,
+                          attrs = { type = "macro", macrotext = "/dismount [mounted]\n/run if not IsMounted() then C_MountJournal.SummonByID(" .. mount .. ") end" } }
+    end
+    for _, kind in ipairs({ "food", "drink" }) do
+        local id = R.BestFood(kind)
+        if id then
+            out[#out + 1] = { kind = kind, id = id, icon = itemIcon(id) or R.QUESTION, attrs = { type = "item", item = "item:" .. id } }
+        end
+    end
+    local _, class = UnitClass("player")
+    for _, sid in ipairs(R.TRAVEL[class] or {}) do
+        if #out < R.MAX and spellKnown(sid) then
+            out[#out + 1] = { kind = "travel", id = sid, icon = spellIcon(sid) or R.QUESTION, attrs = { type = "spell", spell = sid } }
+        end
+    end
+    while #out > R.MAX do table.remove(out) end
+    return out
+end
+
+-- the place of icon i of n: the first on top, then clockwise; returns the unit direction (x, y)
+function R.Direction(i, n)
+    local a = math.pi / 2 - (i - 1) * 2 * math.pi / n
+    return math.cos(a), math.sin(a)
+end
+
+-- the icon a mouse offset (dx, dy from the middle, pixels) points at, nil in the middle (same rule as the secure code)
+function R.Pick(dx, dy, n)
+    if not n or n < 1 or dx * dx + dy * dy < R.DEAD * R.DEAD then return nil end
+    local best, bi
+    for i = 1, n do
+        local cx, cy = R.Direction(i, n)
+        local d = dx * cx + dy * cy
+        if not best or d > best then best, bi = d, i end
+    end
+    return bi
+end
+
+----------------------------------------------------------------------
+-- Secure code (runs in the restricted environment; owner = the ring)
+----------------------------------------------------------------------
+R.KEY_SNIPPET = [=[
+    local ring = owner
+    self:SetAttribute("type", nil)
+    local n = ring:GetAttribute("omq-n") or 0
+    if n < 1 then
+        ring:Hide()
+        return false
+    end
+    if self:GetAttribute("omq-mode") ~= "hold" then
+        if down then return false end
+        if ring:IsShown() then
+            ring:Hide()
+        else
+            ring:ClearAllPoints()
+            ring:SetPoint("CENTER", "$cursor")
+            ring:Show()
+        end
+        return false
+    end
+    if down then
+        ring:ClearAllPoints()
+        ring:SetPoint("CENTER", "$cursor")
+        ring:Show()
+        return false
+    end
+    if not ring:IsShown() then return false end
+    local x, y = ring:GetMousePosition()
+    ring:Hide()
+    if not x then return false end
+    local area = ring:GetAttribute("omq-area")
+    local dead = ring:GetAttribute("omq-dead")
+    local dx, dy = (x - 0.5) * area, (y - 0.5) * area
+    if dx * dx + dy * dy < dead * dead then return false end
+    local best, bi
+    for i = 1, n do
+        local d = dx * ring:GetAttribute("omq-cx" .. i) + dy * ring:GetAttribute("omq-cy" .. i)
+        if not best or d > best then best, bi = d, i end
+    end
+    local s = ring:GetFrameRef("omq-slice" .. bi)
+    self:SetAttribute("type", s:GetAttribute("type"))
+    self:SetAttribute("item", s:GetAttribute("item"))
+    self:SetAttribute("spell", s:GetAttribute("spell"))
+    self:SetAttribute("macrotext", s:GetAttribute("macrotext"))
+]=]
+R.SLICE_POST = [=[ owner:Hide() ]=]
+
+----------------------------------------------------------------------
+-- Frames
+----------------------------------------------------------------------
+local function tooltip(b)
+    local e = b.entry
+    if not (GameTooltip and e) then return end
+    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+    if e.kind == "travel" and GameTooltip.SetSpellByID then
+        GameTooltip:SetSpellByID(e.id)
+    elseif e.kind == "mount" then
+        GameTooltip:SetText(e.id == 0 and "Random favourite mount" or "Mount")
+    elseif GameTooltip.SetItemByID then
+        GameTooltip:SetItemByID(e.id)
+    end
+    GameTooltip:Show()
+end
+
+local function slice(i)
+    local b = CreateFrame("Button", "OneMoreQuestRingSlot" .. i, ring, "SecureActionButtonTemplate")
+    b:SetSize(R.SIZE, R.SIZE)
+    b:RegisterForClicks("AnyUp")
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetAllPoints()
+    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    local border = b:CreateTexture(nil, "BACKGROUND")
+    border:SetPoint("TOPLEFT", -2, 2)
+    border:SetPoint("BOTTOMRIGHT", 2, -2)
+    border:SetColorTexture(0.64, 0.50, 0.21, 1)
+    b.lit = b:CreateTexture(nil, "OVERLAY")
+    b.lit:SetPoint("TOPLEFT", -4, 4)
+    b.lit:SetPoint("BOTTOMRIGHT", 4, -4)
+    b.lit:SetColorTexture(1, 0.85, 0.2, 0.45)
+    b.lit:SetAlpha(0)
+    local hl = b:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetColorTexture(1, 1, 1, 0.2)
+    b:SetScript("OnEnter", tooltip)
+    b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    if SecureHandlerWrapScript then SecureHandlerWrapScript(b, "OnClick", ring, "", R.SLICE_POST) end
+    ring:SetFrameRef("omq-slice" .. i, b)
+    b:Hide()
+    return b
+end
+
+-- hold mode: the icon in the mouse direction lights up (texture alpha only)
+function R.Light()
+    if not (ring and ring:IsShown()) then return nil end
+    local n = #entries
+    local pick
+    if R.Mode() == "hold" and GetCursorPosition then
+        local cx, cy = ring:GetCenter()
+        local sc = ring:GetEffectiveScale() or 1
+        local mx, my = GetCursorPosition()
+        if cx and cy and mx and my then pick = R.Pick(mx / sc - cx, my / sc - cy, n) end
+    end
+    for i, b in ipairs(slices) do b.lit:SetAlpha((pick == i) and 1 or 0) end
+    if ring.middle then ring.middle:SetAlpha((R.Mode() == "hold" and not pick) and 1 or 0.4) end
+    return pick
+end
+
+local function build()
+    if ring then return end
+    ring = CreateFrame("Frame", "OneMoreQuestRing", UIParent, "SecureHandlerBaseTemplate")
+    ring:SetSize(R.AREA, R.AREA)
+    ring:SetFrameStrata("DIALOG")
+    ring:SetClampedToScreen(false)
+    ring:SetAttribute("omq-area", R.AREA)
+    ring:SetAttribute("omq-dead", R.DEAD)
+    ring:SetAttribute("omq-n", 0)
+    ring.middle = ring:CreateTexture(nil, "ARTWORK")
+    ring.middle:SetSize(14, 14)
+    ring.middle:SetPoint("CENTER")
+    ring.middle:SetColorTexture(1, 0.85, 0.2, 1)
+    for i = 1, R.MAX do slices[i] = slice(i) end
+    ring:SetScript("OnUpdate", function() R.Light() end)
+    ring:Hide()
+    key = CreateFrame("Button", "OneMoreQuestRingKey", UIParent, "SecureActionButtonTemplate")
+    key:SetSize(1, 1)
+    key:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -10, 10)
+    key:RegisterForClicks("AnyDown", "AnyUp")
+    key:SetAttribute("useOnKeyDown", false)
+    key:SetAttribute("omq-mode", R.Mode())
+    if SecureHandlerWrapScript then SecureHandlerWrapScript(key, "OnClick", ring, R.KEY_SNIPPET) end
+end
+
+-- puts the content on the icons (out of a fight only)
+function R.Apply()
+    if not ring then return end
+    if combat() then pending = true; return end
+    pending = false
+    entries = R.Enabled() and R.Entries() or {}
+    local n = #entries
+    key:SetAttribute("omq-mode", R.Mode())
+    ring:SetAttribute("omq-n", n)
+    for i, b in ipairs(slices) do
+        local e = entries[i]
+        b.entry = e
+        if e then
+            local cx, cy = R.Direction(i, n)
+            ring:SetAttribute("omq-cx" .. i, cx)
+            ring:SetAttribute("omq-cy" .. i, cy)
+            b:ClearAllPoints()
+            b:SetPoint("CENTER", ring, "CENTER", cx * R.RADIUS, cy * R.RADIUS)
+            b.icon:SetTexture(e.icon)
+            for _, a in ipairs({ "type", "item", "spell", "macrotext" }) do b:SetAttribute(a, e.attrs[a]) end
+            b:Show()
+        else
+            for _, a in ipairs({ "type", "item", "spell", "macrotext" }) do b:SetAttribute(a, nil) end
+            b:Hide()
+        end
+    end
+    if n == 0 then ring:Hide() end
+end
+
+function R.Frames() return ring, key, slices end
+function R.List() return entries end
+
+----------------------------------------------------------------------
+-- Wiring
+----------------------------------------------------------------------
+local events = CreateFrame("Frame")
+for _, e in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP", "SPELLS_CHANGED",
+    "COMPANION_LEARNED", "NEW_MOUNT_ADDED", "GET_ITEM_INFO_RECEIVED", "PLAYER_ENTERING_WORLD" }) do
+    pcall(events.RegisterEvent, events, e)
+end
+local due = false
+events:SetScript("OnEvent", function(_, event)
+    if not ring then return end
+    if event == "PLAYER_REGEN_ENABLED" then
+        if pending then R.Apply() end
+    elseif not due and C_Timer then
+        due = true
+        C_Timer.After(0.5, function() due = false; pcall(R.Apply) end)
+    elseif not C_Timer then
+        R.Apply()
+    end
+end)
+
+OMQ:On("READY", function()
+    build()
+    R.Apply()
+end)
+
+OMQ:RegisterCommand("ring", function()
+    local names = {}
+    for _, e in ipairs(entries) do names[#names + 1] = e.kind .. " " .. tostring(e.id) end
+    local bound = GetBindingKey and GetBindingKey("CLICK OneMoreQuestRingKey:LeftButton")
+    OMQ:Print("Ring menu: " .. (R.Enabled() and R.Mode() or "switched off") .. ", key " .. tostring(bound or "not bound (game key bindings > AddOns > One More Quest)")
+        .. ", icons: " .. (#names > 0 and table.concat(names, ", ") or "none"))
+end, "the ring menu: mode, key and icons")
