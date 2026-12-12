@@ -743,7 +743,14 @@ local function allSections()
             -- decision 894: talent plan
             { type = "button", indent = true, label = "Edit the ring menu",
               tip = "Opens the ring editor: switch entries on or off, change their order, drag your own items, spells or macros in (also /omq ring edit).",
-              click = function() if OMQ.RingEdit then OMQ.RingEdit.Open() end end },
+              click = function()
+                  -- the options close first, the editor would lie over them (fix 902)
+                  for _, n in ipairs({ "OneMoreQuestOptionsFull", "OneMoreQuestOptions" }) do
+                      local f = _G[n]
+                      if f and f.Hide then f:Hide() end
+                  end
+                  if OMQ.RingEdit then OMQ.RingEdit.Open() end
+              end },
             { type = "check", label = "Talent Plan on the talent card",
               tip = "The talent card names the next point of your Talent Plan (check bar) once you activated the plan there. With exactly one free point a left click on the card learns it. With several free points (after a respec) nothing is learned automatically - set them in the talent window.",
               get = function() return OMQ.db.options.talentPlan ~= false end,
