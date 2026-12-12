@@ -1655,11 +1655,27 @@ M:Register({
     check = function()
         local n, exact = M.UnspentTalents()
         if type(n) == "number" and n > 0 then
+            -- the Talent Plan (decision 894): the card names the next planned point; with exactly one free point a
+            -- click learns it, otherwise the click opens the talent window as before (never several points at once)
+            local TP = OMQ.TalentPlan
+            local plan = TP and TP.CardInfo and TP.CardInfo()
+            if plan and plan.learn then
+                return { {
+                    key = "talent", text = plan.text, icon = plan.icon or "Interface\\Icons\\Ability_Marksmanship", color = GOLD,
+                    tipLines = plan.tip,
+                    open = function()
+                        local ok, why = TP.LearnNext()
+                        if not ok then OMQ:Print("Talent Plan: " .. tostring(why)) end
+                        return "keep"
+                    end,
+                } }
+            end
             return { {
                 key = "talent",
                 text = exact == false and "You have unspent talent points"
                     or (n .. " unspent talent point" .. (n == 1 and "" or "s")),
                 icon = "Interface\\Icons\\Ability_Marksmanship", color = GOLD,
+                tipLines = plan and plan.tip or nil,
                 -- a click opens the talent tree (decision 234) through the game's own button (fix 827)
                 click = M.TalentButton(),
             } }

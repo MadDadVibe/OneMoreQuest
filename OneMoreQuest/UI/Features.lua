@@ -68,6 +68,7 @@ FE.SECTIONS = {
         "The bag key (B) opens the reagent bag together with your bags, like Shift-B (/omq qol bags)",
         "Pet basics: hunters call, revive and feed their pet, warlocks summon one of their last three demons",
         "Unspent talent points, opens the talent tree",
+        "Talent Plan (check bar): plan your points ahead, starting from a recommended levelling build for your spec; with one free point the talent card learns the next planned point with one click (never several at once)",
         "Low ammo",
         "Use your elixirs, scrolls, buff food, stones and oils - never, always or in dungeons; a stone or oil goes on the weapon you click",
         "Priests: the target's nameplate glows purple when Shadow Word: Death would kill it",

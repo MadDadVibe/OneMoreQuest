@@ -43,6 +43,8 @@ local ITEMS = {
       icon = MEDIA .. "Icon_History" },
     { id = "report", label = "Report Check", tip = "Click: the End-of-Dungeon Reports of this character (switch top left: all characters) - a click on a run shows it again",   -- decision 850
       icon = MEDIA .. "Icon_Report" },
+    { id = "talent", label = "Talent Plan", tip = "Click: plan your talent points ahead - at a new level the talent card learns the next one with one click",   -- decision 894
+      icon = MEDIA .. "Icon_Talent", show = function() return OMQ.TalentPlan and OMQ.TalentPlan.Trees() ~= nil end },
     { id = "progress", label = "Progress Check", tip = "Click: your milestone timeline, from level 1 to 60",   -- decision 184
       icon = MEDIA .. "Icon_Progress" },
     { id = "duel", label = "Dad Duel", tip = "Click: challenge the dads in your group - 5 rounds with the foes of your journey",   -- from level 15
@@ -147,6 +149,8 @@ local function click(item)
         if OMQ.PriceHistory then OMQ.PriceHistory:Toggle() end
     elseif item.id == "report" then
         if OMQ.DungeonReportUI then OMQ.DungeonReportUI.ToggleList() end
+    elseif item.id == "talent" then
+        if OMQ.TalentPlan then OMQ.TalentPlan.Toggle() end
     elseif item.id == "progress" then
         if OMQ.Milestones then OMQ.Milestones:Toggle() end
     elseif item.id == "rhythm" then

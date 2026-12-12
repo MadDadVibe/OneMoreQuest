@@ -83,6 +83,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - **Set items greyed out in the bags:** items of your equipment sets look a little greyed out in your bags and their tooltip names the set, so you see which blue and purple gear you may sell or disenchant. OMQ never sells them itself.
 - **Trinket bar:** the trinkets in your bags as icons, one click puts one on; in a fight it shows your two worn trinkets and a click uses them.
 - **Ring menu:** a key of your own opens a ring of icons around the mouse pointer: hearthstone, your fastest mount (100 % when your riding skill allows it), your best food, drink and buff food, and your class travel spells. Click an icon, or (option) hold the key, point the mouse at an icon and let go; a short tap of the key mounts.
+- **Talent Plan:** plan your talent points ahead in a window from the check bar, starting from a recommended levelling build for your spec (click a talent to add it, right click to remove, drag to reorder). At a new level the talent card names the next planned point and learns it with one click; with several free points (after a respec) nothing is learned automatically.
 - **Bags full while looting:** a card offers the cheapest grey or white stack in your bags; one click throws it away and loots the item, Ctrl + click shows the next one. Set items, flips, shopping list items, quest items and your supplies are never offered.
 
 ### Crafting
