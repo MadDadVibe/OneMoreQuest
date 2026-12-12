@@ -69,7 +69,7 @@ function DQ.Available()
     local level = UnitLevel and tonumber((UnitLevel("player"))) or 1
     local faction = UnitFactionGroup and UnitFactionGroup("player")
     for _, d in ipairs(OMQ.Dungeons) do
-        if level <= d.max then
+        if level <= d.max and not d.raid then   -- decision 890: raid quests stay on the raid page
             for _, q in ipairs(OMQ:DungeonQuests(d, faction)) do
                 local ids = { q.id }
                 for _, a in ipairs(q.alt or {}) do ids[#ids + 1] = a end

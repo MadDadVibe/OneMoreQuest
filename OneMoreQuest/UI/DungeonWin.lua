@@ -116,9 +116,15 @@ end
 function U.SetIcon(b, e, dead)
     b.omqBoss = e
     local D = OMQ.DungeonWinData or {}
-    local disp = D.display and D.display[e.npc]
+    local disp = e.npc and D.display and D.display[e.npc]
     local portrait = disp and SetPortraitTextureFromCreatureDisplayID
-    if portrait then
+    if not e.npc then
+        -- decision 890: a raid boss whose creature id is not known yet: a question mark
+        b.tex:Show()
+        call(b.tex.SetTexture, b.tex, "Interface\\Icons\\INV_Misc_QuestionMark")
+        if modelOf[b] then modelOf[b]:Hide() end
+        b.omqLook = "unknown"
+    elseif portrait then
         b.tex:Show()
         call(SetPortraitTextureFromCreatureDisplayID, b.tex, disp)
         if modelOf[b] then modelOf[b]:Hide() end
@@ -193,7 +199,7 @@ function U.ShowLoot(b)
     if not (e and box) then return end
     if not fly then buildFly() end
     hoverIcon, leaveAt = b, nil
-    local name = W().Name(e.npc) or (e.rare and "Rare" or "Boss")
+    local name = (e.npc and W().Name(e.npc)) or e.name or (e.rare and "Rare" or "Boss")
     fly.title:SetText(name)
     local state = b.omqDead and "|cffff5050dead|r" or (e.rare and "|cff9aa0aarare, alive|r" or "|cff9aa0aaalive|r")
     local list, loading = {}, 0
@@ -202,8 +208,9 @@ function U.ShowLoot(b)
     end
     -- decision 647: the boss level in front of the state ("Level 21", or the dungeon's range while not known)
     local lvl = W().LevelText and W().LevelText(e)
-    if lvl then state = (lvl:find("dungeon", 1, true) and "|cff9aa0aa" or "|cffffd100") .. lvl .. "|r  " .. state end
-    fly.note:SetText(#e.items == 0 and (state .. "  |cff9aa0aano known loot|r") or state)
+    if lvl then state = ((lvl:find("dungeon", 1, true) or lvl:find("raid", 1, true)) and "|cff9aa0aa" or "|cffffd100") .. lvl .. "|r  " .. state end
+    local none = e.unknown and "loot not known yet" or "no known loot"
+    fly.note:SetText(#e.items == 0 and (state .. "  |cff9aa0aa" .. none .. "|r") or state)
     for i, it in ipairs(list) do
         local ic = flyIcons[i]
         if not ic then

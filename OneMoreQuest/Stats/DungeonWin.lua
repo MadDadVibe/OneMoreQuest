@@ -42,6 +42,7 @@ function W.Saved()
     s.inst = s.inst or {}
     s.names = s.names or {}
     s.cur = s.cur or {}
+    s.bossIds = s.bossIds or {}
     return s
 end
 
@@ -81,9 +82,20 @@ function W.Bosses(key)
     local D, X, rares = data(), extra(), {}
     local bosses = {}
     local seen = {}
-    for _, b in ipairs((OMQ.DungeonLoot or {})[key] or {}) do
+    local named = OMQ.DungeonBossNames and OMQ.DungeonBossNames[key]
+    for i, b in ipairs((OMQ.DungeonLoot or {})[key] or {}) do
         local npc = b[1]
-        if num(npc) and npc > 0 and not seen[npc] then
+        local nb = npc == 0 and named and named[i]
+        if nb then
+            -- decision 890: a raid boss whose creature id is not known yet: shown by its name, the id learned in the game
+            local s = W.Saved()
+            local id = s and s.bossIds[key] and s.bossIds[key][i]
+            local items = {}
+            for j = 2, #b do items[#items + 1] = b[j] end
+            if num(id) then seen[id] = true end
+            bosses[#bosses + 1] = { npc = num(id) and id or nil, name = nb[1], unknown = not num(id) or nil, idx = i,
+                                    items = items, key = key }
+        elseif num(npc) and npc > 0 and not seen[npc] then
             seen[npc] = true
             local items = {}
             for i = 2, #b do items[#items + 1] = b[i] end
@@ -104,6 +116,8 @@ local function keyOfNpc(npc, keys)
     local function owns(k)
         for _, b in ipairs((OMQ.DungeonLoot or {})[k] or {}) do if b[1] == npc then return true end end
         for _, n in ipairs(D.extra and D.extra[k] or {}) do if n == npc then return true end end
+        local s = W.Saved()
+        for _, n in pairs(s and s.bossIds[k] or {}) do if n == npc then return true end end
         return false
     end
     if keys then
@@ -137,8 +151,36 @@ local function isBoss(npc)
         end
         for _, l in pairs(data().extra or {}) do for _, n in ipairs(l) do bossSet[n] = true end end
         for n in pairs(extra().names or {}) do bossSet[n] = true end
+        local s = W.Saved()
+        for _, ids in pairs(s and s.bossIds or {}) do for _, n in pairs(ids) do bossSet[n] = true end end
     end
     return bossSet[npc] or false
+end
+
+-- decision 890: learn the creature id of a boss the data names without one (raid bosses Wowhead had not seen yet).
+-- The name (plain, any case) holds one of the boss's match words. Returns the index of the boss or nil.
+function W.LearnBoss(key, name, id)
+    local named = key and OMQ.DungeonBossNames and OMQ.DungeonBossNames[key]
+    if not (named and str(name) and num(id) and id > 0) then return nil end
+    local s = W.Saved()
+    if not s then return nil end
+    s.bossIds[key] = s.bossIds[key] or {}
+    for i, n in pairs(s.bossIds[key]) do if n == id then return i end end
+    if isBoss(id) then return nil end
+    local low = name:lower()
+    for i, nb in pairs(named) do
+        if not s.bossIds[key][i] then
+            for _, m in ipairs(nb.match or {}) do
+                if low:find(m, 1, true) then
+                    s.bossIds[key][i] = id
+                    s.names[id] = name
+                    bossSet = nil
+                    return i
+                end
+            end
+        end
+    end
+    return nil
 end
 
 -- min, max, how ("data" | "seen") of a boss; nil when unknown
@@ -162,6 +204,7 @@ function W.LevelText(e)
     local lo, hi = W.Level(e.npc)
     if lo then return "Level " .. range(lo, hi) end
     for _, d in ipairs(OMQ.Dungeons or {}) do
+        if d.key == e.key and d.raid then return "Level ?? (raid)" end
         if d.key == e.key and num(d.min) and num(d.max) then return "Level " .. range(d.min, d.max) .. " (dungeon)" end
     end
     return nil
@@ -192,6 +235,13 @@ function W.LearnUnit(unit)
     local npc = W.NpcOf((call(UnitGUID, unit)))
     if not npc then return false end
     npc = canon(npc)
+    if not isBoss(npc) then
+        -- decision 890: a raid boss known only by its name
+        local v = W.Inside()
+        if v and v.key and OMQ.DungeonBossNames and OMQ.DungeonBossNames[v.key] then
+            W.LearnBoss(v.key, (call(UnitName, unit)), npc)
+        end
+    end
     if not isBoss(npc) or (OMQ.BossLevels and OMQ.BossLevels[npc]) then return false end
     return W.SeenLevel(npc, (call(UnitLevel, unit)), true)
 end
@@ -500,7 +550,12 @@ function W.OnEncounterEnd(_, name, _, _, success, units)
                 if not W.Dead(id, true, nm) then
                     -- a creature id the data does not know: the boss of the same name (decision 594)
                     local npc = str(nm) and byName(nm)
-                    if npc and npc ~= canon(id) then W.Dead(npc, true) end
+                    if npc and npc ~= canon(id) then W.Dead(npc, true)
+                    elseif not npc then
+                        -- decision 890: a raid boss known only by its name learns its id here
+                        local v = W.Inside()
+                        if v and v.key and W.LearnBoss(v.key, nm or name, id) then W.Dead(id, true, nm) end
+                    end
                 end
             end
         end

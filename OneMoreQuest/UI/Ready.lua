@@ -332,6 +332,10 @@ local STATE_TEXT = { done = { "Done", GREEN }, log = { "In log", { 0.89, 0.71, 0
 local frame, cells, footer, title, qhead, qcells, entrance, qbuttons, prevBtn, nextBtn
 local qicons = {}                  -- reward icons per quest row (fix 490)
 local drunBtn                      -- the Dungeon Run button (decision 476)
+-- "dungeon" or "raid" for the texts of the page (decision 890)
+local function kind(d) return d and d.raid and "raid" or "dungeon" end
+local function kindOf(key) return kind(key and OMQ.DungeonByKey and OMQ:DungeonByKey(key)) end
+R.Kind = kindOf
 
 -- the dungeons the arrows switch between (decision 256): those of the check bar (my level), plus the open one
 function R.Relevant()
@@ -423,11 +427,20 @@ local function build()
     drunBtn:SetSize(120, 22)
     drunBtn:SetText("Dungeon Run")
     drunBtn:SetScript("OnClick", function()
+        local d = R.dungeon and OMQ:DungeonByKey(R.dungeon)
+        if d and d.chain then R:OpenChain(d.chain); return end
         if R.dungeon and OMQ.QuestRunUI and OMQ.QuestRunUI.OpenDungeon then OMQ.QuestRunUI:OpenDungeon(R.dungeon) end
     end)
     drunBtn:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        local d = R.dungeon and OMQ:DungeonByKey(R.dungeon)
+        if d and d.chain then
+            GameTooltip:SetText("Attunement")
+            GameTooltip:AddLine("Opens the Chain Run of the attunement quests for this raid", 0.8, 0.8, 0.8, true)
+            GameTooltip:Show()
+            return
+        end
         GameTooltip:SetText("Dungeon Run")
         GameTooltip:AddLine("Leads you through every pre-quest and picks up all dungeon quests of this dungeon", 0.8, 0.8, 0.8, true)
         GameTooltip:AddLine("In a group every dad gets his own way", 0.8, 0.8, 0.8, true)
@@ -592,7 +605,7 @@ function R:EntranceTip(owner)
     local key = self.dungeon
     if not key then return end
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Dungeon entrance")
+    GameTooltip:SetText(kindOf(key) == "raid" and "Raid entrance" or "Dungeon entrance")
     local note = OMQ.DungeonEntranceNotes and OMQ.DungeonEntranceNotes[key]    -- how to get in (decision 254)
     if note then GameTooltip:AddLine(note, 0.93, 0.92, 0.89, true) end
     GameTooltip:AddLine("Click: arrow to the entrance (only for you)", 0.8, 0.8, 0.8)
@@ -661,7 +674,7 @@ function R:QuestClick(q)
     end
     local st = R.QuestStart(q)
     if st and st.kind == "inside" then
-        OMQ:Print((q.name or "Quest") .. ": starts inside the dungeon (" .. (st.giver or "?") .. ")")
+        OMQ:Print((q.name or "Quest") .. ": starts inside the " .. kindOf(self.dungeon) .. " (" .. (st.giver or "?") .. ")")
         return "none"
     end
     if not st or st.kind == "item" or not st.map or st.map == 0 then
@@ -801,7 +814,8 @@ function R:Render()
         local rewLoading = 0
         qhead.name:ClearAllPoints()
         qhead.name:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -qy)
-        qhead.name:SetText(#quests > 0 and "Dungeon quests  |cff9aa0aa(click: your quest log, or an arrow to the quest giver)|r" or "No dungeon quests known")
+        local Kd = d and d.raid and "Raid" or "Dungeon"
+        qhead.name:SetText(#quests > 0 and (Kd .. " quests  |cff9aa0aa(click: your quest log, or an arrow to the quest giver)|r") or ("No " .. kind(d) .. " quests known"))
         for c = 1, nm do
             local r = rows[c]
             qhead.cols[c]:ClearAllPoints()
@@ -837,7 +851,7 @@ function R:Render()
                             GameTooltip:AddLine("Click: arrow to " .. st.giver .. " (" .. zoneName(st.map) .. "), only for you", 0.8, 0.8, 0.8)
                             if st.chain then GameTooltip:AddLine("The chain starts with \"" .. st.rootName .. "\"", 0.89, 0.71, 0.29) end
                         elseif st and st.kind == "inside" then
-                            GameTooltip:AddLine("Starts inside the dungeon: " .. st.giver, 0.6, 0.63, 0.68)
+                            GameTooltip:AddLine("Starts inside the " .. kindOf(R.dungeon) .. ": " .. st.giver, 0.6, 0.63, 0.68)
                         elseif st then
                             GameTooltip:AddLine("Starts from an item", 0.6, 0.63, 0.68)
                         else
@@ -873,7 +887,7 @@ function R:Render()
             if myLogId(q) then sub = "In your quest log"
             elseif st and st.kind ~= "item" and st.map and st.map ~= 0 then
                 sub = (st.chain and ("Chain starts: " .. st.rootName .. " - ") or "Start: ") .. st.giver .. ", " .. zoneName(st.map)
-            elseif st and st.kind == "inside" then sub = "Start: " .. st.giver .. ", inside the dungeon"
+            elseif st and st.kind == "inside" then sub = "Start: " .. st.giver .. ", inside the " .. kind(d)
             elseif st then sub = "Starts from an item"
             else sub = "Quest giver not known yet" end
             qcells[i][7]:ClearAllPoints()
@@ -922,8 +936,10 @@ function R:Render()
     footer:SetWidth(width - PAD * 2)
     if drunBtn then
         drunBtn:ClearAllPoints()
-        if d and OMQ.DungeonRun then
+        -- decision 890: a raid has no Dungeon Run; one with an attunement shows that button instead
+        if d and ((d.raid and d.chain and OMQ.ChainRunUI) or (not d.raid and OMQ.DungeonRun)) then
             height = height + 28
+            drunBtn:SetText(d.raid and "Attunement" or "Dungeon Run")
             drunBtn:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PAD, PAD - 4)
             drunBtn:Show()
         else
@@ -933,6 +949,16 @@ function R:Render()
     frame:SetSize(width, height)
 end
 R._DungeonRunButton = function() return drunBtn end
+
+-- decision 890: the attunement of a raid is a Chain Run (Onyxia: Data/AttunementChains.lua "onyxia")
+function R:OpenChain(key)
+    local UI = OMQ.ChainRunUI
+    if not (UI and UI.Open and key) then return false end
+    if frame then frame:Hide() end
+    UI:Open()
+    if UI.Pick then UI:Pick(key) end
+    return true
+end
 function R:Frame() return frame end
 R._QuestButtons = function() return qbuttons end
 R._RewardIcons = function() return qicons end

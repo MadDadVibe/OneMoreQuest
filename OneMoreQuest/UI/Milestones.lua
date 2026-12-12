@@ -90,7 +90,7 @@ end
 function MS.Dungeons()
     local out = {}
     -- shown 3 levels above the lowest level of the dungeon finder: then a dungeon is really doable (decision 188)
-    for _, d in ipairs(OMQ.Dungeons or {}) do out[#out + 1] = { level = math.min(60, d.min + MS.DUNGEON_SHIFT), abbr = d.abbr, name = d.name } end
+    for _, d in ipairs(OMQ.Dungeons or {}) do if not d.raid then out[#out + 1] = { level = math.min(60, d.min + MS.DUNGEON_SHIFT), abbr = d.abbr, name = d.name } end end   -- decision 890: no raids
     table.sort(out, function(a, b) if a.level ~= b.level then return a.level < b.level end return a.abbr < b.abbr end)
     return out
 end

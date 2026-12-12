@@ -335,6 +335,23 @@ OMQ.Dungeons = {
     } },
     { key = "ubrs", abbr = "UBR", name = "Upper Blackrock Spire", min = 59, max = 60, quests = {
     } },
+    -- decision 890: the raids of WoW Forever in the Dungeon Check at level 60 (raid = true: no Dungeon Run, no quest
+    -- alerts, no milestones); bosses and loot in Data/RaidCheck.lua
+    { key = "ony", abbr = "Ony", name = "Onyxia's Lair", min = 60, max = 60, raid = true, size = 40, chain = "onyxia", quests = {
+        { id = 6502, name = "Drakefire Amulet", level = 60, faction = "A" },
+        { id = 6602, name = "Blood of the Black Dragon Champion", level = 60, faction = "H" },
+        { id = 7495, name = "Victory for the Alliance", level = 60, faction = "A" },
+        { id = 7490, name = "Victory for the Horde", level = 60, faction = "H" },
+    } },
+    { key = "hys", abbr = "HyS", name = "Hyjal Summit", min = 60, max = 60, raid = true, size = 20, quests = {
+        { id = 93314, name = "The Gods of the Summit", level = 60 },
+        { id = 99600, name = "The Darkness Below", level = 60 },
+        { id = 99602, name = "The Wild King Must Die", level = 60 },
+    } },
+    { key = "bd", abbr = "BD", name = "Barrow Deeps", min = 60, max = 60, raid = true, size = 10, quests = {
+        { id = 96265, name = "Secret of the Barrow Deeps", level = 60 },
+        { id = 97267, name = "Unsullied Owl Statuette", level = 60 },
+    } },
 }
 -- sorted by the lowest level, then the highest, then the name
 table.sort(OMQ.Dungeons, function(a, b)
