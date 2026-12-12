@@ -481,7 +481,7 @@ local function rowTip(self)
     local key = p and p.seq[self.index]
     if not key then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(TP.Label(key, TP.ReadGame()))
+    GameTooltip:SetText((TP.Label(key, TP.ReadGame())))   -- only the name (fix 900: Label returns name, icon, max)
     local ok, need = TP.TierOK(p.seq, self.index)
     if not ok then GameTooltip:AddLine("Needs " .. need .. " points in this tree before it", 1, 0.3, 0.3) end
     GameTooltip:AddLine("Right click: take it out. Drag: move it.", 0.8, 0.8, 0.8)
