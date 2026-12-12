@@ -50,8 +50,18 @@ end
 
 local function call(fn, ...)
     if type(fn) ~= "function" then return nil end
-    local ok, a, b, c, d = pcall(fn, ...)
-    if ok then return a, b, c, d end
+    local r = { pcall(fn, ...) }
+    if r[1] then return unpack(r, 2, 6) end
+end
+
+-- one service row: name, rank text, category. WoW Forever returns name, category, icon id, ?, rank text (like the modern
+-- client); the old client returned name, rank text, category. A number in the third place means the new order.
+function TL.ServiceInfo(i)
+    local a, b, c, _, e = call(GetTrainerServiceInfo, i)
+    if type(c) == "number" or c == nil and type(b) == "string" and (b == "available" or b == "unavailable" or b == "used" or b == "header") then
+        return a, e, b
+    end
+    return a, b, c
 end
 
 -- every service of the open trainer window: { id, name, rank, level, cost } and how many rows had no spell id
@@ -59,7 +69,7 @@ function TL.Rows()
     local n = num(call(GetNumTrainerServices)) or 0
     local rows, missed = {}, 0
     for i = 1, n do
-        local name, sub, cat = call(GetTrainerServiceInfo, i)
+        local name, sub, cat = TL.ServiceInfo(i)
         cat = str(cat)
         if cat and cat ~= "header" then
             local id = TL.SpellOf(i)
@@ -100,7 +110,8 @@ function TL.Read()
     local class = myClass()
     if not class then return nil end
     local rows, missed = TL.Rows()
-    TL.last = { rows = #rows, missed = missed, at = now() }
+    TL.last = { rows = #rows, missed = missed, at = now(), services = num(call(GetNumTrainerServices)) or 0 }
+    if OMQDB then OMQDB.trainerLast = TL.last end
     if #rows == 0 then return nil end
     local e, n, top = TL.Entries(rows)
     local S = store()
@@ -279,8 +290,10 @@ function TL.Status()
             lines[#lines + 1] = c .. ": classic data (no trainer visit yet)"
         end
     end
+    TL.last = TL.last or (OMQDB and OMQDB.trainerLast)
     if TL.last then
-        lines[#lines + 1] = string.format("Last read: %d spells, %d rows without spell id", TL.last.rows, TL.last.missed)
+        lines[#lines + 1] = string.format("Last read: %d spells of %d rows, %d rows without spell id", TL.last.rows,
+            TL.last.services or 0, TL.last.missed)
     end
     return lines
 end
