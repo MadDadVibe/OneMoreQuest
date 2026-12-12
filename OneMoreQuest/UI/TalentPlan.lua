@@ -264,10 +264,16 @@ end
 ----------------------------------------------------------------------
 -- The plan (per character and talent group)
 ----------------------------------------------------------------------
-local function group()
-    local g = GetActiveTalentGroup and call(GetActiveTalentGroup)
-    return (type(g) == "number" and not secret(g)) and g or 1
+-- the active talent group (dual spec): each group has its own plan (fix/decision 903)
+function TP.Group()
+    local function num(v) return (type(v) == "number" and not secret(v)) and v or nil end
+    local g = num(GetActiveTalentGroup and call(GetActiveTalentGroup))
+    if not g and C_SpecializationInfo and C_SpecializationInfo.GetActiveSpecGroup then
+        g = num(call(C_SpecializationInfo.GetActiveSpecGroup))
+    end
+    return g or 1
 end
+local function group() return TP.Group() end
 local function store()
     local db = OMQ.db
     if not db then return nil end
@@ -310,6 +316,83 @@ function TP.UseBuild(i)
     TP.Changed()
     return true
 end
+-- own builds (decision 903): saved per class for all characters, OMQDB.talentBuilds[CLASS] = { { name, seq } }
+local function own()
+    local db = OMQ.db
+    if not db then return {} end
+    db.talentBuilds = db.talentBuilds or {}
+    local c = TP.Class() or "?"
+    db.talentBuilds[c] = db.talentBuilds[c] or {}
+    return db.talentBuilds[c]
+end
+TP.Own = own
+-- the dropdown: the levelling builds (fixed) first, then the own builds
+function TP.AllBuilds()
+    local out = {}
+    for i, b in ipairs(TP.Builds() or {}) do
+        out[#out + 1] = { id = i, name = b.name, label = b.name .. " (levelling)", preset = true }
+    end
+    for _, b in ipairs(own()) do
+        out[#out + 1] = { id = "o:" .. b.name, name = b.name, label = b.name, preset = false }
+    end
+    return out
+end
+function TP.LoadOwn(name)
+    local p = TP.Plan()
+    if not p then return false end
+    for _, b in ipairs(own()) do
+        if b.name == name then
+            p.build, p.seq = "o:" .. name, TP.Split(b.seq)
+            TP.Changed()
+            return true
+        end
+    end
+    return false
+end
+function TP.Load(entry)
+    if not entry then return false end
+    if entry.preset then return TP.UseBuild(entry.id) end
+    return TP.LoadOwn(entry.name)
+end
+-- the name of the build the plan came from (nil after an edit)
+function TP.BuildName()
+    local p = TP.Plan()
+    if not p or p.build == nil then return nil end
+    if type(p.build) == "number" then local b = (TP.Builds() or {})[p.build]; return b and b.name end
+    return tostring(p.build):match("^o:(.*)$")
+end
+-- saves the plan under a name: a new own build or an own build overwritten; the levelling builds stay as they are
+function TP.SaveAs(name)
+    name = tostring(name or ""):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then return false, "a name is needed" end
+    for _, b in ipairs(TP.Builds() or {}) do
+        if b.name:lower() == name:lower() then return false, "the levelling builds cannot be overwritten" end
+    end
+    local p = TP.Plan()
+    if not p or #p.seq == 0 then return false, "the plan is empty" end
+    local list = own()
+    local seq = table.concat(p.seq, " ")
+    local found
+    for _, b in ipairs(list) do if b.name == name then b.seq = seq; found = true end end
+    if not found then list[#list + 1] = { name = name, seq = seq } end
+    p.build = "o:" .. name
+    TP.Changed()
+    return true, found and "overwritten" or "saved"
+end
+function TP.DeleteOwn(name)
+    local list = own()
+    for i, b in ipairs(list) do
+        if b.name == name then
+            table.remove(list, i)
+            local p = TP.Plan()
+            if p and p.build == "o:" .. name then p.build = nil end
+            TP.Changed()
+            return true
+        end
+    end
+    return false
+end
+
 function TP.Count(seq, key, upto)
     local n = 0
     for i, k in ipairs(seq) do
@@ -474,7 +557,7 @@ end
 ----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
-local win, cells, rows, buildBtns, nextText, hintText = nil, {}, {}, {}, nil, nil
+local win, cells, rows, nextText, hintText = nil, {}, {}, nil, nil
 local CELL, CGAP, ROWS_SHOWN, ROW_H = 32, 6, 17, 18
 local PANEL_W = 4 * (CELL + CGAP) + 10
 local LIST_X = 16 + 3 * (PANEL_W + 10) + 6
@@ -541,6 +624,7 @@ local function build()
     local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", 14, -12)
     title:SetText("Talent Plan")
+    win.title = title
     hintText = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     hintText:SetPoint("TOPLEFT", 14, -34)
     hintText:SetWidth(W - 28)
@@ -632,33 +716,83 @@ local function build()
     end
     win:EnableMouseWheel(true)
     win:SetScript("OnMouseWheel", function(_, d) TP.Scroll(-d * 3) end)
-    -- buttons: the recommended build of each spec, clear
-    local builds = TP.Builds() or {}
-    for i, b in ipairs(builds) do
-        local btn = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-        btn:SetSize(120, 22)
-        btn:SetPoint("BOTTOMLEFT", 16 + (i - 1) * 126, 14)
-        btn:SetText(b.name)
-        btn:SetScript("OnClick", function() TP.UseBuild(i) end)
-        btn:SetScript("OnEnter", function(self)
-            if not GameTooltip then return end
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:SetText("Recommended levelling build: " .. b.name)
-            GameTooltip:AddLine("Replaces the plan with its 51 points, level 10 to 60", 0.8, 0.8, 0.8)
-            GameTooltip:Show()
-        end)
-        btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-        buildBtns[i] = btn
+    -- the build dropdown (levelling builds + own builds), save and delete (decision 903)
+    local dd = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    dd:SetSize(200, 22)
+    dd:SetPoint("BOTTOMLEFT", 16, 14)
+    dd:SetScript("OnClick", function() TP.ToggleMenu() end)
+    win.dropdown = dd
+    local menu = CreateFrame("Frame", nil, win)
+    menu:SetFrameStrata("FULLSCREEN_DIALOG")
+    menu:SetWidth(200)
+    menu:SetPoint("BOTTOMLEFT", dd, "TOPLEFT", 0, 2)
+    local mbg = menu:CreateTexture(nil, "BACKGROUND")
+    mbg:SetAllPoints()
+    mbg:SetColorTexture(0.05, 0.055, 0.07, 0.98)
+    menu.items = {}
+    menu:Hide()
+    win.menu = menu
+    local save = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    save:SetSize(70, 22)
+    save:SetPoint("LEFT", dd, "RIGHT", 6, 0)
+    save:SetText("Save")
+    save:SetScript("OnClick", function() TP.AskName() end)
+    win.save = save
+    local del = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
+    del:SetSize(70, 22)
+    del:SetPoint("LEFT", save, "RIGHT", 6, 0)
+    del:SetText("Delete")
+    del:SetScript("OnClick", function()
+        local p = TP.Plan()
+        local name = p and type(p.build) == "string" and p.build:match("^o:(.*)$")
+        if name then TP.DeleteOwn(name) else OMQ:Print("Talent Plan: pick an own build first - the levelling builds stay") end
+    end)
+    win.delete = del
+    -- the name box for Save
+    local ask = CreateFrame("Frame", nil, win)
+    ask:SetFrameStrata("FULLSCREEN_DIALOG")
+    ask:SetSize(260, 92)
+    ask:SetPoint("CENTER")
+    local abg = ask:CreateTexture(nil, "BACKGROUND")
+    abg:SetAllPoints()
+    abg:SetColorTexture(0.05, 0.055, 0.07, 0.98)
+    local aborder = ask:CreateTexture(nil, "BACKGROUND", nil, -1)
+    aborder:SetPoint("TOPLEFT", -2, 2); aborder:SetPoint("BOTTOMRIGHT", 2, -2)
+    aborder:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
+    local at = ask:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    at:SetPoint("TOP", 0, -10)
+    at:SetText("Build name (same name = overwrite)")
+    local box = CreateFrame("EditBox", nil, ask, "InputBoxTemplate")
+    box:SetSize(220, 20)
+    box:SetPoint("TOP", 0, -32)
+    box:SetAutoFocus(true)
+    box:SetMaxLetters(40)
+    local ok = CreateFrame("Button", nil, ask, "UIPanelButtonTemplate")
+    ok:SetSize(90, 22); ok:SetPoint("BOTTOMLEFT", 26, 10); ok:SetText("Save")
+    local cancel = CreateFrame("Button", nil, ask, "UIPanelButtonTemplate")
+    cancel:SetSize(90, 22); cancel:SetPoint("BOTTOMRIGHT", -26, 10); cancel:SetText("Cancel")
+    local function doSave()
+        local done, why = TP.SaveAs(box:GetText())
+        OMQ:Print("Talent Plan: " .. tostring(why))
+        if done then ask:Hide() end
     end
+    ok:SetScript("OnClick", doSave)
+    box:SetScript("OnEnterPressed", doSave)
+    box:SetScript("OnEscapePressed", function() ask:Hide() end)
+    cancel:SetScript("OnClick", function() ask:Hide() end)
+    ask.box = ask and box
+    ask.ok = ok
+    ask:Hide()
+    win.ask = ask
     local clear = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     clear:SetSize(80, 22)
-    clear:SetPoint("BOTTOMLEFT", 16 + #builds * 126, 14)
+    clear:SetPoint("LEFT", del, "RIGHT", 6, 0)
     clear:SetText("Clear")
     clear:SetScript("OnClick", function() TP.Clear() end)
     win.clear = clear
     local act = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
     act:SetSize(110, 22)
-    act:SetPoint("BOTTOMLEFT", 16 + #builds * 126 + 86, 14)
+    act:SetPoint("LEFT", clear, "RIGHT", 6, 0)
     act:SetScript("OnClick", function() TP.SetActive(not TP.Active()) end)
     act:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
@@ -670,11 +804,46 @@ local function build()
     act:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     win.activate = act
     nextText = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    nextText:SetPoint("BOTTOMLEFT", LIST_X, 18)
+    nextText:SetPoint("BOTTOMLEFT", LIST_X, 44)
     nextText:SetWidth(LIST_W)
     nextText:SetJustifyH("LEFT")
     if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestTalentPlan") end
     win:Hide()
+end
+
+function TP.ToggleMenu()
+    local menu = win and win.menu
+    if not menu then return end
+    if menu:IsShown() then menu:Hide(); return end
+    local list = TP.AllBuilds()
+    for i, e in ipairs(list) do
+        local b = menu.items[i]
+        if not b then
+            b = CreateFrame("Button", nil, menu)
+            b:SetSize(196, 20)
+            b:SetPoint("TOPLEFT", 2, -2 - (i - 1) * 20)
+            b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            b.text:SetPoint("LEFT", 6, 0)
+            b:SetHighlightTexture("Interface\\Buttons\\UI-Listbox-Highlight2", "ADD")
+            b:SetScript("OnClick", function(self) menu:Hide(); TP.Load(self.entry) end)
+            menu.items[i] = b
+        end
+        b.entry = e
+        b.text:SetText(e.label)
+        if e.preset then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(1, 1, 1) end
+        b:Show()
+    end
+    for i = #list + 1, #menu.items do menu.items[i]:Hide() end
+    menu:SetHeight(#list * 20 + 4)
+    menu:Show()
+end
+function TP.AskName()
+    local ask = win and win.ask
+    if not ask then return end
+    local p = TP.Plan()
+    local name = p and type(p.build) == "string" and p.build:match("^o:(.*)$") or ""
+    ask.box:SetText(name)
+    ask:Show()
 end
 
 function TP.Scroll(d)
@@ -740,6 +909,9 @@ function TP.Render()
     end
     if win.listHead then win.listHead:SetText("Plan  " .. #p.seq .. "/" .. TP.MAX_POINTS .. (TP.Active() and "  |cff40ff40active|r" or "  |cff9d9d9doff|r")) end
     if win.activate then win.activate:SetText(TP.Active() and "Deactivate" or "Activate") end
+    if win.dropdown then win.dropdown:SetText((TP.BuildName() or "Own changes (not saved)") .. "  v") end
+    if win.title then win.title:SetText("Talent Plan - talent group " .. TP.Group()) end
+    view.build = TP.BuildName()
     view.active = TP.Active()
     local nt
     if not snap then nt = "The game's talent tree cannot be read"
@@ -761,7 +933,7 @@ end
 function TP.Close() if win then win:Hide() end end
 function TP.IsOpen() return win and win:IsShown() and true or false end
 function TP.Toggle() if TP.IsOpen() then TP.Close() else TP.Open() end end
-function TP.Frames() return win, cells, rows, buildBtns end
+function TP.Frames() return win, cells, rows end
 
 -- after a plan change: the window and the talent card
 function TP.Changed()
