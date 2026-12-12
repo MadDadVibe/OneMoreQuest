@@ -9,6 +9,8 @@
 --   Hold to open: hold the key, move the mouse towards an icon (it lights up), let go = that icon is used. Back in the
 --     middle (or far outside the ring) nothing is used when the key is let go. A short tap of the key (let go within
 --     0.3 s in the middle) mounts (fix 893).
+-- Look (decision 896, MadDadVibe chose the mockup): a stone disc with a gold rim and dividers (Media/Ring_Disc<n>),
+-- round sockets with the icons, a lit wedge and glow in hold mode, and the name of the lit or hovered icon in the middle.
 -- Taint: everything is the game's secure templates. The key is a secure action button; its click is wrapped by a
 -- secure handler (restricted code) that shows the ring at the mouse ("$cursor"), and on letting go in hold mode picks
 -- the icon by the mouse direction and copies that icon's action attributes onto the key, so the key itself casts it.
@@ -22,8 +24,16 @@ local R = {}
 OMQ.Ring = R
 
 R.MAX = 8
-R.SIZE = 40              -- icon size
-R.RADIUS = 78            -- distance of the icon centres from the middle
+R.SIZE = 46              -- socket size (icon inside), smaller with 7-8 icons (decision 896)
+R.RADIUS = 80            -- distance of the icon centres from the middle
+R.DISC = 240             -- the stone disc with the gold rim (decision 896, mockup "Ring-Menü Mockup 4 bis 8 Optionen")
+R.MEDIA = "Interface\\AddOns\\OneMoreQuest\\Media\\"
+-- socket size and radius by the number of icons
+function R.Layout(n)
+    if n <= 5 then return 50, 78 end
+    if n == 6 then return 46, 82 end
+    return 42, 84
+end
 R.AREA = 900             -- size of the invisible square that reads the mouse direction in hold mode
 R.DEAD = 26              -- middle: letting go here does nothing (pixels), a short tap here mounts (hold mode)
 R.TAP = 0.3              -- hold mode: key let go within this many seconds in the middle = mount
@@ -362,27 +372,61 @@ local function slice(i)
     local b = CreateFrame("Button", "OneMoreQuestRingSlot" .. i, ring, "SecureActionButtonTemplate")
     b:SetSize(R.SIZE, R.SIZE)
     b:RegisterForClicks("AnyUp")
-    b.icon = b:CreateTexture(nil, "ARTWORK")
-    b.icon:SetAllPoints()
-    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    local border = b:CreateTexture(nil, "BACKGROUND")
-    border:SetPoint("TOPLEFT", -2, 2)
-    border:SetPoint("BOTTOMRIGHT", 2, -2)
-    border:SetColorTexture(0.64, 0.50, 0.21, 1)
-    b.lit = b:CreateTexture(nil, "OVERLAY")
-    b.lit:SetPoint("TOPLEFT", -4, 4)
-    b.lit:SetPoint("BOTTOMRIGHT", 4, -4)
-    b.lit:SetColorTexture(1, 0.85, 0.2, 0.45)
+    -- the lit glow around the socket (hold mode, decision 896), behind the socket
+    b.lit = b:CreateTexture(nil, "BACKGROUND", nil, -1)
+    b.lit:SetPoint("TOPLEFT", -9, 9)
+    b.lit:SetPoint("BOTTOMRIGHT", 9, -9)
+    b.lit:SetTexture(R.MEDIA .. "Ring_Glow")
     b.lit:SetAlpha(0)
+    b.socket = b:CreateTexture(nil, "BACKGROUND")
+    b.socket:SetAllPoints()
+    b.socket:SetTexture(R.MEDIA .. "Ring_Socket")
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetPoint("CENTER")
+    b.icon:SetSize(R.SIZE * 0.7, R.SIZE * 0.7)
+    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    if b.icon.SetMask then pcall(b.icon.SetMask, b.icon, "Interface\\CharacterFrame\\TempPortraitAlphaMask") end
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
-    hl:SetColorTexture(1, 1, 1, 0.2)
-    b:SetScript("OnEnter", tooltip)
-    b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    hl:SetTexture(R.MEDIA .. "Ring_Glow")
+    hl:SetAlpha(0.35)
+    b:SetScript("OnEnter", function(self) R.hover = self.entry; tooltip(self); R.Hub() end)
+    b:SetScript("OnLeave", function() R.hover = nil; R.Hub(); if GameTooltip then GameTooltip:Hide() end end)
     if SecureHandlerWrapScript then SecureHandlerWrapScript(b, "OnClick", ring, "", R.SLICE_POST) end
     ring:SetFrameRef("omq-slice" .. i, b)
     b:Hide()
     return b
+end
+
+-- the name of an icon, for the middle of the ring
+function R.EntryName(e)
+    if not e then return nil end
+    if e.kind == "mount" then
+        if e.id ~= 0 and C_MountJournal and C_MountJournal.GetMountInfoByID then
+            local ok, n = pcall(C_MountJournal.GetMountInfoByID, e.id)
+            if ok and type(n) == "string" then return n end
+        end
+        return "Mount"
+    elseif e.kind == "travel" then
+        local n
+        if C_Spell and C_Spell.GetSpellName then local ok, x = pcall(C_Spell.GetSpellName, e.id); if ok then n = x end end
+        return n or "Travel"
+    end
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local n = info and select(1, info(e.id))
+    return n or (e.kind == "hearth" and "Hearthstone") or "?"
+end
+-- the middle shows the name of the lit or hovered icon (decision 896)
+function R.Hub(pick)
+    if not (ring and ring.label) then return end
+    local e = pick and entries[pick] or R.hover
+    if e then
+        ring.label:SetText(R.EntryName(e))
+        ring.sub:SetText(R.Mode() == "hold" and "let go = use" or "click = use")
+    else
+        ring.label:SetText("Ring menu")
+        ring.sub:SetText(R.Mode() == "hold" and "short tap = mount" or "click an icon")
+    end
 end
 
 -- hold mode: the icon in the mouse direction lights up (texture alpha only)
@@ -397,7 +441,16 @@ function R.Light()
         if cx and cy and mx and my then pick = R.Pick(mx / sc - cx, my / sc - cy, n) end
     end
     for i, b in ipairs(slices) do b.lit:SetAlpha((pick == i) and 1 or 0) end
-    if ring.middle then ring.middle:SetAlpha((R.Mode() == "hold" and not pick) and 1 or 0.4) end
+    if ring.middle then ring.middle:SetAlpha((R.Mode() == "hold" and not pick) and 1 or 0) end
+    if ring.wedge then
+        if pick and n >= 2 then
+            ring.wedge:SetAlpha(1)
+            if ring.wedge.SetRotation then ring.wedge:SetRotation(-(pick - 1) * 2 * math.pi / n) end
+        else
+            ring.wedge:SetAlpha(0)
+        end
+    end
+    if pick ~= ring.lastPick then ring.lastPick = pick; R.Hub(pick) end
     return pick
 end
 
@@ -412,10 +465,28 @@ local function build()
     ring:SetAttribute("omq-n", 0)
     ring:SetAttribute("omq-mount", 0)
     ring:SetAttribute("omq-tap", R.TAP)
-    ring.middle = ring:CreateTexture(nil, "ARTWORK")
-    ring.middle:SetSize(14, 14)
+    -- the look (decision 896): stone disc with gold rim and dividers, lit wedge, glowing middle, name in the middle
+    ring.disc = ring:CreateTexture(nil, "BACKGROUND")
+    ring.disc:SetSize(R.DISC, R.DISC)
+    ring.disc:SetPoint("CENTER")
+    ring.wedge = ring:CreateTexture(nil, "BORDER")
+    ring.wedge:SetSize(R.DISC - 4, R.DISC - 4)
+    ring.wedge:SetPoint("CENTER")
+    ring.wedge:SetAlpha(0)
+    ring.middle = ring:CreateTexture(nil, "BORDER")
+    ring.middle:SetSize(96, 96)
     ring.middle:SetPoint("CENTER")
-    ring.middle:SetColorTexture(1, 0.85, 0.2, 1)
+    ring.middle:SetTexture(R.MEDIA .. "Ring_Glow")
+    ring.middle:SetAlpha(0)
+    ring.label = ring:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    ring.label:SetPoint("CENTER", 0, 5)
+    ring.label:SetWidth(76)
+    if ring.label.SetFont then pcall(ring.label.SetFont, ring.label, "Fonts\\MORPHEUS.TTF", 12, "OUTLINE") end
+    ring.label:SetTextColor(0.95, 0.82, 0.48)
+    ring.sub = ring:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    ring.sub:SetPoint("TOP", ring.label, "BOTTOM", 0, -2)
+    ring.sub:SetWidth(80)
+    ring.sub:SetTextColor(0.62, 0.58, 0.5)
     for i = 1, R.MAX do slices[i] = slice(i) end
     ring:SetScript("OnUpdate", function() R.Light() end)
     ring:Hide()
@@ -440,6 +511,11 @@ function R.Apply()
     local mi = 0
     for i, e in ipairs(entries) do if e.kind == "mount" then mi = i end end
     ring:SetAttribute("omq-mount", mi)
+    local size, radius = R.Layout(n)
+    local dn = math.max(1, math.min(n, R.MAX))
+    if ring.disc then ring.disc:SetTexture(R.MEDIA .. "Ring_Disc" .. dn) end
+    if ring.wedge then ring.wedge:SetTexture(R.MEDIA .. "Ring_Wedge" .. math.max(2, dn)) end
+    R.Hub()
     for i, b in ipairs(slices) do
         local e = entries[i]
         b.entry = e
@@ -448,7 +524,9 @@ function R.Apply()
             ring:SetAttribute("omq-cx" .. i, cx)
             ring:SetAttribute("omq-cy" .. i, cy)
             b:ClearAllPoints()
-            b:SetPoint("CENTER", ring, "CENTER", cx * R.RADIUS, cy * R.RADIUS)
+            b:SetSize(size, size)
+            if b.icon then b.icon:SetSize(size * 0.7, size * 0.7) end
+            b:SetPoint("CENTER", ring, "CENTER", cx * radius, cy * radius)
             b.icon:SetTexture(e.icon)
             for _, a in ipairs({ "type", "item", "spell", "macrotext" }) do b:SetAttribute(a, e.attrs[a]) end
             b:Show()
