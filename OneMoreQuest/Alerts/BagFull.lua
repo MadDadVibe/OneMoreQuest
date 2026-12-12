@@ -1,8 +1,9 @@
 -- One More Quest: full bags while looting (decision 892, MadDadVibe)
--- Only while looting: the bags (backpack + bags, not the reagent bag) have no free slot and the loot window still holds
--- an item, or the game just said "Inventory is full" (60 s). Then a card offers the cheapest grey or white stack in the
--- bags: "Bags full: throw away 4x Linen Cloth (4s)". With an item in the loot window it names it ("for Silk Cloth (25s)")
--- and only offers a stack worth less than that item.
+-- Only while the loot window is open (fix 899, MadDadVibe: "während ich am looten bin", afterwards not needed) and the
+-- bags (backpack + bags, not the reagent bag) have no free slot. The card is about the loot: it names the most valuable
+-- item left in the loot window and offers the cheapest grey or white stack in the bags only when that stack is worth
+-- less than the loot item: "Bags full: throw away 4x Linen Cloth (4s)" - "for Silk Cloth (25s)". A loot item of green
+-- or better quality beats any grey or white stack when its price is not known.
 --   Left click: throws the stack away (the player's click, never automatic, never in a fight) and, with the loot
 --     window open, loots the item a moment later.
 --   Ctrl + left click: the next cheapest stack instead.
@@ -19,10 +20,8 @@ local M = OMQ.Alerts
 local B = {}
 OMQ.BagFull = B
 
-B.WINDOW = 60              -- seconds after the game's "Inventory is full" message
 B.COLOR = { 0.85, 0.55, 0.25 }
 local lootOpen = false
-local fullAt = nil
 local skip = {}            -- item IDs skipped with Ctrl + left click (until the bags have room again)
 
 local function isSecret(v) return issecretvalue and issecretvalue(v) end
@@ -152,29 +151,39 @@ function B.LootWanted()
         local id = linkID(link)
         local isItem = (not GetLootSlotType) or GetLootSlotType(i) == 1
         if id and isItem then
-            local _, name, qty = GetLootSlotInfo(i)
-            local _, _, _, _, _, _, _, _, _, _, vendor = info(link)
+            local _, name, qty, _, lq = GetLootSlotInfo(i)
+            local _, _, iq, _, _, _, _, _, _, _, vendor = info(link)
+            local quality = tonumber(lq) or tonumber(iq) or 1
             local w = B.Worth(id, tonumber(qty) or 1, vendor)
-            if not best or w > best.worth then
-                best = { slot = i, itemID = id, name = (type(name) == "string" and not isSecret(name)) and name or ("item " .. id), qty = tonumber(qty) or 1, worth = w }
+            if not best or w > best.worth or (w == best.worth and quality > best.quality) then
+                best = { slot = i, itemID = id, name = (type(name) == "string" and not isSecret(name)) and name or ("item " .. id),
+                         qty = tonumber(qty) or 1, worth = w, quality = quality }
             end
         end
     end
     return best
 end
 
--- true while I am looting with full bags
+-- true while the loot window is open and still holds an item
 function B.Looting()
-    if lootOpen and B.LootWanted() then return true end
-    return fullAt ~= nil and now() - fullAt <= B.WINDOW
+    return (lootOpen and B.LootWanted()) and true or false
 end
 
--- the stack the card offers (the cheapest one not skipped), and the loot item it makes room for
+-- is the bag stack worth less than the loot item? (fix 899) By price when the loot item has one; a loot item of green
+-- or better quality beats any grey or white stack
+function B.Cheaper(c, want)
+    if not want then return false end
+    if want.worth > 0 then return c.worth < want.worth or ((want.quality or 1) >= 2 and (c.quality or 1) <= 1 and c.worth <= want.worth) end
+    return (want.quality or 1) >= 2
+end
+
+-- the stack the card offers (the cheapest one not skipped) and the loot item it makes room for; nothing without loot
 function B.Offer()
     local want = B.LootWanted()
+    if not want then return nil, nil end
     for _, c in ipairs(B.Candidates()) do
         if not skip[c.itemID] then
-            if want and want.worth > 0 and c.worth >= want.worth then return nil, want end
+            if not B.Cheaper(c, want) then return nil, want end
             return c, want
         end
     end
@@ -202,7 +211,7 @@ end
 function B.Check()
     local free = B.FreeSlots()
     if free == nil or free > 0 then
-        fullAt, skip = nil, {}
+        skip = {}
         return nil
     end
     if combat() then return "keep" end
@@ -211,8 +220,8 @@ function B.Check()
     if not c then return nil end
     local what = (c.qty > 1 and (c.qty .. "x ") or "") .. c.name
     local title = "Bags full: throw away " .. what .. " (" .. money(c.worth) .. ")"
-    local sub = (want and ("for " .. want.name .. " (" .. money(want.worth) .. ") - ") or "")
-        .. "left click throws it away" .. (want and " and loots" or "") .. ", Ctrl+left click: next item"
+    local sub = "for " .. want.name .. (want.worth > 0 and (" (" .. money(want.worth) .. ")") or "") .. " - "
+        .. "left click throws it away and loots, Ctrl+left click: next item"
     local lootSlot = want and want.slot
     return { {
         key = "bagfull:" .. c.itemID, title = title, text = title, sub = sub, tag = "BAGS FULL",
@@ -232,23 +241,31 @@ M:Register({ id = "bagfull", name = "Bags full while looting: throw away the che
     check = function() return B.Check() end })
 
 local events = CreateFrame("Frame")
-for _, e in ipairs({ "LOOT_OPENED", "LOOT_CLOSED", "LOOT_SLOT_CLEARED", "UI_ERROR_MESSAGE", "BAG_UPDATE_DELAYED" }) do
+for _, e in ipairs({ "LOOT_OPENED", "LOOT_READY", "LOOT_CLOSED", "LOOT_SLOT_CLEARED", "BAG_UPDATE_DELAYED" }) do
     pcall(events.RegisterEvent, events, e)
 end
-local function isFull(a1, a2)
-    local t = ERR_INV_FULL
-    if t and (a1 == t or a2 == t) then return true end
-    local n = LE_GAME_ERR_INV_FULL
-    return n ~= nil and a1 == n
+-- what the helper saw at the last loot windows with full bags (OMQDB.bagFullLog, 5 entries, for the WTF file)
+function B.Log(event)
+    local free = B.FreeSlots()
+    if not (OMQ.db and lootOpen and free == 0) then return nil end
+    local want = B.LootWanted()
+    local cands = B.Candidates()
+    local c = B.Offer()
+    local line = string.format("%s %s: loot %s, %d stacks may go, offer %s, combat %s", date and date("%H:%M:%S") or "", event,
+        want and (want.name .. " " .. want.worth .. "c q" .. tostring(want.quality)) or "none", #cands,
+        c and (c.name .. " " .. c.worth .. "c") or "nothing", tostring(combat() and true or false))
+    local log = OMQ.db.bagFullLog or {}
+    table.insert(log, 1, line)
+    while #log > 5 do table.remove(log) end
+    OMQ.db.bagFullLog = log
+    return line
 end
-events:SetScript("OnEvent", function(_, event, a1, a2)
-    if event == "LOOT_OPENED" then
+events:SetScript("OnEvent", function(_, event)
+    if event == "LOOT_OPENED" or event == "LOOT_READY" then
         lootOpen = true
+        pcall(B.Log, event)
     elseif event == "LOOT_CLOSED" then
         lootOpen = false
-    elseif event == "UI_ERROR_MESSAGE" then
-        if not isFull(a1, a2) then return end
-        fullAt = now()
     end
     if M.Evaluate then M:Evaluate() end
 end)
@@ -259,4 +276,5 @@ OMQ:RegisterCommand("bagfull", function()
     OMQ:Print(string.format("Bags full helper: %s free slots, looting %s, offer %s%s", tostring(B.FreeSlots()),
         tostring(B.Looting()), c and (c.name .. " (" .. money(c.worth) .. ")") or "nothing",
         want and (" for " .. want.name .. " (" .. money(want.worth) .. ")") or ""))
+    for _, l in ipairs(OMQ.db and OMQ.db.bagFullLog or {}) do OMQ:Print("  " .. l) end
 end, "what the full bags card would throw away now")
