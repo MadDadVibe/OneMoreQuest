@@ -667,6 +667,15 @@ local function allSections()
               label = function() return "Show hidden messages (" .. OMQ.ChatFilter:Count() .. ")" end,
               closeOptions = true,          -- decision 252: the options window closes
               click = function() OMQ.ChatWindow:Toggle() end },
+            -- decision 888: where a player is
+            { type = "check", label = "Zone next to whispers",
+              tip = "A whisper shows the zone of the player in front of his message when OMQ knows it (your group, friends list, guild, the Dungeon Browser, or his own OMQ). Otherwise a [Where?] link: one click asks the game with /who. Your own OMQ tells your zone only to players you whispered in the last 10 minutes.",
+              get = function() return OMQ.db.options.whisperZone ~= false end,
+              set = function(v) OMQ.db.options.whisperZone = v and true or false end },
+            { type = "check", label = "Zones in the Dungeon Browser",
+              tip = "Hovering a group or player in the Dungeon Browser shows a second tooltip below the game's one with the zone of every listed player. Good to invite players who are close to the dungeon.",
+              get = function() return OMQ.db.options.lfgZone ~= false end,
+              set = function(v) OMQ.db.options.lfgZone = v and true or false end },
             -- decision 869: the roll view
             { type = "check", label = "Item rolls in their own view",
               tip = "The need/greed/disenchant/pass lines and the roll numbers of group loot leave the chat. A small view on the left shows one card per item with Need / Greed / Pass buttons and a time bar (the game's own roll window is hidden), your roll, the highest roll (green when you are in front) and + for every roll. The winner line stays in the chat. Move mode: drag the item icon. /omq rolls test shows a test.",

@@ -112,6 +112,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - Quest item tooltips name their quests with level, zone and state.
 - Spell Preview: a spellbook tab with the spells and costs of the coming levels; DPM/HPM in mana spell tooltips.
 - **Dad UI:** the shared interface of the dads with one click per character; your old UI can be restored.
+- Zone of a player next to his whispers (known from group, friends, guild, Dungeon Browser or his OMQ, else a click on [Where?] asks with /who) and in a second tooltip when hovering players in the Dungeon Browser.
 - Chat filter with a window for the hidden messages, hide the objective tracker, sounds, guided tour (`/omq tour`).
 - Collected error reports from the dads for the addon's maintainer.
 
