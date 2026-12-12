@@ -1,12 +1,14 @@
 -- One More Quest: ring menu (decision 891, MadDadVibe)
 -- One key (game key bindings, AddOns > One More Quest: "Ring menu") opens a ring of icons around the mouse pointer:
--- hearthstone, mount, the best food and the best drink in the bags, and the travel spells of the class (mage teleports,
--- druid Teleport: Moonglade, shaman Astral Recall). Only what I have is shown, at most 8 icons, the first one on top.
+-- hearthstone, mount (the fastest one my riding skill allows, fix 893), the best food, drink and buff food in the bags,
+-- and the travel spells of the class (mage teleports, druid Teleport: Moonglade, shaman Astral Recall). Only what I
+-- have is shown, at most 8 icons, the first one on top.
 -- Two ways to use it (option, default "Click to open"):
 --   Click to open: a press of the key shows the ring, a left click on an icon uses it and closes the ring; the key
 --     again closes it without doing anything.
 --   Hold to open: hold the key, move the mouse towards an icon (it lights up), let go = that icon is used. Back in the
---     middle (or far outside the ring) nothing is used when the key is let go.
+--     middle (or far outside the ring) nothing is used when the key is let go. A short tap of the key (let go within
+--     0.3 s in the middle) mounts (fix 893).
 -- Taint: everything is the game's secure templates. The key is a secure action button; its click is wrapped by a
 -- secure handler (restricted code) that shows the ring at the mouse ("$cursor"), and on letting go in hold mode picks
 -- the icon by the mouse direction and copies that icon's action attributes onto the key, so the key itself casts it.
@@ -23,7 +25,8 @@ R.MAX = 8
 R.SIZE = 40              -- icon size
 R.RADIUS = 78            -- distance of the icon centres from the middle
 R.AREA = 900             -- size of the invisible square that reads the mouse direction in hold mode
-R.DEAD = 26              -- middle: letting go here does nothing (pixels)
+R.DEAD = 26              -- middle: letting go here does nothing (pixels), a short tap here mounts (hold mode)
+R.TAP = 0.3              -- hold mode: key let go within this many seconds in the middle = mount
 R.HEARTHSTONE = 6948
 -- the class travel spells (mage teleports of both factions, druid, shaman)
 R.TRAVEL = {
@@ -117,21 +120,100 @@ function R.BestFood(kind)
     return best
 end
 
--- the mount to call: 0 (a random favourite) when a collected favourite exists, else the first collected usable one
+-- the riding speed a mount gives (60, 100, ...): the biggest "N%" in its spell text (German and English say "N%" / "N %")
+local speedSeen = {}
+function R.MountSpeed(spellID)
+    if type(spellID) ~= "number" then return nil end
+    if speedSeen[spellID] then return speedSeen[spellID] end
+    local text
+    if C_Spell and C_Spell.GetSpellDescription then
+        local ok, t = pcall(C_Spell.GetSpellDescription, spellID); if ok then text = t end
+    end
+    if (type(text) ~= "string" or text == "") and GetSpellDescription then
+        local ok, t = pcall(GetSpellDescription, spellID); if ok then text = t end
+    end
+    if type(text) ~= "string" or secret(text) or text == "" then return nil end
+    local best
+    for n in text:gmatch("(%d+)%s?%%") do
+        n = tonumber(n)
+        if n and n >= 40 and n <= 310 and (not best or n > best) then best = n end
+    end
+    if best then speedSeen[spellID] = best end
+    return best
+end
+function R._ResetSpeed() for k in pairs(speedSeen) do speedSeen[k] = nil end end
+-- my riding skill: 150 (Journeyman, 100 % mounts), 75 (Apprentice, 60 %) or nil when the game does not say
+R.RIDING_SPELLS = { [33391] = 150, [33388] = 75 }
+R.RIDING_NAMES = { riding = true, reiten = true }
+function R.RidingSkill()
+    if GetNumSkillLines and GetSkillLineInfo then
+        for i = 1, (GetNumSkillLines() or 0) do
+            local ok, name, header, _, rank = pcall(GetSkillLineInfo, i)
+            if ok and type(name) == "string" and not header and R.RIDING_NAMES[name:lower()] and type(rank) == "number" then return rank end
+        end
+    end
+    if spellKnown(33391) then return 150 end
+    if spellKnown(33388) then return 75 end
+    return nil
+end
+-- the best buff food in the bags (Well Fed, OMQ.BuyKind "food"): the highest need level I can use, then the bigger stack
+function R.BestBuffFood()
+    local Ct = C_Container
+    if not (OMQ.BuyKind and Ct and Ct.GetContainerNumSlots and Ct.GetContainerItemInfo) then return nil end
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    local lvl = level()
+    local counts, need = {}, {}
+    for bag = 0, (OMQ.LastBag and OMQ.LastBag() or 4) do
+        for s = 1, Ct.GetContainerNumSlots(bag) or 0 do
+            local it = Ct.GetContainerItemInfo(bag, s)
+            local id = it and it.itemID
+            if type(id) == "number" and not secret(id) and counts[id] == nil and need[id] == nil then
+                local cls, sub
+                if inst then local _, _, _, _, _, c, sc = inst(id); cls, sub = c, sc end
+                if cls == 0 and sub == 5 and OMQ.BuyKind(id) == "food" then
+                    need[id] = (info and select(5, info(id))) or 1
+                    counts[id] = 0
+                end
+            end
+            if counts[id] then counts[id] = counts[id] + (tonumber(it.stackCount) or 1) end
+        end
+    end
+    local best
+    for id, n in pairs(counts) do
+        local nd = need[id]
+        if nd <= lvl and (not best or nd > need[best] or (nd == need[best] and (n > counts[best] or (n == counts[best] and id < best)))) then
+            best = id
+        end
+    end
+    return best
+end
+-- the mount to call (MadDadVibe 2026-12-12): the fastest one I can ride - a 100 % mount when I have one and my riding
+-- skill allows it (150), else a 60 % one. Among the fastest a favourite first, then the lowest id. When no mount text
+-- names a speed, the old way: 0 (a random favourite) or the first usable one.
 function R.Mount()
     local J = C_MountJournal
     if not (J and J.GetMountIDs and J.GetMountInfoByID) then return nil end
     local ok, ids = pcall(J.GetMountIDs)
     if not ok or type(ids) ~= "table" then return nil end
-    local first, firstIcon
+    local skill = R.RidingSkill()
+    local first, firstIcon, anyFav
+    local best, bestIcon, bestSpeed, bestFav
     table.sort(ids)
     for _, id in ipairs(ids) do
-        local ok2, name, _, icon, _, usable, _, fav, _, _, hide, collected = pcall(J.GetMountInfoByID, id)
+        local ok2, name, spellID, icon, _, usable, _, fav, _, _, hide, collected = pcall(J.GetMountInfoByID, id)
         if ok2 and collected and not hide then
-            if fav then return 0, R.MOUNT_ICON end
+            if fav then anyFav = true end
             if usable and not first then first, firstIcon = id, icon end
+            local sp = usable and R.MountSpeed(spellID)
+            if sp and skill and skill < 150 and sp > 60 then sp = nil end     -- not ridable with my skill yet
+            if sp and (not bestSpeed or sp > bestSpeed or (sp == bestSpeed and fav and not bestFav)) then
+                best, bestIcon, bestSpeed, bestFav = id, icon, sp, fav and true or false
+            end
         end
     end
+    if best then return best, bestIcon, bestSpeed end
+    if anyFav then return 0, R.MOUNT_ICON end
     return first, firstIcon
 end
 
@@ -142,13 +224,14 @@ function R.Entries()
         out[#out + 1] = { kind = "hearth", id = R.HEARTHSTONE, icon = itemIcon(R.HEARTHSTONE) or R.QUESTION,
                           attrs = { type = "item", item = "item:" .. R.HEARTHSTONE } }
     end
-    local mount, micon = R.Mount()
+    local mount, micon, mspeed = R.Mount()
     if mount then
-        out[#out + 1] = { kind = "mount", id = mount, icon = micon or R.MOUNT_ICON,
+        out[#out + 1] = { kind = "mount", id = mount, icon = micon or R.MOUNT_ICON, speed = mspeed,
                           attrs = { type = "macro", macrotext = "/dismount [mounted]\n/run if not IsMounted() then C_MountJournal.SummonByID(" .. mount .. ") end" } }
     end
-    for _, kind in ipairs({ "food", "drink" }) do
-        local id = R.BestFood(kind)
+    for _, kind in ipairs({ "food", "drink", "bufffood" }) do
+        local id
+        if kind == "bufffood" then id = R.BestBuffFood() else id = R.BestFood(kind) end
         if id then
             out[#out + 1] = { kind = kind, id = id, icon = itemIcon(id) or R.QUESTION, attrs = { type = "item", item = "item:" .. id } }
         end
@@ -207,6 +290,7 @@ R.KEY_SNIPPET = [=[
         ring:ClearAllPoints()
         ring:SetPoint("CENTER", "$cursor")
         ring:Show()
+        self:SetAttribute("omq-t", GetTime and GetTime() or nil)
         return false
     end
     if not ring:IsShown() then return false end
@@ -216,11 +300,20 @@ R.KEY_SNIPPET = [=[
     local area = ring:GetAttribute("omq-area")
     local dead = ring:GetAttribute("omq-dead")
     local dx, dy = (x - 0.5) * area, (y - 0.5) * area
-    if dx * dx + dy * dy < dead * dead then return false end
-    local best, bi
-    for i = 1, n do
-        local d = dx * ring:GetAttribute("omq-cx" .. i) + dy * ring:GetAttribute("omq-cy" .. i)
-        if not best or d > best then best, bi = d, i end
+    local bi
+    if dx * dx + dy * dy < dead * dead then
+        -- a short tap in the middle mounts (MadDadVibe 2026-12-12); held longer and back in the middle = nothing
+        local t0 = self:GetAttribute("omq-t")
+        local now = GetTime and GetTime() or nil
+        local short = not (t0 and now) or (now - t0) <= ring:GetAttribute("omq-tap")
+        bi = ring:GetAttribute("omq-mount") or 0
+        if not short or bi < 1 then return false end
+    else
+        local best
+        for i = 1, n do
+            local d = dx * ring:GetAttribute("omq-cx" .. i) + dy * ring:GetAttribute("omq-cy" .. i)
+            if not best or d > best then best, bi = d, i end
+        end
     end
     local s = ring:GetFrameRef("omq-slice" .. bi)
     self:SetAttribute("type", s:GetAttribute("type"))
@@ -240,7 +333,13 @@ local function tooltip(b)
     if e.kind == "travel" and GameTooltip.SetSpellByID then
         GameTooltip:SetSpellByID(e.id)
     elseif e.kind == "mount" then
-        GameTooltip:SetText(e.id == 0 and "Random favourite mount" or "Mount")
+        local name
+        if e.id ~= 0 and C_MountJournal and C_MountJournal.GetMountInfoByID then
+            local ok, n = pcall(C_MountJournal.GetMountInfoByID, e.id); if ok then name = n end
+        end
+        GameTooltip:SetText(e.id == 0 and "Random favourite mount" or (name or "Mount"))
+        if e.speed then GameTooltip:AddLine(e.speed .. "% riding speed", 0.8, 0.8, 0.8) end
+        if R.Mode() == "hold" then GameTooltip:AddLine("A short tap of the ring key mounts too", 0.8, 0.8, 0.8) end
     elseif GameTooltip.SetItemByID then
         GameTooltip:SetItemByID(e.id)
     end
@@ -299,6 +398,8 @@ local function build()
     ring:SetAttribute("omq-area", R.AREA)
     ring:SetAttribute("omq-dead", R.DEAD)
     ring:SetAttribute("omq-n", 0)
+    ring:SetAttribute("omq-mount", 0)
+    ring:SetAttribute("omq-tap", R.TAP)
     ring.middle = ring:CreateTexture(nil, "ARTWORK")
     ring.middle:SetSize(14, 14)
     ring.middle:SetPoint("CENTER")
@@ -324,6 +425,9 @@ function R.Apply()
     local n = #entries
     key:SetAttribute("omq-mode", R.Mode())
     ring:SetAttribute("omq-n", n)
+    local mi = 0
+    for i, e in ipairs(entries) do if e.kind == "mount" then mi = i end end
+    ring:SetAttribute("omq-mount", mi)
     for i, b in ipairs(slices) do
         local e = entries[i]
         b.entry = e
