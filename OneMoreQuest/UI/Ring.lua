@@ -120,6 +120,10 @@ function R.BestFood(kind)
     return best
 end
 
+R.FAST_WORDS = {
+    [100] = { "very fast", "extremely fast", "sehr schnell", "äußerst schnell" },
+    [60] = { "fast mount", "schnelles reittier", "schnell" },
+}
 -- the riding speed a mount gives (60, 100, ...): the biggest "N%" in its spell text (German and English say "N%" / "N %")
 local speedSeen = {}
 function R.MountSpeed(spellID)
@@ -137,6 +141,14 @@ function R.MountSpeed(spellID)
     for n in text:gmatch("(%d+)%s?%%") do
         n = tonumber(n)
         if n and n >= 40 and n <= 310 and (not best or n > best) then best = n end
+    end
+    -- classic mount texts name no number: "This is a very fast mount." / "Dies ist ein sehr schnelles Reittier." (fix 895)
+    if not best then
+        local low = text:lower()
+        for _, w in ipairs(R.FAST_WORDS[100]) do if low:find(w, 1, true) then best = 100; break end end
+        if not best then
+            for _, w in ipairs(R.FAST_WORDS[60]) do if low:find(w, 1, true) then best = 60; break end end
+        end
     end
     if best then speedSeen[spellID] = best end
     return best
@@ -477,10 +489,33 @@ OMQ:On("READY", function()
     R.Apply()
 end)
 
-OMQ:RegisterCommand("ring", function()
+-- /omq ring mounts: every collected mount with the speed read from its text (kept in OMQDB.ringMounts for the WTF file)
+function R.MountProbe()
+    local J = C_MountJournal
+    local out = { "riding skill " .. tostring(R.RidingSkill()) }
+    if J and J.GetMountIDs then
+        local ok, ids = pcall(J.GetMountIDs)
+        for _, id in ipairs(ok and type(ids) == "table" and ids or {}) do
+            local ok2, name, spellID, _, _, usable, _, fav, _, _, hide, collected = pcall(J.GetMountInfoByID, id)
+            if ok2 and collected then
+                local text = C_Spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(spellID)
+                out[#out + 1] = string.format("%s %s spell %s usable %s fav %s hide %s speed %s: %s", tostring(id), tostring(name),
+                    tostring(spellID), tostring(usable), tostring(fav), tostring(hide), tostring(R.MountSpeed(spellID)), tostring(text))
+            end
+        end
+    end
+    local pick, _, sp = R.Mount()
+    out[#out + 1] = "ring takes " .. tostring(pick) .. " (speed " .. tostring(sp) .. ")"
+    if OMQ.db then OMQ.db.ringMounts = out end
+    for _, l in ipairs(out) do OMQ:Print(l) end
+    return out
+end
+
+OMQ:RegisterCommand("ring", function(arg)
+    if arg == "mounts" then return R.MountProbe() end
     local names = {}
     for _, e in ipairs(entries) do names[#names + 1] = e.kind .. " " .. tostring(e.id) end
     local bound = GetBindingKey and GetBindingKey("CLICK OneMoreQuestRingKey:LeftButton")
     OMQ:Print("Ring menu: " .. (R.Enabled() and R.Mode() or "switched off") .. ", key " .. tostring(bound or "not bound (game key bindings > AddOns > One More Quest)")
         .. ", icons: " .. (#names > 0 and table.concat(names, ", ") or "none"))
-end, "the ring menu: mode, key and icons")
+end, "the ring menu: mode, key and icons; 'mounts' lists your mounts with their speed")
