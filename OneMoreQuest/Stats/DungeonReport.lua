@@ -364,7 +364,8 @@ function R.OnEncounterEnd(...)
     local r = R.Current(true)
     if not r then return end
     if num(success) and success == 0 then r.wipes = (r.wipes or 0) + 1 end
-    if encAt then r.bt = (r.bt or 0) + math.max(0, GetTime() - encAt); encAt = nil end
+    local encDur = encAt and math.max(0, GetTime() - encAt) or nil
+    if encAt then r.bt = (r.bt or 0) + encDur; encAt = nil end
     if num(success) and success == 1 then
         r.enc = r.enc or {}
         local id = select(1, ...)
@@ -386,7 +387,123 @@ function R.OnEncounterEnd(...)
             if str(name) then r.f[id].enc = name end
         end
     end
+    if num(success) and success == 1 then R.RecordStart(r, select(1, ...), name, encBefore, encDur) end
     encBefore = nil
+end
+
+----------------------------------------------------------------------
+-- DPS record per boss (decision 889): after a won boss fight (dungeon or raid) my DPS of that fight is compared with
+-- my best one on this boss (per character, key = encounter id, the same on German and English clients). A new best
+-- prints one chat line; the first kill of a boss only sets the record. The fight is read after combat (the meter is
+-- secret in combat), at the earliest R.REC_WAIT seconds after the kill, again every R.REC_WAIT s up to R.REC_GIVEUP s.
+-- Saved: OMQDB.dreport.rec = { [my guid] = { [key] = { v = dps, nm = boss name, t = time } } }
+----------------------------------------------------------------------
+R.REC_WAIT, R.REC_GIVEUP = 5, 60
+R.recPend = {}
+
+function R.RecOn() return not (OMQ.db and OMQ.db.options and OMQ.db.options.dpsRecord == false) end
+
+function R.RecordStart(r, encId, name, before, dur)
+    if not R.RecOn() then return end
+    local key = (num(encId) and ("e" .. encId)) or (str(name) and ("n" .. name:lower())) or nil
+    if not key then return end
+    local ids, b = {}, {}
+    for id in pairs(before or {}) do b[id] = true end
+    for _, f in ipairs(listFights()) do
+        local id = fightId(f)
+        if id and not r.known[id] and not b[id] then ids[id] = true end
+    end
+    R.recPend[#R.recPend + 1] = { r = r, key = key, nm = str(name) and name or "?", ids = ids, at = GetTime(), dur = dur }
+end
+
+-- my DPS of the boss fight: the game's per second weighted by the fight length; without a length amount / the
+-- encounter's length; nil while the fight is not readable yet
+function R.BossDps(p)
+    local g, r = me(), p.r
+    if not (g and r and r.f) then return nil end
+    local list = {}
+    for id in pairs(p.ids) do if r.f[id] then list[#list + 1] = r.f[id] end end
+    -- the meter's fight began before ENCOUNTER_START: the newest boss fight of that name
+    if #list == 0 then
+        local best
+        for id, fight in pairs(r.f) do
+            if fight.b and fight.enc and p.nm and fight.enc:lower() == p.nm:lower() and (not best or id > best) then best = id end
+        end
+        if best then list[1] = r.f[best] end
+    end
+    local sum, len, amount, read = 0, 0, 0, false
+    for _, fight in ipairs(list) do
+        local v = fight.v and fight.v.dmg
+        if v and (next(v) or (fight.v.heal and next(fight.v.heal))) then
+            read = true
+            local a = v[g] or 0
+            local ps = fight.ps and fight.ps.dmg and fight.ps.dmg[g]
+            local d = num(fight.d) and fight.d > 0 and fight.d or nil
+            amount = amount + a
+            if d then sum = sum + ((num(ps) and ps) or a / d) * d; len = len + d end
+        end
+    end
+    if not read then return nil end
+    if len > 0 then return math.floor(sum / len + 0.5) end
+    if num(p.dur) and p.dur > 0 then return math.floor(amount / p.dur + 0.5) end
+    return nil
+end
+
+R.GREEN, R.RED = "|cff00ff00", "|cffff2020"
+function R.RecordText(nm, new, old)
+    return string.format("New DPS Rekord for [%s]: %s%d DPS|r - Old record was %s%d|r", nm, R.GREEN, new, R.RED, old)
+end
+
+-- compare with the saved best: true when it is a new record (a chat line), false otherwise
+function R.Record(key, nm, dps)
+    local s, g = R.Saved(), me()
+    if not (s and g and num(dps) and dps > 0) then return false end
+    s.rec = s.rec or {}
+    local mine = s.rec[g] or {}
+    s.rec[g] = mine
+    local old = mine[key]
+    if not old then
+        mine[key] = { v = dps, nm = nm, t = time() }
+        diag("rec first")
+        return false
+    end
+    old.nm = nm or old.nm
+    if dps <= (old.v or 0) then return false end
+    print(R.RecordText(nm or old.nm or "?", dps, old.v or 0))
+    old.v, old.t = dps, time()
+    diag("rec new")
+    return true
+end
+
+function R.RecordCheck()
+    if #R.recPend == 0 then return end
+    if call(UnitAffectingCombat, "player") or call(InCombatLockdown) then return end
+    local now = GetTime()
+    for i = #R.recPend, 1, -1 do
+        local p = R.recPend[i]
+        if now - p.at >= R.REC_WAIT and now >= (p.next or 0) then
+            p.next = now + R.REC_WAIT
+            R.ReadFights()
+            R.RefreshList(p.r)
+            local dps = R.BossDps(p)
+            if dps then
+                table.remove(R.recPend, i)
+                R.Record(p.key, p.nm, dps)
+            elseif now - p.at >= R.REC_GIVEUP then
+                table.remove(R.recPend, i)
+                diag("rec unreadable")
+            end
+        end
+    end
+end
+
+-- my records, best first (/omq report records)
+function R.Records()
+    local s, g = R.Saved(), me()
+    local out = {}
+    for _, x in pairs(s and g and s.rec and s.rec[g] or {}) do out[#out + 1] = x end
+    table.sort(out, function(a, b) if a.v ~= b.v then return a.v > b.v end return (a.nm or "") < (b.nm or "") end)
+    return out
 end
 
 local wasDead, groupFighting = {}, false
@@ -1614,6 +1731,12 @@ OMQ:RegisterCommand("report", function(arg)
         return
     end
     if arg == "test" then OMQ:Fire("DUNGEON_REPORT", R.Sample()); return end
+    if arg == "records" then
+        local list = R.Records()
+        OMQ:Print("DPS records of this character: " .. (#list > 0 and #list or "none yet"))
+        for _, x in ipairs(list) do print(string.format("  %s: %d DPS%s", x.nm or "?", x.v or 0, date and x.t and (" (" .. date("%Y-%m-%d", x.t) .. ")") or "")) end
+        return
+    end
     local rn = arg and arg:match("^test raid%s*(%d*)$")
     if rn then OMQ:Fire("DUNGEON_REPORT", R.SampleRaid(tonumber(rn) or 20)); return end
     local a = arg and arg:match("^anim%s*(%S*)")
@@ -1640,7 +1763,7 @@ OMQ:RegisterCommand("report", function(arg)
     local s, g = R.Saved(), me()
     local rep = s and g and s.last[g]
     if rep then OMQ:Fire("DUNGEON_REPORT", rep) else OMQ:Print("dungeon report: none yet ('now' builds one of the current run, 'test' a sample)") end
-end, "dungeon report: the last one again ('now': of the current run, 'test': a sample, 'test raid 20': a raid sample of 6-40, 'anim <id>': the sample with one emote, 'probe': what the damage meter gives)")
+end, "dungeon report: the last one again ('now': of the current run, 'test': a sample, 'test raid 20': a raid sample of 6-40, 'anim <id>': the sample with one emote, 'records': my DPS record per boss, 'probe': what the damage meter gives)")
 
 ----------------------------------------------------------------------
 -- Wiring
@@ -1686,6 +1809,8 @@ OMQ:On("READY", function()
     end)
     C_Timer.NewTicker(1, function()
         local ok, err = pcall(R.Tick)
+        if not ok then OMQ:Error("dungeonreport", err) end
+        ok, err = pcall(R.RecordCheck)
         if not ok then OMQ:Error("dungeonreport", err) end
     end)
 end)

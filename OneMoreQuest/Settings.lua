@@ -440,6 +440,11 @@ local function allSections()
               tip = "When the last boss of a dungeon is dead: after about 10 seconds the whole screen shows every member of the group (also players without OMQ) as a 3D model on his class colour, with a title and the number that earned it. Click or Escape closes it; /omq report shows it again.",
               get = function() return OMQ.db.options.dungeonReport ~= false end,
               set = function(v) OMQ.db.options.dungeonReport = v and true or false end },
+            -- decision 889: DPS record per boss
+            { type = "check", label = "DPS record per boss",
+              tip = "After a boss kill in a dungeon or raid: when your DPS on this boss beats your best so far (this character), one chat line names the new and the old record. The first kill of a boss only sets the record. /omq report records lists them.",
+              get = function() return OMQ.db.options.dpsRecord ~= false end,
+              set = function(v) OMQ.db.options.dpsRecord = v and true or false end },
             -- decision 530: the dungeon window
             { type = "check", label = "Dungeon window",
               tip = "In every dungeon a small window with the time, the XP from mobs, the coins you looted and the bosses and rares (a red X when dead). Hover over a boss: its loot. The - button folds it to one line; drag it to move it. /omq dwin reset puts it back.",
