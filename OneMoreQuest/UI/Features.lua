@@ -64,6 +64,7 @@ FE.SECTIONS = {
         "A weapon set button right of the action bar: one click (or a key) swaps between your two weapon sets, also in a fight; filled on their own or with Shift-click (two buttons as an option)",
         "An equipment set button right of the weapon set button (two or more sets in the game's Equipment Manager): one click puts on the next set, Shift-click stores your gear in the shown set; out of a fight only",
         "Ring menu on a key of your own: hearthstone, mount, best food and drink, class travel spells around the mouse pointer; click an icon, or hold the key and let go towards it (option)",
+        "Bags full while looting: a card offers the cheapest grey or white stack in your bags, one click throws it away and loots the item (Ctrl+click: the next one); protected items are never offered",
         "The bag key (B) opens the reagent bag together with your bags, like Shift-B (/omq qol bags)",
         "Pet basics: hunters call, revive and feed their pet, warlocks summon one of their last three demons",
         "Unspent talent points, opens the talent tree",
