@@ -49,8 +49,9 @@ local function info(x)
 end
 local function level() return UnitLevel and tonumber((UnitLevel("player"))) or 1 end
 
--- the items of my equipment sets: never sold (another spec's gear)
-local function setItems()
+-- the items of my equipment sets: never sold (another spec's gear). V.SetMap: itemID -> the names of the sets
+-- that hold it (decision 886: also the grey look in the bags and the tooltip line, UI/UpgradeArrows.lua)
+function V.SetMap()
     local out = {}
     local E = C_EquipmentSet
     if not (E and E.GetEquipmentSetIDs and E.GetItemIDs) then return out end
@@ -59,9 +60,28 @@ local function setItems()
     for _, sid in ipairs(ids) do
         local ok2, items = pcall(E.GetItemIDs, sid)
         if ok2 and type(items) == "table" then
-            for _, id in pairs(items) do if type(id) == "number" and id > 0 then out[id] = true end end
+            local name
+            if E.GetEquipmentSetInfo then
+                local ok3, n = pcall(E.GetEquipmentSetInfo, sid)
+                if ok3 and type(n) == "string" then name = n end
+            end
+            name = name or ("#" .. tostring(sid))
+            for _, id in pairs(items) do
+                if type(id) == "number" and id > 0 then
+                    local l = out[id]
+                    if not l then l = {}; out[id] = l end
+                    local dup = false
+                    for _, x in ipairs(l) do if x == name then dup = true end end
+                    if not dup then l[#l + 1] = name end
+                end
+            end
         end
     end
+    return out
+end
+local function setItems()
+    local out = {}
+    for id in pairs(V.SetMap()) do out[id] = true end
     return out
 end
 

@@ -419,6 +419,14 @@ local function allSections()
                   OMQ.db.options.upgradeArrows = v and true or false
                   if OMQ.UpgradeArrows then OMQ.UpgradeArrows.All() end
               end },
+            -- decision 886: equipment set items greyed out in the bags
+            { type = "check", label = "Grey set items in bags",
+              tip = "Items of your equipment sets (the game's Equipment Manager) look a little greyed out in your bags, and their tooltip names the set. So you see at a glance which blue and purple gear you may sell or disenchant. OMQ never sells these items itself.",
+              get = function() return OMQ.db.options.bagSetGrey ~= false end,
+              set = function(v)
+                  OMQ.db.options.bagSetGrey = v and true or false
+                  if OMQ.UpgradeArrows then OMQ.UpgradeArrows.Soon("Bags") end
+              end },
             -- decision 832: the dungeon map
             { type = "check", label = "Dungeon map",
               tip = "In a classic dungeon or raid the world map (M) shows the layout of the dungeon instead of the continent, with < > for its layers and a button back to the normal map. No position of you on it: the game gives none in dungeons. /omq dmap all shows every dungeon to check its layers.",

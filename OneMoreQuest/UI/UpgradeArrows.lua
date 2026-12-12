@@ -83,12 +83,95 @@ function A.Tint(btn, on)
     return true
 end
 
+-- decision 886 (MadDadVibe): an item of one of my equipment sets (the game's Equipment Manager) is shown a little
+-- greyed out in the game's own bags (not the bank), so the blue/purple gear that may be sold or disenchanted stands
+-- out. A desaturated, slightly darker copy of the item icon lies above the game's icon and below its quality border;
+-- like the flip tint it lives in a side table, the game's own icon is not touched. A done flip keeps its red tint
+-- instead. Vendor sale and the disenchant list already skip these items (V.SetMap in UI/Vendor.lua).
+-- Option "Grey set items in bags" (options.bagSetGrey).
+local greys = {}
+A._greys = greys
+A.GREY = { 0.70, 0.70, 0.70 }
+A._setMap = {}
+function A.GreyOn() return not (OMQ.db and OMQ.db.options and OMQ.db.options.bagSetGrey == false) end
+function A.SetMap()
+    local V = OMQ.Vendor
+    local m = V and V.SetMap and call(V.SetMap)
+    return type(m) == "table" and m or {}
+end
+-- the icon of the item in bag/slot when it belongs to an equipment set (from A._setMap of this draw), else nil
+function A.SetIcon(bag, slot)
+    if not (A.GreyOn() and C_Container and C_Container.GetContainerItemInfo) then return nil end
+    local it = call(C_Container.GetContainerItemInfo, bag, slot)
+    local id = type(it) == "table" and it.itemID
+    if not plain(id) or type(id) ~= "number" or not A._setMap[id] then return nil end
+    local icon = it.iconFileID
+    if not plain(icon) or icon == nil then icon = select(5, call(C_Item and C_Item.GetItemInfoInstant, id)) end
+    return icon or 134400
+end
+local function iconOf(btn)
+    local ic = btn.icon or btn.Icon
+    if not ic and btn.GetName then
+        local n = call(btn.GetName, btn)
+        if type(n) == "string" then ic = _G[n .. "IconTexture"] end
+    end
+    return ic
+end
+function A.Grey(btn, icon)
+    local t = greys[btn]
+    if not icon then
+        if t then t:Hide() end
+        return false
+    end
+    if not t then
+        if not btn.CreateTexture then return false end
+        t = btn:CreateTexture(nil, "ARTWORK", nil, 7)
+        local ic = iconOf(btn)
+        if ic then t:SetAllPoints(ic) else t:SetAllPoints(btn) end
+        greys[btn] = t
+    end
+    t:SetTexture(icon)
+    if t.SetDesaturated then t:SetDesaturated(true) end
+    if t.SetVertexColor then t:SetVertexColor(A.GREY[1], A.GREY[2], A.GREY[3]) end
+    t:Show()
+    return true
+end
+
+-- the tooltip line "Equipment Sets: X" (the game's own text in the client's language), only when the game's
+-- tooltip has no such line itself
+local function setsPrefix()
+    local f = type(EQUIPMENT_SETS) == "string" and EQUIPMENT_SETS or "Equipment Sets: %s"
+    return (f:gsub("%%s.*$", ""):gsub("%s+$", "")), f
+end
+function A.SetLine(tt, id)
+    if not (tt and tt.AddLine and A.GreyOn() and type(id) == "number") then return false end
+    local names = A.SetMap()[id]
+    if not names or #names == 0 then return false end
+    local prefix, f = setsPrefix()
+    local tname = tt.GetName and call(tt.GetName, tt)
+    local n = tt.NumLines and call(tt.NumLines, tt) or 0
+    if type(tname) == "string" and prefix ~= "" then
+        for i = 1, n do
+            local fs = _G[tname .. "TextLeft" .. i]
+            local txt = fs and fs.GetText and call(fs.GetText, fs)
+            if plain(txt) and type(txt) == "string" and txt:find(prefix, 1, true) then return false end
+        end
+    end
+    local ok, line = pcall(string.format, f, table.concat(names, ", "))
+    if not ok then line = "Equipment Sets: " .. table.concat(names, ", ") end
+    tt:AddLine(line, 0.55, 0.75, 1.0, true)
+    if tt.Show then call(tt.Show, tt) end
+    return true
+end
+
 local function markBagButton(btn, bank)
     if not shown(btn) then return end
     local bag, slot = bagSlot(btn)
     if type(bag) ~= "number" or type(slot) ~= "number" then return end
     A.Mark(btn, containerLink(bag, slot))
-    A.Tint(btn, not bank and A.FlipDone(bag, slot))
+    local flip = not bank and A.FlipDone(bag, slot)
+    A.Tint(btn, flip)
+    A.Grey(btn, (not bank and not flip) and A.SetIcon(bag, slot) or nil)
 end
 
 -- the item buttons of a modern bag frame (EnumerateValidItems); false when the frame has none
@@ -102,6 +185,7 @@ end
 
 function A.Bags()
     local n = 0
+    A._setMap = A.GreyOn() and A.SetMap() or {}
     local function mark(btn) markBagButton(btn); n = n + 1 end
     for i = 1, (NUM_CONTAINER_FRAMES or 13) do
         local f = _G["ContainerFrame" .. i]
@@ -247,7 +331,10 @@ for e in pairs(EVENTS) do pcall(frame.RegisterEvent, frame, e) end
 pcall(frame.RegisterEvent, frame, "PLAYER_EQUIPMENT_CHANGED")
 pcall(frame.RegisterEvent, frame, "PLAYER_LEVEL_UP")
 pcall(frame.RegisterEvent, frame, "GET_ITEM_INFO_RECEIVED")
+pcall(frame.RegisterEvent, frame, "EQUIPMENT_SETS_CHANGED")
+pcall(frame.RegisterEvent, frame, "EQUIPMENT_SWAP_FINISHED")
 frame:SetScript("OnEvent", function(_, event)
+    if event == "EQUIPMENT_SETS_CHANGED" or event == "EQUIPMENT_SWAP_FINISHED" then A.Soon("Bags", 0.2); return end
     if event == "PLAYER_EQUIPMENT_CHANGED" or event == "PLAYER_LEVEL_UP" then
         if LP() and LP().ArrowReset then LP().ArrowReset() end
         A.Soon("Bags", 0.3); A.Soon("Merchant", 0.3)
@@ -279,6 +366,27 @@ OMQ:On("READY", function()
     end
     local c = _G.ContainerFrameCombinedBags
     if c and c.HookScript then pcall(c.HookScript, c, "OnShow", function() A.Soon("Bags") end) end
+    -- decision 886: the equipment set line in item tooltips
+    local function onTip(tt, data)
+        if tt ~= GameTooltip then return end
+        local id = type(data) == "table" and plain(data.id) and data.id or nil
+        if type(id) ~= "number" and tt.GetItem then
+            local _, link = call(tt.GetItem, tt)
+            id = plain(link) and type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+        end
+        A.SetLine(tt, id)
+    end
+    if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+        TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tt, data)
+            local ok, err = pcall(onTip, tt, data)
+            if not ok and OMQ.Error then OMQ:Error("set tooltip", err) end
+        end)
+    elseif GameTooltip and GameTooltip.HookScript then
+        GameTooltip:HookScript("OnTooltipSetItem", function(tt)
+            local ok, err = pcall(onTip, tt, nil)
+            if not ok and OMQ.Error then OMQ:Error("set tooltip", err) end
+        end)
+    end
     -- the gear of a dad came in: blue arrows may change
     OMQ:On("GEAR_UPDATED", function() if LP() then LP().ArrowReset() end; A.Soon("Bags", 0.5) end)
 end)
