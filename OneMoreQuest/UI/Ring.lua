@@ -26,6 +26,7 @@ OMQ.Ring = R
 R.MAX = 8
 R.SIZE = 46              -- socket size (icon inside), smaller with 7-8 icons (decision 896)
 R.RADIUS = 80            -- distance of the icon centres from the middle
+R.ICON = 0.6             -- icon side / socket size: the square stays inside the socket's gold ring
 R.DISC = 240             -- the stone disc with the gold rim (decision 896, mockup "Ring-Menü Mockup 4 bis 8 Optionen")
 R.MEDIA = "Interface\\AddOns\\OneMoreQuest\\Media\\"
 -- socket size and radius by the number of icons
@@ -36,7 +37,7 @@ function R.Layout(n)
 end
 R.AREA = 900             -- size of the invisible square that reads the mouse direction in hold mode
 R.DEAD = 26              -- middle: letting go here does nothing (pixels), a short tap here mounts (hold mode)
-R.TAP = 0.3              -- hold mode: key let go within this many seconds in the middle = mount
+R.TAP = 0.3              -- hold mode: key let go within this many seconds in the middle = mount (timed by R.MarkLong)
 R.HEARTHSTONE = 6948
 -- the class travel spells (mage teleports of both factions, druid, shaman)
 R.TRAVEL = {
@@ -312,7 +313,7 @@ R.KEY_SNIPPET = [=[
         ring:ClearAllPoints()
         ring:SetPoint("CENTER", "$cursor")
         ring:Show()
-        self:SetAttribute("omq-t", GetTime and GetTime() or nil)
+        ring:SetAttribute("omq-long", nil)
         return false
     end
     if not ring:IsShown() then return false end
@@ -325,11 +326,11 @@ R.KEY_SNIPPET = [=[
     local bi
     if dx * dx + dy * dy < dead * dead then
         -- a short tap in the middle mounts (MadDadVibe 2026-12-12); held longer and back in the middle = nothing
-        local t0 = self:GetAttribute("omq-t")
-        local now = GetTime and GetTime() or nil
-        local short = not (t0 and now) or (now - t0) <= ring:GetAttribute("omq-tap")
+        -- the restricted code has no clock: the ring's own (insecure) update marks "omq-long" after 0.3 s (fix 897).
+        -- That works out of a fight only - in a fight no mount anyway, so a tap there does nothing.
+        if ring:GetAttribute("omq-long") or (PlayerInCombat and PlayerInCombat()) then return false end
         bi = ring:GetAttribute("omq-mount") or 0
-        if not short or bi < 1 then return false end
+        if bi < 1 then return false end
     else
         local best
         for i = 1, n do
@@ -383,9 +384,8 @@ local function slice(i)
     b.socket:SetTexture(R.MEDIA .. "Ring_Socket")
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetPoint("CENTER")
-    b.icon:SetSize(R.SIZE * 0.7, R.SIZE * 0.7)
-    b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    if b.icon.SetMask then pcall(b.icon.SetMask, b.icon, "Interface\\CharacterFrame\\TempPortraitAlphaMask") end
+    b.icon:SetSize(R.SIZE * R.ICON, R.SIZE * R.ICON)
+    b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)          -- square inside the round socket (no mask: fix 897)
     local hl = b:CreateTexture(nil, "HIGHLIGHT")
     hl:SetAllPoints()
     hl:SetTexture(R.MEDIA .. "Ring_Glow")
@@ -427,6 +427,20 @@ function R.Hub(pick)
         ring.label:SetText("Ring menu")
         ring.sub:SetText(R.Mode() == "hold" and "short tap = mount" or "click an icon")
     end
+end
+
+-- hold mode: once the key is held longer than a tap, the middle no longer mounts (fix 897; out of a fight only,
+-- an attribute of the secure ring)
+function R.MarkLong(f)
+    f = f or ring
+    if not (f and f.IsShown and f:IsShown()) or R.Mode() ~= "hold" or combat() then return false end
+    if f:GetAttribute("omq-long") then return true end
+    local now = GetTime and GetTime() or 0
+    if R.shownAt and now - R.shownAt > R.TAP then
+        f:SetAttribute("omq-long", true)
+        return true
+    end
+    return false
 end
 
 -- hold mode: the icon in the mouse direction lights up (texture alpha only)
@@ -488,7 +502,11 @@ local function build()
     ring.sub:SetWidth(80)
     ring.sub:SetTextColor(0.62, 0.58, 0.5)
     for i = 1, R.MAX do slices[i] = slice(i) end
-    ring:SetScript("OnUpdate", function() R.Light() end)
+    ring:SetScript("OnShow", function() R.shownAt = GetTime and GetTime() or 0 end)
+    ring:SetScript("OnUpdate", function(self)
+        R.Light()
+        R.MarkLong(self)
+    end)
     ring:Hide()
     key = CreateFrame("Button", "OneMoreQuestRingKey", UIParent, "SecureActionButtonTemplate")
     key:SetSize(1, 1)
@@ -525,7 +543,7 @@ function R.Apply()
             ring:SetAttribute("omq-cy" .. i, cy)
             b:ClearAllPoints()
             b:SetSize(size, size)
-            if b.icon then b.icon:SetSize(size * 0.7, size * 0.7) end
+            if b.icon then b.icon:SetSize(size * R.ICON, size * R.ICON) end
             b:SetPoint("CENTER", ring, "CENTER", cx * radius, cy * radius)
             b.icon:SetTexture(e.icon)
             for _, a in ipairs({ "type", "item", "spell", "macrotext" }) do b:SetAttribute(a, e.attrs[a]) end
