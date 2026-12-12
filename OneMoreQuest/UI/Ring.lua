@@ -240,8 +240,82 @@ function R.Mount()
     return first, firstIcon
 end
 
--- the icons of the ring: { { kind, icon, attrs = { type, item / spell / macrotext }, id }, ... }
-function R.Entries()
+-- consumables in the bags (decision 898): elixirs, flasks, scrolls, weapon stones and oils, juju that OMQ knows as buff
+-- items; one per use effect (the highest level I can use); stones and oils go on the main hand weapon
+R.CONS_KINDS = { elixir = true, flask = true, scroll = true, stone = true, oil = true, juju = true }
+function R.Consumables()
+    local Ct = C_Container
+    if not (OMQ.BuyKind and Ct and Ct.GetContainerNumSlots and Ct.GetContainerItemInfo) then return {} end
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local spellOf = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+    local lvl = level()
+    local best, order = {}, {}
+    local seen = {}
+    for bag = 0, (OMQ.LastBag and OMQ.LastBag() or 4) do
+        for s = 1, Ct.GetContainerNumSlots(bag) or 0 do
+            local it = Ct.GetContainerItemInfo(bag, s)
+            local id = it and it.itemID
+            if type(id) == "number" and not secret(id) and not seen[id] then
+                seen[id] = true
+                local kind = OMQ.BuyKind(id)
+                if kind and R.CONS_KINDS[kind] then
+                    local need = (info and select(5, info(id))) or 1
+                    local fits = kind ~= "stone" or not (OMQ.AuctionBuy and OMQ.AuctionBuy.StoneFits) or OMQ.AuctionBuy.StoneFits(id) ~= false
+                    if need <= lvl and fits then
+                        local sp = spellOf and select(1, spellOf(id))
+                        local line = (type(sp) == "string" and not secret(sp) and sp ~= "") and sp or ("item" .. id)
+                        if not best[line] then order[#order + 1] = line end
+                        if not best[line] or need > best[line].need or (need == best[line].need and id < best[line].id) then
+                            best[line] = { id = id, need = need, kind = kind }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local out = {}
+    for _, line in ipairs(order) do
+        local b = best[line]
+        local attrs = { type = "item", item = "item:" .. b.id }
+        if b.kind == "stone" or b.kind == "oil" then
+            attrs = { type = "macro", macrotext = "/use item:" .. b.id .. "\n/use 16" }
+        end
+        out[#out + 1] = { kind = "cons", id = b.id, key = "cons:" .. b.id, icon = itemIcon(b.id) or R.QUESTION, attrs = attrs }
+    end
+    return out
+end
+
+-- the ring setup of this character (decision 898): order (keys), off (keys), custom (own items, spells, macros)
+function R.Setup()
+    local db = OMQ.db
+    if not db then return { order = {}, off = {}, custom = {} } end
+    db.ringSetup = db.ringSetup or {}
+    local guid = UnitGUID and UnitGUID("player") or "?"
+    local s = db.ringSetup[guid]
+    if not s then s = { order = {}, off = {}, custom = {} }; db.ringSetup[guid] = s end
+    s.order, s.off, s.custom = s.order or {}, s.off or {}, s.custom or {}
+    return s
+end
+
+-- an own entry (dragged into the editor): item, spell or macro
+function R.CustomEntry(c)
+    if c.kind == "item" then
+        return { kind = "item", id = c.id, key = "item:" .. c.id, custom = true, icon = itemIcon(c.id) or R.QUESTION,
+                 missing = itemCount(c.id) == 0, attrs = { type = "item", item = "item:" .. c.id } }
+    elseif c.kind == "spell" then
+        return { kind = "spell", id = c.id, key = "spell:" .. c.id, custom = true, icon = spellIcon(c.id) or R.QUESTION,
+                 missing = not spellKnown(c.id), attrs = { type = "spell", spell = c.id } }
+    elseif c.kind == "macro" then
+        local icon
+        if GetMacroInfo then local ok, _, ic = pcall(GetMacroInfo, c.name); if ok then icon = ic end end
+        return { kind = "macro", id = c.name, key = "macro:" .. tostring(c.name), custom = true, icon = icon or R.QUESTION,
+                 missing = icon == nil, attrs = { type = "macro", macro = c.name } }
+    end
+end
+
+-- every possible icon, in the default order: hearthstone, mount, food, drink, buff food, consumables, class travel,
+-- own entries. Each has a key for the editor.
+function R.Candidates()
     local out = {}
     if itemCount(R.HEARTHSTONE) > 0 then
         out[#out + 1] = { kind = "hearth", id = R.HEARTHSTONE, icon = itemIcon(R.HEARTHSTONE) or R.QUESTION,
@@ -259,13 +333,41 @@ function R.Entries()
             out[#out + 1] = { kind = kind, id = id, icon = itemIcon(id) or R.QUESTION, attrs = { type = "item", item = "item:" .. id } }
         end
     end
+    for _, e in ipairs(R.Consumables()) do out[#out + 1] = e end
     local _, class = UnitClass("player")
     for _, sid in ipairs(R.TRAVEL[class] or {}) do
-        if #out < R.MAX and spellKnown(sid) then
-            out[#out + 1] = { kind = "travel", id = sid, icon = spellIcon(sid) or R.QUESTION, attrs = { type = "spell", spell = sid } }
+        if spellKnown(sid) then
+            out[#out + 1] = { kind = "travel", id = sid, key = "travel:" .. sid, icon = spellIcon(sid) or R.QUESTION, attrs = { type = "spell", spell = sid } }
         end
     end
-    while #out > R.MAX do table.remove(out) end
+    local setup = R.Setup()
+    local have = {}
+    for _, e in ipairs(out) do e.key = e.key or e.kind; have[e.key] = true end
+    for _, c in ipairs(setup.custom) do
+        local e = R.CustomEntry(c)
+        if e and not have[e.key] then out[#out + 1] = e; have[e.key] = true end
+    end
+    -- the order of the editor first, the rest behind in the default order
+    local rank = {}
+    for i, k in ipairs(setup.order) do rank[k] = i end
+    for i, e in ipairs(out) do e.def = i end
+    table.sort(out, function(x, y)
+        local rx, ry = rank[x.key], rank[y.key]
+        if rx and ry then return rx < ry end
+        if rx then return true end
+        if ry then return false end
+        return x.def < y.def
+    end)
+    return out
+end
+
+-- the icons of the ring: the candidates that are switched on and present, at most 8
+function R.Entries()
+    local off = R.Setup().off
+    local out = {}
+    for _, e in ipairs(R.Candidates()) do
+        if not off[e.key] and not e.missing and #out < R.MAX then out[#out + 1] = e end
+    end
     return out
 end
 
@@ -343,6 +445,7 @@ R.KEY_SNIPPET = [=[
     self:SetAttribute("item", s:GetAttribute("item"))
     self:SetAttribute("spell", s:GetAttribute("spell"))
     self:SetAttribute("macrotext", s:GetAttribute("macrotext"))
+    self:SetAttribute("macro", s:GetAttribute("macro"))
 ]=]
 R.SLICE_POST = [=[ owner:Hide() ]=]
 
@@ -353,8 +456,10 @@ local function tooltip(b)
     local e = b.entry
     if not (GameTooltip and e) then return end
     GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
-    if e.kind == "travel" and GameTooltip.SetSpellByID then
+    if (e.kind == "travel" or e.kind == "spell") and GameTooltip.SetSpellByID then
         GameTooltip:SetSpellByID(e.id)
+    elseif e.kind == "macro" then
+        GameTooltip:SetText(tostring(e.id))
     elseif e.kind == "mount" then
         local name
         if e.id ~= 0 and C_MountJournal and C_MountJournal.GetMountInfoByID then
@@ -407,7 +512,9 @@ function R.EntryName(e)
             if ok and type(n) == "string" then return n end
         end
         return "Mount"
-    elseif e.kind == "travel" then
+    elseif e.kind == "macro" then
+        return tostring(e.id)
+    elseif e.kind == "travel" or e.kind == "spell" then
         local n
         if C_Spell and C_Spell.GetSpellName then local ok, x = pcall(C_Spell.GetSpellName, e.id); if ok then n = x end end
         return n or "Travel"
@@ -546,10 +653,10 @@ function R.Apply()
             if b.icon then b.icon:SetSize(size * R.ICON, size * R.ICON) end
             b:SetPoint("CENTER", ring, "CENTER", cx * radius, cy * radius)
             b.icon:SetTexture(e.icon)
-            for _, a in ipairs({ "type", "item", "spell", "macrotext" }) do b:SetAttribute(a, e.attrs[a]) end
+            for _, a in ipairs({ "type", "item", "spell", "macrotext", "macro" }) do b:SetAttribute(a, e.attrs[a]) end
             b:Show()
         else
-            for _, a in ipairs({ "type", "item", "spell", "macrotext" }) do b:SetAttribute(a, nil) end
+            for _, a in ipairs({ "type", "item", "spell", "macrotext", "macro" }) do b:SetAttribute(a, nil) end
             b:Hide()
         end
     end
@@ -609,9 +716,10 @@ end
 
 OMQ:RegisterCommand("ring", function(arg)
     if arg == "mounts" then return R.MountProbe() end
+    if arg == "edit" then if OMQ.RingEdit then OMQ.RingEdit.Open() end; return end
     local names = {}
     for _, e in ipairs(entries) do names[#names + 1] = e.kind .. " " .. tostring(e.id) end
     local bound = GetBindingKey and GetBindingKey("CLICK OneMoreQuestRingKey:LeftButton")
     OMQ:Print("Ring menu: " .. (R.Enabled() and R.Mode() or "switched off") .. ", key " .. tostring(bound or "not bound (game key bindings > AddOns > One More Quest)")
         .. ", icons: " .. (#names > 0 and table.concat(names, ", ") or "none"))
-end, "the ring menu: mode, key and icons; 'mounts' lists your mounts with their speed")
+end, "the ring menu: mode, key and icons; 'edit' opens the editor, 'mounts' lists your mounts with their speed")

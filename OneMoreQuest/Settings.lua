@@ -732,7 +732,7 @@ local function allSections()
               set = function(v) OMQ.db.options.spellPreview = v and true or false; if OMQ.SpellPreview then pcall(OMQ.SpellPreview.Update) end end },
             -- decision 891: ring menu on its own key
             { type = "check", label = "Ring menu",
-              tip = "A key of your own (game key bindings, AddOns > One More Quest: Ring menu) opens a ring of icons around the mouse pointer: hearthstone, your fastest mount, your best food, drink and buff food, and your class travel spells. Only what you have is shown. Works in a fight too; the icons change only out of a fight. /omq ring shows the state.",
+              tip = "A key of your own (game key bindings, AddOns > One More Quest: Ring menu) opens a ring of icons around the mouse pointer: hearthstone, your fastest mount, your best food, drink and buff food, consumables and your class travel spells. Only what you have is shown; the editor sets what goes in and the order. Works in a fight too; the icons change only out of a fight. /omq ring shows the state.",
               get = function() return OMQ.db.options.ring ~= false end,
               set = function(v) OMQ.db.options.ring = v and true or false; if OMQ.Ring then OMQ.Ring.Apply() end end },
             { type = "segment", indent = true, label = "Ring menu use",
@@ -741,6 +741,9 @@ local function allSections()
               get = function() return OMQ.db.options.ringMode == "hold" and 2 or 1 end,
               set = function(i) OMQ.db.options.ringMode = (i == 2) and "hold" or nil; if OMQ.Ring then OMQ.Ring.Apply() end end },
             -- decision 894: talent plan
+            { type = "button", indent = true, label = "Edit the ring menu",
+              tip = "Opens the ring editor: switch entries on or off, change their order, drag your own items, spells or macros in (also /omq ring edit).",
+              click = function() if OMQ.RingEdit then OMQ.RingEdit.Open() end end },
             { type = "check", label = "Talent Plan on the talent card",
               tip = "The talent card names the next point of your Talent Plan (check bar). With exactly one free point a left click on the card learns it. With several free points (after a respec) nothing is learned automatically - set them in the talent window.",
               get = function() return OMQ.db.options.talentPlan ~= false end,
