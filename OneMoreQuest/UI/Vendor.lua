@@ -242,8 +242,8 @@ function V.Reason(it, extra, ctx)
     if B and B.TargetFor and B.TargetFor(id) then return nil end             -- my consumables
     if B and OMQ.BuyKind and OMQ.BuyKind(id) then return nil end
     if (sets or {})[id] then return nil end
-    -- an enchanted weapon (twink meta): listed, but sold only with a click, never by "Sell all" (fix 905)
-    if AH and AH.EnchantedWeapon and AH.EnchantedWeapon(link) then return "ench", "enchanted weapon - sold only with a click" end
+    -- enchanted weapons and armor (twink meta): listed, but sold only with a click, never by "Sell all" (fixes 905, 906)
+    if AH and AH.EnchantedGear and AH.EnchantedGear(link) then return "ench", "enchanted gear - sold only with a click" end
     if q == 0 then return "junk", "grey item" end
     local gear = isGear(equipLoc)
     local ah = OMQDB and OMQDB.ah or {}
@@ -417,7 +417,7 @@ function V.Scan()
     return list
 end
 
--- "Sell all" leaves what I bought back (fix 559) and enchanted weapons (fix 905)
+-- "Sell all" leaves what I bought back (fix 559) and enchanted gear (fixes 905, 906)
 function V.Total()
     local t = 0
     for _, e in ipairs(list) do if e.why ~= "back" and e.why ~= "ench" then t = t + e.price end end
