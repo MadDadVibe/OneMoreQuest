@@ -1010,6 +1010,32 @@ function F.HistoryText(id, vendorEach)
     end
     return soldText, vendText
 end
+-- decision 904 (MadDadVibe): the past result of an item in the Buy list. Profit = what its finished pieces brought
+-- (sale mail after the cut, vendor or disenchant value) - what they cost - the deposits lost on relists; only items
+-- with at least one finished piece (sold, vendored or disenchanted). Per item id (Forever links carry no suffix).
+-- Green arrow up = made a profit, red arrow down = made a loss; the TOP_N items with the highest profit get a gold frame.
+-- Purely visual: no buy rule reads it.
+F.TOP_N = 20
+function F.ItemProfit(id)
+    local it = type(id) == "number" and items()[id]
+    if not it then return nil end
+    local done = (it.s or 0) + (it.v or 0) + (it.d or 0)
+    if done <= 0 then return nil end
+    return math.floor((it.got or 0) - (it.cost or 0) - (it.fees or 0) + 0.5), done
+end
+function F.ProfitRanks()                                   -- item id -> place 1..TOP_N among the items with a profit
+    local l = {}
+    for id in pairs(items()) do
+        local p = F.ItemProfit(id)
+        if p and p > 0 then l[#l + 1] = { id = id, p = p } end
+    end
+    table.sort(l, function(a, b) if a.p ~= b.p then return a.p > b.p end return a.id < b.id end)
+    local r = {}
+    for i = 1, math.min(F.TOP_N, #l) do r[l[i].id] = i end
+    return r
+end
+F.TREND_UP = { 0.25, 0.95, 0.35 }                          -- the green of the upgrade arrows (decision 531)
+F.TREND_DOWN = { 1.0, 0.25, 0.2 }
 -- the result mail of a flip auction (AH.ScanMail via AH.Result); true when the helper's own unsold rule must not count it
 -- decision 762 (MadDadVibe): every sale and every unsold return with its exact time (the mail's arrival), for the Time view
 F.TIMES_KEEP = 5000
@@ -2869,6 +2895,28 @@ end
 local function makeRow(i)
     local r = B()._makeRow(frame.list, F.ROW_H)            -- the row of the Buy tab (icon, name, two lines right)
     r:SetPoint("TOPLEFT", frame.list, "TOPLEFT", 0, -(i - 1) * (F.ROW_H + 2))
+    -- decision 904: the trend arrow on the icon (as the upgrade arrows: game arrow, desaturated, coloured, dark shadow)
+    r.trendShadow = r:CreateTexture(nil, "OVERLAY", nil, 6)
+    r.trendShadow:SetSize(20, 20)
+    r.trendShadow:SetPoint("BOTTOMRIGHT", r.icon, "BOTTOMRIGHT", 6, -4)
+    if r.trendShadow.SetDesaturated then r.trendShadow:SetDesaturated(true) end
+    r.trendShadow:SetVertexColor(0, 0, 0, 0.9)
+    r.trend = r:CreateTexture(nil, "OVERLAY", nil, 7)
+    r.trend:SetSize(16, 16)
+    r.trend:SetPoint("CENTER", r.trendShadow, "CENTER", 0, 0)
+    if r.trend.SetDesaturated then r.trend:SetDesaturated(true) end
+    r.trendShadow:Hide(); r.trend:Hide()
+    -- decision 904: the gold frame of the top items (four 2 px edges)
+    r.goldEdges = {}
+    for k, pts in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 2 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 2 },
+                           { "TOPLEFT", "BOTTOMLEFT", 2, nil }, { "TOPRIGHT", "BOTTOMRIGHT", 2, nil } }) do
+        local e = r:CreateTexture(nil, "OVERLAY", nil, 5)
+        e:SetPoint(pts[1]); e:SetPoint(pts[2])
+        if pts[3] then e:SetWidth(pts[3]) else e:SetHeight(pts[4]) end
+        e:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
+        e:Hide()
+        r.goldEdges[k] = e
+    end
     r:SetScript("OnClick", function(self, mouse)
         local ok, err = pcall(function()
             if mouse == "RightButton" then F.Discard(self.omq)                   -- fix 753: to the blacklist for good
@@ -2890,6 +2938,13 @@ local function makeRow(i)
             GameTooltip:AddLine(string.format("the only offer, at most %s", money(x.maxBuy or 0)), 1, 0.82, 0)
         else
             GameTooltip:AddLine(string.format("only %d offers, %d of them under 1 gold", x.n or 0, #(x.offers or {})), 1, 0.82, 0)
+        end
+        local p, done = F.ItemProfit(x.itemID)               -- decision 904
+        if p then
+            local c = p > 0 and F.TREND_UP or (p < 0 and F.TREND_DOWN) or { 0.8, 0.8, 0.8 }
+            GameTooltip:AddLine(string.format("Past flips: %s profit (%d done)", signed(p), done), c[1], c[2], c[3])
+            local place = F.ProfitRanks()[x.itemID]
+            if place then GameTooltip:AddLine(string.format("Top %d: #%d by profit", F.TOP_N, place), GOLD[1], GOLD[2], GOLD[3]) end
         end
         GameTooltip:AddLine("Left click: buy the next cheap one (the first click looks for the auctions)", 0.6, 0.6, 0.6)
         GameTooltip:AddLine("Shift + left click: show it in the auction house window", 0.6, 0.6, 0.6)
@@ -3057,6 +3112,26 @@ local function build(parent)
     f:SetScript("OnHide", function() if frame.drop then frame.drop:Hide() end; if not F.loop and run then F.Cancel() end end)
 end
 
+-- decision 904: arrow and gold frame of one Buy row
+function F.PaintTrend(r, id, ranks)
+    local p = F.ItemProfit(id)
+    if r.trend then
+        if p and p ~= 0 then
+            local tex = p > 0 and "Interface\\Buttons\\Arrow-Up-Up" or "Interface\\Buttons\\Arrow-Down-Up"
+            local c = p > 0 and F.TREND_UP or F.TREND_DOWN
+            r.trend:SetTexture(tex); r.trendShadow:SetTexture(tex)
+            r.trend:SetVertexColor(c[1], c[2], c[3], 1)
+            r.trend:Show(); r.trendShadow:Show()
+            r.trendKind = p > 0 and "up" or "down"
+        else
+            r.trend:Hide(); r.trendShadow:Hide()
+            r.trendKind = false
+        end
+    end
+    local top = (ranks or F.ProfitRanks())[id] ~= nil
+    for _, e in ipairs(r.goldEdges or {}) do if top then e:Show() else e:Hide() end end
+    r.topFrame = top
+end
 function F.Paint()
     if not frame or not frame:IsShown() then return 0 end
     local text = F.statusText or ""
@@ -3092,6 +3167,7 @@ function F.Paint()
     if frame.all.SetEnabled then frame.all:SetEnabled(nx ~= nil) end
     F.offset = math.max(0, math.min(F.offset, math.max(0, #list - F.ROWS)))
     local qc = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[2]
+    local ranks = F.ProfitRanks()                          -- decision 904
     for i = 1, F.ROWS do
         local r = rowFrames[i] or makeRow(i)
         local x = list[F.offset + i]
@@ -3116,6 +3192,7 @@ function F.Paint()
             r.icon:SetTexture(x.icon)
             if st == "ready - click to buy" then r.bg:SetColorTexture(0.1, 0.3, 0.12, 1) else r.bg:SetColorTexture(0.11, 0.122, 0.153, 1) end
             r:Show()
+            F.PaintTrend(r, x.itemID, ranks)
         else
             r:Hide()
         end
