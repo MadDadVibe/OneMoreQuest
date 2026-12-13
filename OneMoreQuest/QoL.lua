@@ -121,6 +121,9 @@ function Q:SellJunk()
             local back = info and OMQ.Vendor and OMQ.Vendor.BoughtBack and OMQ.Vendor.BoughtBack(info.itemID)   -- fix 559
             -- crafting materials and reagents never go by themselves, not even grey ones (fix 589)
             local mat = info and info.itemID and OMQ.AuctionHelper and OMQ.AuctionHelper.Material and OMQ.AuctionHelper.Material(info.itemID)
+            -- an enchanted weapon (twink meta) never goes by itself either (fix 905)
+            if not mat and info and OMQ.AuctionHelper and OMQ.AuctionHelper.EnchantedWeapon
+               and OMQ.AuctionHelper.EnchantedWeapon(info.hyperlink) then mat = true end
             if info and not back and not mat and not isSecret(info.quality) and (info.quality == 0 or ahLow) and not info.hasNoValue then
                 local per = info.hyperlink and sellPrice(info.hyperlink) or 0
                 local flip = OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(info.itemID)   -- fix 800: a done flip

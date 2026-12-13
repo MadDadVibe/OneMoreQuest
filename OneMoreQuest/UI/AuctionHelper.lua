@@ -464,6 +464,18 @@ function AH.Material(itemID)
     return false
 end
 
+-- A weapon with a permanent enchantment is never sold by itself (fix 905): enchanted white weapons are the
+-- twink meta. Works on the item link (enchant ID = second field of "item:"), so it is the same on German and
+-- English clients. true / false; false for an unreadable or secret link.
+function AH.EnchantedWeapon(link)
+    if not link or isSecret(link) then return false end
+    link = tostring(link)
+    local id, e = link:match("item:(%d+):(%d*)")
+    e = tonumber(e or "") or 0
+    if e <= 0 then return false end
+    return select(6, instant(tonumber(id) or link)) == 2
+end
+
 function AH.VendorIt(itemID)
     local ah = OMQDB and OMQDB.ah
     if not ah then return false end

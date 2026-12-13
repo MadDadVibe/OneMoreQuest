@@ -242,6 +242,8 @@ function V.Reason(it, extra, ctx)
     if B and B.TargetFor and B.TargetFor(id) then return nil end             -- my consumables
     if B and OMQ.BuyKind and OMQ.BuyKind(id) then return nil end
     if (sets or {})[id] then return nil end
+    -- an enchanted weapon (twink meta): listed, but sold only with a click, never by "Sell all" (fix 905)
+    if AH and AH.EnchantedWeapon and AH.EnchantedWeapon(link) then return "ench", "enchanted weapon - sold only with a click" end
     if q == 0 then return "junk", "grey item" end
     local gear = isGear(equipLoc)
     local ah = OMQDB and OMQDB.ah or {}
@@ -415,15 +417,15 @@ function V.Scan()
     return list
 end
 
--- "Sell all" leaves what I bought back (fix 559)
+-- "Sell all" leaves what I bought back (fix 559) and enchanted weapons (fix 905)
 function V.Total()
     local t = 0
-    for _, e in ipairs(list) do if e.why ~= "back" then t = t + e.price end end
+    for _, e in ipairs(list) do if e.why ~= "back" and e.why ~= "ench" then t = t + e.price end end
     return t
 end
 function V.SellAllCount()
     local n = 0
-    for _, e in ipairs(list) do if e.why ~= "back" then n = n + 1 end end
+    for _, e in ipairs(list) do if e.why ~= "back" and e.why ~= "ench" then n = n + 1 end end
     return n
 end
 
@@ -447,7 +449,7 @@ function V.SellAll()
     local n, total = 0, 0
     for i = #list, 1, -1 do
         local e = list[i]
-        if e.why ~= "back" then
+        if e.why ~= "back" and e.why ~= "ench" then
             if stillThere(e) then
                 C.UseContainerItem(e.bag, e.slot)
                 if OMQ.Flip and OMQ.Flip.Vendored then OMQ.Flip.Vendored(e.itemID, e.price, e.link) end   -- decision 728; 791
