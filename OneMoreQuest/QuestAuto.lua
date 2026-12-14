@@ -7,6 +7,10 @@
 -- Holding Shift while talking to the NPC switches all of it off for that conversation.
 -- Repeatable, daily and weekly quests (cloth donations, reputation hand-ins) are never taken, handed in or
 -- rewarded on their own: they cost items each time and would run in a loop (review H2). The dad clicks them.
+-- Alt loop (fix 908): with Alt held when a quest giver is clicked, its repeatable (blue) quests are taken and handed
+-- in again and again, as before review H2. A blue quest that cannot be done any more (items or money short, or the
+-- game says no) is skipped and the next one runs. The loop belongs to that NPC and ends with Shift, another NPC or
+-- LOOP_IDLE seconds without a quest window. What each blue quest asks for is learned in its progress window.
 -- Quests shared by a dad are left to QuestSync (decision 128).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -61,6 +65,98 @@ function QA.WindowRepeatable()
 end
 function QA._ResetRepeatables() repeatables = {} end
 
+----------------------------------------------------------------------
+-- Alt loop (fix 908)
+----------------------------------------------------------------------
+QA.LOOP_IDLE = 10
+local loop
+local function altDown() return IsAltKeyDown and IsAltKeyDown() and true or false end
+local function npcGUID()
+    local g = UnitGUID and UnitGUID("npc")
+    if g == nil or isSecret(g) then return nil end
+    return g
+end
+local function now() return GetTime and GetTime() or 0 end
+-- the loop that runs now, or nil (another NPC or too long without a quest window ends it)
+function QA.Looping()
+    if not loop then return nil end
+    local g = npcGUID()
+    if now() - loop.last > QA.LOOP_IDLE or (g and loop.guid and g ~= loop.guid) then loop = nil end
+    return loop
+end
+-- every list and quest window of an NPC: Alt starts (or keeps) the loop, Shift stops it
+local function touchLoop()
+    if paused() or not OMQ:Master("vendor") then loop = nil; return end
+    local l = QA.Looping()
+    if altDown() then
+        if not l then l = { guid = npcGUID(), failed = {} }; loop = l end
+    end
+    if l then l.last = now() end
+end
+function QA._StopLoop() loop = nil end
+-- a quest is known by its id, else by its title (old lists without ids)
+local function key(id, title)
+    if id and not isSecret(id) and id ~= 0 then return id end
+    if title and not isSecret(title) and title ~= "" then return "t:" .. title end
+end
+local function itemCount(id)
+    local f = (C_Item and C_Item.GetItemCount) or GetItemCount
+    local ok, n = pcall(f, id)
+    return ok and tonumber(n) or 0
+end
+-- what a blue quest asks for, learned in its progress window: { {itemID, count}, ..., money = copper }
+local function needsStore()
+    local db = OMQ.db
+    if not db then return {} end
+    db.repeatNeeds = db.repeatNeeds or {}
+    return db.repeatNeeds
+end
+function QA.LearnNeeds(id)
+    if not id or isSecret(id) or id == 0 then return end
+    local need = {}
+    for i = 1, (GetNumQuestItems and GetNumQuestItems() or 0) do
+        local link = GetQuestItemLink and GetQuestItemLink("required", i)
+        local n = GetQuestItemInfo and select(3, GetQuestItemInfo("required", i))
+        local item = link and not isSecret(link) and tonumber(tostring(link):match("item:(%d+)"))
+        if item and tonumber(n) then need[#need + 1] = { item, tonumber(n) } end
+    end
+    local money = GetQuestMoneyToGet and GetQuestMoneyToGet()
+    if tonumber(money) and tonumber(money) > 0 then need.money = tonumber(money) end
+    needsStore()[id] = need
+end
+-- can the blue quest be done once more? unknown quests are tried
+function QA.CanDo(id)
+    local need = id and needsStore()[id]
+    if not need then return true end
+    for _, n in ipairs(need) do if itemCount(n[1]) < n[2] then return false end end
+    if need.money and GetMoney and (GetMoney() or 0) < need.money then return false end
+    return true
+end
+-- in the loop: first what runs on its own anyway, then a blue hand-in, then a blue quest to take
+function QA.ChooseLoop(avail, active, failed)
+    local q, kind = QA.Choose(avail, active)
+    if q then return q, kind end
+    failed = failed or {}
+    for _, q in ipairs(active) do
+        local k = key(q.id, q.title)
+        if q.rep and q.complete and not (k and failed[k]) then return q, "turnin" end
+    end
+    for _, q in ipairs(avail) do
+        local k = key(q.id, q.title)
+        if q.rep and not (k and failed[k]) and QA.CanDo(q.id) then return q, "accept" end
+    end
+end
+-- the quest window belongs to the loop: a blue quest, or the one the loop just picked from the list
+local function loopWindow()
+    local l = QA.Looping()
+    if not l or paused() then return nil end
+    if QA.WindowRepeatable() or (l.blueAt and now() - l.blueAt <= QA.LOOP_IDLE) then return l end
+end
+local function windowKey()
+    local id = GetQuestID and GetQuestID()
+    return key(id, GetTitleText and GetTitleText())
+end
+
 -- grey for me? the game says it (isTrivial); else the quest level from the data against the green range
 function QA.Trivial(questID, flag)
     if flag ~= nil then return flag and true or false end
@@ -83,11 +179,11 @@ local function gossipLists()
     local avail, active = {}, {}
     if G and G.GetAvailableQuests then
         for _, q in ipairs(G.GetAvailableQuests() or {}) do
-            avail[#avail + 1] = { id = q.questID, trivial = q.isTrivial, rep = QA.Repeatable(q.questID, q.repeatable, q.frequency),
+            avail[#avail + 1] = { id = q.questID, title = q.title, trivial = q.isTrivial, rep = QA.Repeatable(q.questID, q.repeatable, q.frequency),
                 pick = function() G.SelectAvailableQuest(q.questID) end }
         end
         for _, q in ipairs(G.GetActiveQuests and G.GetActiveQuests() or {}) do
-            active[#active + 1] = { id = q.questID, complete = q.isComplete, rep = QA.Repeatable(q.questID, q.repeatable, q.frequency),
+            active[#active + 1] = { id = q.questID, title = q.title, complete = q.isComplete, rep = QA.Repeatable(q.questID, q.repeatable, q.frequency),
                 pick = function() G.SelectActiveQuest(q.questID) end }
         end
         return avail, active
@@ -98,13 +194,13 @@ local function gossipLists()
         for i = 1, GetNumGossipAvailableQuests() do
             local trivial = t[(i - 1) * 7 + 3]
             local rep = flagged(t[(i - 1) * 7 + 5], t[(i - 1) * 7 + 4])
-            avail[#avail + 1] = { trivial = trivial, rep = rep, pick = function() SelectGossipAvailableQuest(i) end }
+            avail[#avail + 1] = { title = t[(i - 1) * 7 + 1], trivial = trivial, rep = rep, pick = function() SelectGossipAvailableQuest(i) end }
         end
         local a = { GetGossipActiveQuests and GetGossipActiveQuests() or nil }
         for i = 1, (GetNumGossipActiveQuests and GetNumGossipActiveQuests() or 0) do
             -- the old active list has no repeatable flag: hand-ins of this API are left to the dad
             local complete = a[(i - 1) * 6 + 4]
-            active[#active + 1] = { complete = complete, rep = true, pick = function() SelectGossipActiveQuest(i) end }
+            active[#active + 1] = { title = a[(i - 1) * 6 + 1], complete = complete, rep = true, pick = function() SelectGossipActiveQuest(i) end }
         end
     end
     return avail, active
@@ -114,15 +210,15 @@ local function greetingLists()
     for i = 1, (GetNumAvailableQuests and GetNumAvailableQuests() or 0) do
         local isTrivial, frequency, isRepeatable, _, qid
         if GetAvailableQuestInfo then isTrivial, frequency, isRepeatable, _, qid = GetAvailableQuestInfo(i) end
-        avail[#avail + 1] = { id = qid, trivial = isTrivial, rep = QA.Repeatable(qid, isRepeatable, frequency),
-            pick = function() SelectAvailableQuest(i) end }
+        avail[#avail + 1] = { id = qid, title = GetAvailableTitle and GetAvailableTitle(i), trivial = isTrivial,
+            rep = QA.Repeatable(qid, isRepeatable, frequency), pick = function() SelectAvailableQuest(i) end }
     end
     for i = 1, (GetNumActiveQuests and GetNumActiveQuests() or 0) do
-        local _, complete = GetActiveTitle(i)
+        local title, complete = GetActiveTitle(i)
         local qid = GetActiveQuestID and GetActiveQuestID(i)
         if isSecret(qid) then qid = nil end
         -- without a quest id the greeting cannot tell a repeatable hand-in: left to the dad
-        active[#active + 1] = { id = qid, complete = complete, rep = (not qid) or QA.Repeatable(qid),
+        active[#active + 1] = { id = qid, title = title, complete = complete, rep = (not qid) or QA.Repeatable(qid),
             pick = function() SelectActiveQuest(i) end }
     end
     return avail, active
@@ -149,17 +245,30 @@ local function mayPick()
     return true
 end
 local function onList(lists)
+    touchLoop()
     if paused() then return end
     local avail, active = lists()
-    local q = QA.Choose(avail, active)
-    if q and mayPick() then q.pick() end
+    local l = QA.Looping()
+    local q
+    if l then q = QA.ChooseLoop(avail, active, l.failed) else q = QA.Choose(avail, active) end
+    if q and mayPick() then
+        -- a blue pick of the loop: its quest window counts as blue even when the game gives it no id
+        if l then l.blueAt = q.rep and now() or nil end
+        q.pick()
+    end
 end
 
 ----------------------------------------------------------------------
 -- The quest window
 ----------------------------------------------------------------------
 local function onDetail()
-    if paused() or not QA.On("autoAccept") or fromPlayer() then return end
+    touchLoop()
+    if paused() or fromPlayer() then return end
+    if loopWindow() then
+        if not (QuestGetAutoAccept and QuestGetAutoAccept()) then AcceptQuest() end
+        return
+    end
+    if not QA.On("autoAccept") then return end
     local id = GetQuestID and GetQuestID()
     if QA.Trivial(id) then return end
     if QuestGetAutoAccept and QuestGetAutoAccept() then return end    -- the game takes it itself
@@ -167,6 +276,19 @@ local function onDetail()
     AcceptQuest()
 end
 local function onProgress()
+    touchLoop()
+    local l = loopWindow()
+    if l then
+        local id = GetQuestID and GetQuestID()
+        QA.LearnNeeds(id)
+        if IsQuestCompletable and IsQuestCompletable() then CompleteQuest(); return end
+        -- this blue quest does not go any more: skipped from now on, the next one runs
+        local k = windowKey()
+        if k then l.failed[k] = true end
+        l.blueAt = nil
+        if CloseQuest then CloseQuest() end
+        return
+    end
     if paused() or not QA.On("autoTurnIn") or QA.WindowRepeatable() then return end
     if IsQuestCompletable and IsQuestCompletable() then CompleteQuest() end
 end
@@ -278,7 +400,17 @@ local function hideHint() if hint then hint:Hide() end; QA._hint = nil end
 
 local function onComplete()
     hideHint()
+    touchLoop()
     local n = GetNumQuestChoices and GetNumQuestChoices() or 0
+    if loopWindow() then
+        -- a blue hand-in in the loop: the best reward when there is a choice, then on to the next round
+        local i = n == 1 and 1 or nil
+        if n > 1 then i = QA.BestReward(n) or 1 end
+        picks = {}
+        loopWindow().blueAt = nil
+        GetQuestReward(i)
+        return
+    end
     if n > 1 then
         if QA.On("rewardHint") then
             local i, kind, value = QA.BestReward(n)
