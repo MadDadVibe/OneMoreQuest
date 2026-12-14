@@ -517,6 +517,8 @@ end
 -- learns the next planned point; only with exactly one free point (never after a respec)
 function TP.LearnNext()
     if combat() then return false, "not in a fight" end
+    -- one point at a time: a second click while the game still counts the first one would buy again (fix 907)
+    if TP.Recent() then return false, "a point was just learned" end
     if not TP.Active() then return false, "the plan is not activated (Talent Plan window)" end
     local snap, why = TP.ReadGame(true)
     if not snap then return false, why end
@@ -537,14 +539,23 @@ function TP.LearnNext()
         ok = call(T.PurchaseRank, snap.configID, node.id)
     end
     if not ok then return false, "the game refused it" end
-    -- commit only what is staged: WoW Forever learns the rank at once, a commit without staged changes made the game
-    -- say the talent could not be set (fix 901)
+    -- commit only what is staged (fix 901)
     local staged = true
     if T.ConfigHasStagedChanges then staged = call(T.ConfigHasStagedChanges, snap.configID) and true or false end
-    local commit = (C_ClassTalents and C_ClassTalents.CommitConfig) or T.CommitConfig
-    if staged and commit then call(commit, snap.configID) end
+    -- C_ClassTalents.CommitConfig takes a SAVED loadout, not the active config: the game's own talent window on Forever
+    -- (no loadouts) commits with none. Passing the active config ID learned the point but then made the game say
+    -- "Talent kann nicht erlernt werden" / "Talent cannot be learned" (ERR_TALENT_FAILED_UNKNOWN) (fix 907)
+    local how = "none"
+    if staged then
+        if C_ClassTalents and C_ClassTalents.CommitConfig then
+            call(C_ClassTalents.CommitConfig); how = "ClassTalents()"
+        elseif T.CommitConfig then
+            call(T.CommitConfig, snap.configID); how = "Traits(config)"
+        end
+    end
     TP.Invalidate()
     TP.learnedAt = GetTime and GetTime() or 0
+    TP.lastLearn = { at = TP.learnedAt, key = key, staged = staged, commit = how, errors = {} }
     if C_Timer and C_Timer.After then
         C_Timer.After(TP.QUIET + 0.2, function() local M = OMQ.Alerts; if M and M.Evaluate then pcall(M.Evaluate, M) end end)
     end
@@ -986,15 +997,33 @@ for _, e in ipairs({ "TRAIT_CONFIG_UPDATED", "TRAIT_NODE_CHANGED", "PLAYER_TALEN
     "PLAYER_LEVEL_UP", "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_ENTERING_WORLD" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
-ev:SetScript("OnEvent", function()
+pcall(ev.RegisterEvent, ev, "UI_ERROR_MESSAGE")
+ev:SetScript("OnEvent", function(_, event, _, msg)
+    if event == "UI_ERROR_MESSAGE" then
+        -- what the game said right after a learn from the plan, for /omq talents log (fix 907)
+        local l = TP.lastLearn
+        if l and type(msg) == "string" and not secret(msg) and (GetTime and GetTime() or 0) - l.at < 5 and #l.errors < 5 then
+            l.errors[#l.errors + 1] = msg
+        end
+        return
+    end
     TP.Invalidate()
     if TP.IsOpen() then TP.Render() end
 end)
+-- the last learn from the plan: commit way and the game's error lines right after it (fix 907)
+function TP.LogText()
+    local l = TP.lastLearn
+    if not l then return "Talent Plan: nothing learned from the plan since the last reload" end
+    local ago = math.floor((GetTime and GetTime() or 0) - l.at + 0.5)
+    return "Talent Plan: last learn " .. tostring(l.key) .. " " .. ago .. " s ago, staged " .. tostring(l.staged)
+        .. ", commit " .. tostring(l.commit) .. ", game errors: " .. (#l.errors > 0 and table.concat(l.errors, " / ") or "none")
+end
 
 OMQ:RegisterCommand("talents", function(arg)
     if arg == "probe" then TP.Probe()
+    elseif arg == "log" then OMQ:Print(TP.LogText())
     elseif arg == "next" then
         local ok, why = TP.LearnNext()
         if not ok then OMQ:Print("Talent Plan: " .. tostring(why)) end
     else TP.Toggle() end
-end, "the Talent Plan window; 'probe' checks the talent tree matching, 'next' learns the next planned point (one free point only)")
+end, "the Talent Plan window; 'probe' checks the talent tree matching, 'next' learns the next planned point (one free point only), 'log' shows the last learn")
