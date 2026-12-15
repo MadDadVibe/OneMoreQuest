@@ -270,7 +270,15 @@ local function isBoss(id)
         end
     end
     if id and OMQ.BossNpc then id = OMQ.BossNpc(id) end     -- further creature ids of a boss (decision 594)
-    return id and bossSet[id] or false
+    if not id then return false end
+    if bossSet[id] then return true end
+    -- decision 909: a raid boss whose creature id was learned in the game (decision 890) counts from its corpse too
+    local W = OMQ.DungeonWin
+    local s = W and W.Saved and W.Saved()
+    for _, ids in pairs(type(s) == "table" and type(s.bossIds) == "table" and s.bossIds or {}) do
+        if type(ids) == "table" then for _, n in pairs(ids) do if n == id then return true end end end
+    end
+    return false
 end
 T.IsBoss = isBoss
 
@@ -611,6 +619,32 @@ local function statSync()
     end
 end
 T._StatSync = statSync
+
+-- decision 909: how often I (this character) killed a boss, for the boss hover in the Dungeon Check and the dungeon
+-- window. My own counter (encounter end, corpse, backfill, statistics by id; dungeons and raids alike), else a boss of
+-- that name in my counter (a raid boss whose creature id the data does not know), and the game's boss statistic whose
+-- title holds the boss name when that one is higher (new Forever dungeons and raids: no creature id for the counter).
+function T.BossKills(npc, name)
+    local b = book()
+    if not (b and type(b.kills) == "table" and type(b.kills.npc) == "table") then return nil end
+    local k, n = b.kills.npc, 0
+    if num(npc) then
+        local e = k[OMQ.BossNpc and OMQ.BossNpc(npc) or npc] or k[npc]
+        if type(e) == "table" and num(e.n) then n = e.n end
+    end
+    local low = str(name) and #name >= 4 and name:lower() or nil
+    if low and n == 0 and not num(npc) then
+        for _, e in pairs(k) do
+            if type(e) == "table" and num(e.n) and str(e.nm) and e.nm:lower() == low and e.n > n then n = e.n end
+        end
+    end
+    if low then
+        for _, s in pairs(b.bossStats or {}) do
+            if type(s) == "table" and num(s.n) and str(s.nm) and s.nm:lower():find(low, 1, true) and s.n > n then n = s.n end
+        end
+    end
+    return n
+end
 T._BossStats = bossStats
 
 function T:BossReport()

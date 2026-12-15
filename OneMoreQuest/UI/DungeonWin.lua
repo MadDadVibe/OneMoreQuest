@@ -200,15 +200,22 @@ function U.ShowLoot(b)
     if not fly then buildFly() end
     hoverIcon, leaveAt = b, nil
     local name = (e.npc and W().Name(e.npc)) or e.name or (e.rare and "Rare" or "Boss")
-    fly.title:SetText(name)
     local state = b.omqDead and "|cffff5050dead|r" or (e.rare and "|cff9aa0aarare, alive|r" or "|cff9aa0aaalive|r")
     local list, loading = {}, 0
     if LP() and LP().ItemEntries and #e.items > 0 then
         list, loading = LP().IconEntries(LP().ItemEntries(e.items))
     end
-    -- decision 647: the boss level in front of the state ("Level 21", or the dungeon's range while not known)
+    -- decision 647: the boss level ("Level 21", or the dungeon's range while not known)
     local lvl = W().LevelText and W().LevelText(e)
-    if lvl then state = ((lvl:find("dungeon", 1, true) or lvl:find("raid", 1, true)) and "|cff9aa0aa" or "|cffffd100") .. lvl .. "|r  " .. state end
+    local range = lvl and (lvl:find("dungeon", 1, true) or lvl:find("raid", 1, true))
+    -- decision 909: the title says name, level and how often I killed the boss: "Pyrogard Embassier, Level 60 (7 Kills)";
+    -- a level not known for sure (the dungeon's range) stays grey in front of the state
+    local kills = OMQ.Tally and OMQ.Tally.BossKills and OMQ.Tally.BossKills(e.npc, (e.npc and W().Name(e.npc)) or e.name)
+    local head = name
+    if lvl and not range then head = head .. ", " .. lvl end
+    if kills then head = head .. " (" .. kills .. (kills == 1 and " Kill)" or " Kills)") end
+    fly.title:SetText(head)
+    if range then state = "|cff9aa0aa" .. lvl .. "|r  " .. state end
     local none = e.unknown and "loot not known yet" or "no known loot"
     fly.note:SetText(#e.items == 0 and (state .. "  |cff9aa0aa" .. none .. "|r") or state)
     for i, it in ipairs(list) do
@@ -237,7 +244,8 @@ function U.ShowLoot(b)
     fly:ClearAllPoints()
     fly:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, 1)
     fly:Show()
-    U._loot = { npc = e.npc, name = name, n = #list, loading = loading, level = lvl, note = fly.note:GetText() }
+    U._loot = { npc = e.npc, name = name, n = #list, loading = loading, level = lvl, kills = kills, title = head,
+                note = fly.note:GetText() }
 end
 
 ----------------------------------------------------------------------
