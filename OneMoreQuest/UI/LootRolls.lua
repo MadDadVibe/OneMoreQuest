@@ -7,6 +7,7 @@
 -- Forever), a time bar and OMQ's upgrade arrow; the game's own roll window is hidden while the view is on.
 -- Lines are read with the game's own text templates (LOOT_ROLL_*), so German and English clients both work.
 -- Move mode: drag the item icon (left mouse, Shift + left as asked by MadDadVibe works too).
+-- Decision 913: a new item first pops up as a big icon with a quality border in the screen middle, then glides onto the card.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -26,9 +27,15 @@ L.BUTTONS = {            -- roll type for RollOnLoot, texture, tooltip
     { 0, "Interface\\Buttons\\UI-GroupLoot-Pass-Up", "Pass" },
 }
 -- decision 877: a new card appears in the screen middle at 150 %, waits a moment, then glides to its place while it
--- shrinks to 100 % (plain frames only, the buttons stay clickable on the way, also in a fight)
-L.FLY_SCALE = 1.5
-L.FLY_HOLD = 0.4         -- seconds in the middle
+-- shrinks to 100 %. Decision 913 (v1.61.0, MadDadVibe): only the item icon pops up first, very big, with a border in
+-- the item's quality colour; it stays L.FLY_HOLD seconds in the middle, then glides left and shrinks onto the card's
+-- icon, and only then the finished card appears (plain frames only, nothing secure, also fine in a fight)
+L.POP_SIZE = 128         -- icon size in the middle (the card icon is L.ICON)
+L.POP_BORDER = 5         -- quality border at full size, shrinks with the icon
+L.POP_IN = 0.25          -- seconds of the pop (grows with a small overshoot)
+L.POP_GAP = 24           -- space between icons of several items that drop at once
+L.ICON = 34
+L.FLY_HOLD = 2.0         -- seconds in the middle
 L.FLY_TIME = 1.0         -- seconds of the way to its place
 L.PRIO = { need = 3, greed = 2, de = 2, pass = 0 }
 L.WORD = { need = "Need", greed = "Greed", de = "Disenchant", pass = "Pass" }
@@ -149,8 +156,13 @@ end
 -- State
 ----------------------------------------------------------------------
 local function newEntry(link, rollID, seconds)
+    -- items that drop together (within one second) pop up side by side and fly at the same time
+    local t, slot = now(), 0
+    for _, o in ipairs(entries) do
+        if o.fly and math.abs(t - (o.flyGroup or o.fly)) < 1 then t = o.flyGroup or o.fly; slot = slot + 1 end
+    end
     local e = { link = link, key = L.ItemKey(link), rollID = rollID, t0 = now(), dur = seconds,
-                rolls = {}, order = {}, fly = now() }
+                rolls = {}, order = {}, fly = t, flyGroup = t, flySlot = slot }
     entries[#entries + 1] = e
     return e
 end
@@ -546,7 +558,7 @@ local function makeCard(i)
         c:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
     end
     local b = CreateFrame("Button", nil, c)
-    b:SetSize(34, 34)
+    b:SetSize(L.ICON, L.ICON)
     b:SetPoint("TOPLEFT", c, "TOPLEFT", 5, -5)
     b.tex = b:CreateTexture(nil, "ARTWORK")
     b.tex:SetAllPoints()
@@ -748,7 +760,11 @@ function L.Render()
         L.Place(c)
         y = y + (c.h or 40) + 4
     end
-    for i = #list + 1, #cards do cards[i]:Hide(); cards[i].entry = nil; cards[i].flying = false; cards[i]:SetScale(1) end
+    for i = #list + 1, #cards do
+        local c = cards[i]
+        c:Hide(); c.entry = nil; c.flying = false
+        if type(c.pop) == "table" then c.pop:Hide() end
+    end
     if #list > 0 then holder:Show() else holder:Hide() end
     L.FlyWatch()
 end
@@ -768,33 +784,82 @@ function L.FlyProgress(e, t)
     return ease((dt - L.FLY_HOLD) / L.FLY_TIME)
 end
 
--- the card at its place, or on its way from the screen middle (centre and scale in UIParent units)
+-- size share of the pop in its first moment: grows from half size with a small overshoot (ease out back)
+function L.PopGrow(e, t)
+    local dt = (t or now()) - ((type(e) == "table" and e.fly) or 0)
+    if dt >= L.POP_IN then return 1 end
+    if dt < 0 then dt = 0 end
+    local k, c1 = dt / L.POP_IN - 1, 1.70158
+    return 0.5 + 0.5 * (1 + (c1 + 1) * k * k * k + c1 * k * k)
+end
+
+-- red, green, blue of the item's quality colour (white when unknown)
+function L.QualityRGB(link, quality)
+    local r, g, b = L.QualityColor(link, quality):match("^|c%x%x(%x%x)(%x%x)(%x%x)")
+    if not r then return 1, 1, 1 end
+    return tonumber(r, 16) / 255, tonumber(g, 16) / 255, tonumber(b, 16) / 255
+end
+
+-- the big icon of a card: a square in the quality colour with the item icon inside
+function L.PopFrame(c)
+    if type(c.pop) == "table" then return c.pop end
+    local f = CreateFrame("Frame", nil, UIParent)
+    f:SetFrameStrata("HIGH")
+    if f.EnableMouse then f:EnableMouse(false) end
+    f.edge = f:CreateTexture(nil, "BACKGROUND")
+    f.edge:SetAllPoints()
+    f.tex = f:CreateTexture(nil, "ARTWORK")
+    f.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    f:Hide()
+    c.pop = f
+    return f
+end
+
+-- items of one drop side by side: how many fly in the group of this entry
+local function groupCount(e)
+    local n = 0
+    for _, o in ipairs(entries) do if o.fly and o.flyGroup == e.flyGroup then n = n + 1 end end
+    return math.max(n, 1)
+end
+
+-- the card at its place; while its entry flies only the big icon is seen, first in the screen middle, then on its
+-- way to the card's icon (centre and size in UIParent units)
 function L.Place(c, t)
     local e = c.entry
     local p = L.FlyProgress(e, t)
     c:ClearAllPoints()
-    if not p then
-        c.flying = false
-        c:SetScale(1)
-        c:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0 - (c.y or 0))
-        return
-    end
-    local w, h = L.WIDTH, c.h or 40
+    c:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0 - (c.y or 0))
     local left, top = holder:GetLeft(), holder:GetTop()
     local uw, uh = UIParent:GetWidth(), UIParent:GetHeight()
-    if not (left and top and uw and uh) then
-        c.flying = false; c:SetScale(1); c:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, 0 - (c.y or 0)); return
+    if not p or not (left and top and uw and uh) then
+        if p then e.fly = nil end
+        c.flying = false
+        if type(c.pop) == "table" then c.pop:Hide() end
+        c:Show()
+        return
     end
-    local tx, ty = left + w / 2, top - (c.y or 0) - h / 2
-    local sx, sy = uw / 2, uh / 2
+    local n, slot = groupCount(e), e.flySlot or 0
+    local sx = uw / 2 + (slot - (n - 1) / 2) * (L.POP_SIZE + L.POP_GAP)
+    local sy = uh / 2
+    local tx, ty = left + 5 + L.ICON / 2, top - (c.y or 0) - 5 - L.ICON / 2
     local cx, cy = sx + (tx - sx) * p, sy + (ty - sy) * p
-    local scale = L.FLY_SCALE + (1 - L.FLY_SCALE) * p
+    local size = (L.POP_SIZE + (L.ICON - L.POP_SIZE) * p) * (p == 0 and L.PopGrow(e, t) or 1)
+    local border = math.max(1, L.POP_BORDER * size / L.POP_SIZE)
+    local f = L.PopFrame(c)
+    local r, g, b = L.QualityRGB(e.link, L.RollQuality(e))
+    f.edge:SetColorTexture(r, g, b, 1)
+    f.tex:SetTexture(icon(e))
+    f.tex:ClearAllPoints()
+    f.tex:SetPoint("TOPLEFT", f, "TOPLEFT", border, -border)
+    f.tex:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -border, border)
+    f:ClearAllPoints()
+    f:SetSize(size, size)
+    f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
+    f:Show()
+    c:Hide()
     c.flying = true
-    c:SetScale(scale)
-    if c.SetFrameStrata then c:SetFrameStrata(p < 1 and "HIGH" or "MEDIUM") end
-    -- the offsets of a scaled frame count in its own units: divide by the scale
-    c:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx / scale, cy / scale)
-    c.flyX, c.flyY, c.flyScale = cx, cy, scale
+    c.flyX, c.flyY, c.flySize, c.flyBorder = cx, cy, size, border
+    c.flyRGB = { r, g, b }
 end
 
 -- one step of every flying card; the driver runs only while a card flies
@@ -804,7 +869,7 @@ function L.FlyStep(t)
     for _, c in ipairs(cards) do
         if type(c.entry) == "table" and (c.flying or (c.entry.fly and not c.entry.sample)) then
             L.Place(c, t)
-            if c.flying then any = true elseif c.SetFrameStrata then c:SetFrameStrata("MEDIUM") end
+            if c.flying then any = true end
         end
     end
     return any
