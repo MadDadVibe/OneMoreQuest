@@ -85,11 +85,12 @@ function QA.Looping()
     return loop
 end
 -- every list and quest window of an NPC: Alt starts (or keeps) the loop, Shift stops it
+local log
 local function touchLoop()
-    if paused() or not OMQ:Master("vendor") then loop = nil; return end
+    if paused() or not OMQ:Master("vendor") then if loop and log then log("loop ended (Shift or switched off)") end; loop = nil; return end
     local l = QA.Looping()
     if altDown() then
-        if not l then l = { guid = npcGUID(), failed = {} }; loop = l end
+        if not l then l = { guid = npcGUID(), failed = {} }; loop = l; if log then log("loop started at %s", tostring(l.guid)) end end
     end
     if l then l.last = now() end
 end
@@ -164,27 +165,42 @@ function QA.CanDo(id, title)
     end
     return true
 end
--- in the loop: first what runs on its own anyway, then a blue hand-in, then a blue quest to take
+-- the loop's own log (fix 912): /omq bluelog shows what the lists and quest windows said
+QA.LOG_MAX = 60
+QA.log = {}
+function log(fmt, ...)
+    local ok, line = pcall(string.format, fmt, ...)
+    QA.log[#QA.log + 1] = string.format("%.1f ", now()) .. (ok and line or fmt)
+    while #QA.log > QA.LOG_MAX do table.remove(QA.log, 1) end
+end
+QA._log = log
+local function show(v) if isSecret(v) then return "?" end return tostring(v) end
+-- in the loop: a hand-in first (blue or not), then a blue quest to take, then a normal one. Everything the loop
+-- skips (did not go, items short) is skipped for hand-ins of any kind: the game does not always flag the blue
+-- ones as repeatable (fix 912)
 function QA.ChooseLoop(avail, active, failed)
-    local q, kind = QA.Choose(avail, active)
-    if q then return q, kind end
     failed = failed or {}
     local function skip(q)
         for _, k in ipairs(keys(q.id, q.title)) do if failed[k] then return true end end
         return not QA.CanDo(q.id, q.title)
     end
-    -- the game marks blue hand-ins complete even when the items are short: what OMQ learned decides (fix 910)
     for _, q in ipairs(active) do
-        if q.rep and q.complete and not skip(q) then return q, "turnin" end
+        if q.complete and (q.rep or QA.On("autoTurnIn")) and not skip(q) then return q, "turnin" end
     end
     for _, q in ipairs(avail) do
         if q.rep and not skip(q) then return q, "accept" end
+    end
+    if QA.On("autoAccept") then
+        for _, q in ipairs(avail) do
+            if not q.rep and not skip(q) and not QA.Trivial(q.id, q.trivial) then return q, "accept" end
+        end
     end
 end
 -- the quest window belongs to the loop: a blue quest, or the one the loop just picked from the list
 local function loopWindow()
     local l = QA.Looping()
     if not l or paused() then return nil end
+    -- every window the loop opened from the list belongs to it, flagged blue or not (fix 912)
     if QA.WindowRepeatable() or (l.blueAt and now() - l.blueAt <= QA.LOOP_IDLE) then return l end
 end
 local function windowTitle()
@@ -286,12 +302,17 @@ local function onList(lists)
     local avail, active = lists()
     local l = QA.Looping()
     local q
-    if l then q = QA.ChooseLoop(avail, active, l.failed) else q = QA.Choose(avail, active) end
+    local kind
+    if l then
+        q, kind = QA.ChooseLoop(avail, active, l.failed)
+        if not q then log("list: %d to take, %d in log - nothing left for the loop", #avail, #active) end
+    else q = QA.Choose(avail, active) end
     if q and mayPick() then
         -- a blue pick of the loop: its quest window counts as blue even when the game gives it no id
         if l then
-            l.blueAt = q.rep and now() or nil
+            l.blueAt = now()
             l.pickedId, l.pickedTitle = q.id, q.title
+            log("pick %s %s '%s' rep=%s complete=%s", kind or "?", show(q.id), show(q.title), show(q.rep), show(q.complete))
         end
         q.pick()
     end
@@ -304,6 +325,7 @@ local function onDetail()
     touchLoop()
     if paused() or fromPlayer() then return end
     if loopWindow() then
+        log("detail %s '%s' accept", show(GetQuestID and GetQuestID()), show(windowTitle()))
         if not (QuestGetAutoAccept and QuestGetAutoAccept()) then AcceptQuest() end
         return
     end
@@ -326,7 +348,9 @@ local function onProgress()
         if l.blueAt then pid, ptitle = l.pickedId, l.pickedTitle end
         local need = QA.LearnNeeds(id, title)
         if pid or ptitle then QA.LearnNeeds(pid, ptitle) end
-        if IsQuestCompletable and IsQuestCompletable() then CompleteQuest(); return end
+        local can = IsQuestCompletable and IsQuestCompletable()
+        log("progress %s '%s' (picked %s) completable=%s", show(id), show(title), show(pid), show(can))
+        if can then CompleteQuest(); return end
         -- this blue quest does not go any more: skipped from now on, the next one runs
         for _, k in ipairs(keys(id, title)) do l.failed[k] = true end
         for _, k in ipairs(keys(pid, ptitle)) do l.failed[k] = true end
@@ -455,6 +479,7 @@ local function onComplete()
         local i = n == 1 and 1 or nil
         if n > 1 then i = QA.BestReward(n) or 1 end
         picks = {}
+        log("reward %s '%s' choice=%s", show(GetQuestID and GetQuestID()), show(windowTitle()), show(i))
         local lw = loopWindow()
         lw.blueAt, lw.pickedId, lw.pickedTitle = nil, nil, nil
         GetQuestReward(i)
@@ -486,3 +511,9 @@ ev:SetScript("OnEvent", function(_, event)
     end)
     if not ok then OMQ:Error("quest automation", err) end
 end)
+
+OMQ:RegisterCommand("bluelog", function()
+    if #QA.log == 0 then OMQ:Print("Alt quest loop: nothing logged yet."); return end
+    OMQ:Print("Alt quest loop, last " .. #QA.log .. " steps:")
+    for _, line in ipairs(QA.log) do print("  " .. line) end
+end, "bluelog - what the Alt-click quest loop saw and did")
