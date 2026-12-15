@@ -179,6 +179,12 @@ function R.RidingSkill()
     if spellKnown(33388) then return 75 end
     return nil
 end
+-- right after a loading screen the game may not list the skill lines yet: then the last skill read counts (fix 911)
+function R.KnownRidingSkill()
+    local s = R.RidingSkill()
+    if s then R.lastSkill = s end
+    return s or R.lastSkill
+end
 -- the best buff food in the bags (Well Fed, OMQ.BuyKind "food"): the highest need level I can use, then the bigger stack
 function R.BestBuffFood()
     local Ct = C_Container
@@ -214,21 +220,22 @@ end
 -- the mount to call (MadDadVibe 2026-12-12): the fastest one I can ride - a 100 % mount when I have one and my riding
 -- skill allows it (150), else a 60 % one. Among the fastest a favourite first, then the lowest id. When no mount text
 -- names a speed, the old way: 0 (a random favourite) or the first usable one.
-function R.Mount()
-    local J = C_MountJournal
-    if not (J and J.GetMountIDs and J.GetMountInfoByID) then return nil end
-    local ok, ids = pcall(J.GetMountIDs)
-    if not ok or type(ids) ~= "table" then return nil end
-    local skill = R.RidingSkill()
+-- Fix 911: in a dungeon and right after a loading screen the game calls every mount "not usable" for a moment, so the
+-- ring lost its mount and a short tap did nothing. Then the last mount picked while usable stays, and without one the
+-- same choice is made from all collected mounts of my faction.
+local function pickMount(J, ids, skill, ignoreUsable)
     local first, firstIcon, anyFav
     local best, bestIcon, bestSpeed, bestFav
-    table.sort(ids)
+    local myFaction = UnitFactionGroup and UnitFactionGroup("player")
+    myFaction = (myFaction == "Horde" and 0) or (myFaction == "Alliance" and 1) or nil
     for _, id in ipairs(ids) do
-        local ok2, name, spellID, icon, _, usable, _, fav, _, _, hide, collected = pcall(J.GetMountInfoByID, id)
+        local ok2, name, spellID, icon, _, usable, _, fav, factionOnly, faction, hide, collected = pcall(J.GetMountInfoByID, id)
         if ok2 and collected and not hide then
-            if fav then anyFav = true end
-            if usable and not first then first, firstIcon = id, icon end
-            local sp = usable and R.MountSpeed(spellID)
+            local ok = usable
+            if ignoreUsable then ok = not (factionOnly and myFaction and faction ~= nil and faction ~= myFaction) end
+            if fav and ok then anyFav = true end
+            if ok and not first then first, firstIcon = id, icon end
+            local sp = ok and R.MountSpeed(spellID)
             if sp and skill and skill < 150 and sp > 60 then sp = nil end     -- not ridable with my skill yet
             if sp and (not bestSpeed or sp > bestSpeed or (sp == bestSpeed and fav and not bestFav)) then
                 best, bestIcon, bestSpeed, bestFav = id, icon, sp, fav and true or false
@@ -238,6 +245,26 @@ function R.Mount()
     if best then return best, bestIcon, bestSpeed end
     if anyFav then return 0, R.MOUNT_ICON end
     return first, firstIcon
+end
+function R.Mount()
+    local J = C_MountJournal
+    if not (J and J.GetMountIDs and J.GetMountInfoByID) then return nil end
+    local ok, ids = pcall(J.GetMountIDs)
+    if not ok or type(ids) ~= "table" then return nil end
+    local skill = R.KnownRidingSkill()
+    table.sort(ids)
+    local id, icon, speed = pickMount(J, ids, skill, false)
+    if id then
+        R.lastMount = { id, icon, speed }
+        return id, icon, speed
+    end
+    local last = R.lastMount
+    if last then
+        local have = last[1] == 0 and #ids > 0
+        for _, i in ipairs(ids) do if i == last[1] then have = true; break end end
+        if have then return last[1], last[2], last[3] end
+    end
+    return pickMount(J, ids, skill, true)
 end
 
 -- consumables in the bags (decision 898): elixirs, flasks, scrolls, weapon stones and oils, juju that OMQ knows as buff
@@ -671,7 +698,8 @@ function R.List() return entries end
 ----------------------------------------------------------------------
 local events = CreateFrame("Frame")
 for _, e in ipairs({ "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP", "SPELLS_CHANGED",
-    "COMPANION_LEARNED", "NEW_MOUNT_ADDED", "GET_ITEM_INFO_RECEIVED", "PLAYER_ENTERING_WORLD" }) do
+    "COMPANION_LEARNED", "NEW_MOUNT_ADDED", "GET_ITEM_INFO_RECEIVED", "PLAYER_ENTERING_WORLD",
+    "MOUNT_JOURNAL_USABILITY_CHANGED", "ZONE_CHANGED_NEW_AREA", "SKILL_LINES_CHANGED" }) do
     pcall(events.RegisterEvent, events, e)
 end
 local due = false
@@ -679,7 +707,11 @@ events:SetScript("OnEvent", function(_, event)
     if not ring then return end
     if event == "PLAYER_REGEN_ENABLED" then
         if pending then R.Apply() end
-    elseif not due and C_Timer then
+        return
+    end
+    -- after a loading screen the mount journal and skill lines come late: look once more 3 s later (fix 911)
+    if event == "PLAYER_ENTERING_WORLD" and C_Timer then C_Timer.After(3, function() pcall(R.Apply) end) end
+    if not due and C_Timer then
         due = true
         C_Timer.After(0.5, function() due = false; pcall(R.Apply) end)
     elseif not C_Timer then
