@@ -56,17 +56,21 @@ E.seen = {}             -- key -> { key, name, level, class, faction, at, warned
 ----------------------------------------------------------------------
 -- where the warning is quiet
 ----------------------------------------------------------------------
--- decision 917 (MadDadVibe): quiet also in the neutral goblin towns. Found by the sub zone name (English and
+-- decision 917 (MadDadVibe): quiet also in the neutral goblin towns (fix 918: and the neutral camps). Found by the sub zone name (English and
 -- German client) or, inside a building where the sub zone names the building, by the place on the zone map
 -- (map id, x, y, radius as map fractions)
 E.NEUTRAL_NAMES = { "booty bay", "beutebucht", "gadgetzan", "everlook", "ewige warte", "ratchet", "ratschet",
-    "steamwheedle port", "dampfdruckpier" }
+    "steamwheedle port", "dampfdruckpier", "cenarion hold", "burg cenarius", "marshal's refuge", "marschalls zuflucht",
+    "thorium point", "thoriumspitze" }
 E.NEUTRAL_SPOTS = {
     { 1434, 0.280, 0.760, 0.055 },   -- Booty Bay (Stranglethorn Vale)
     { 1446, 0.515, 0.285, 0.040 },   -- Gadgetzan (Tanaris)
     { 1446, 0.670, 0.230, 0.025 },   -- Steamwheedle Port (Tanaris)
     { 1452, 0.610, 0.380, 0.030 },   -- Everlook (Winterspring)
     { 1413, 0.625, 0.375, 0.025 },   -- Ratchet (The Barrens)
+    { 1451, 0.505, 0.375, 0.035 },   -- Cenarion Hold (Silithus), fix 918
+    { 1449, 0.435, 0.085, 0.030 },   -- Marshal's Refuge (Un'Goro Crater), fix 918
+    { 1427, 0.390, 0.275, 0.025 },   -- Thorium Point (Searing Gorge), fix 918
 }
 function E.NeutralTown()
     for _, f in ipairs({ GetSubZoneText, GetMinimapZoneText }) do
