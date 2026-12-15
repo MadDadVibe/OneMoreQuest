@@ -37,6 +37,7 @@ L.POP_GAP = 24           -- space between icons of several items that drop at on
 L.ICON = 34
 L.FLY_HOLD = 2.0         -- seconds in the middle
 L.FLY_TIME = 1.0         -- seconds of the way to its place
+L.CLICK_HOVER = 0.5      -- fix 916: seconds on the big icon before a click rolls
 L.PRIO = { need = 3, greed = 2, de = 2, pass = 0 }
 L.WORD = { need = "Need", greed = "Greed", de = "Disenchant", pass = "Pass" }
 
@@ -796,6 +797,25 @@ function L.Release(e, t)
     L.FlyWatch()
 end
 
+-- fix 916: a click on the big icon after hovering long enough rolls; false = nothing done
+function L.PopClick(e, button, t)
+    if type(e) ~= "table" or not e.hover then return false end
+    t = t or now()
+    if t - e.hover < L.CLICK_HOVER then return false end
+    local shift = IsShiftKeyDown and IsShiftKeyDown()
+    local rollType
+    if button == "LeftButton" and not shift then rollType = 1
+    elseif button == "RightButton" then rollType = shift and 0 or 2 end
+    if not rollType or not L.Choose(e, rollType) then return false end
+    e.popDone = true                    -- chosen: the icon passing under the mouse does not stop again
+    L.Release(e, t)
+    if e.fly then
+        local dt = t - e.fly
+        if dt < L.FLY_HOLD then e.fly = t - L.FLY_HOLD end
+    end
+    return true
+end
+
 -- size share of the pop in its first moment: grows from half size with a small overshoot (ease out back)
 function L.PopGrow(e, t)
     local dt = (t or now()) - ((type(e) == "table" and e.fly) or 0)
@@ -822,13 +842,16 @@ function L.PopFrame(c)
     if f.EnableMouse then f:EnableMouse(true) end
     f:SetScript("OnEnter", function(self)
         local e = c.entry
-        if type(e) == "table" and e.fly and not e.hover then e.hover = now() end
+        if type(e) == "table" and e.fly and not e.hover and not e.popDone then e.hover = now() end
         if not (GameTooltip and type(e) == "table" and str(e.link)) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(e.link) end
         GameTooltip:Show()
         self.tipShown = true
     end)
+    -- fix 916 (MadDadVibe): after L.CLICK_HOVER s on the icon a click chooses: left = Need, right = Greed,
+    -- Shift + right = Pass; the icon then glides to its card at once
+    f:SetScript("OnMouseUp", function(self, button) L.PopClick(c.entry, button) end)
     f:SetScript("OnLeave", function(self)
         if self.tipShown and GameTooltip then GameTooltip:Hide() end
         self.tipShown = false
