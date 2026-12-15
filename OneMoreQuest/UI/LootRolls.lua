@@ -805,7 +805,25 @@ function L.PopFrame(c)
     if type(c.pop) == "table" then return c.pop end
     local f = CreateFrame("Frame", nil, UIParent)
     f:SetFrameStrata("HIGH")
-    if f.EnableMouse then f:EnableMouse(false) end
+    -- fix 914 (MadDadVibe): hovering the big icon shows the item tooltip; the flight goes on as before (no pause)
+    if f.EnableMouse then f:EnableMouse(true) end
+    f:SetScript("OnEnter", function(self)
+        local e = c.entry
+        if not (GameTooltip and type(e) == "table" and str(e.link)) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(e.link) end
+        GameTooltip:Show()
+        self.tipShown = true
+    end)
+    f:SetScript("OnLeave", function(self)
+        if self.tipShown and GameTooltip then GameTooltip:Hide() end
+        self.tipShown = false
+    end)
+    -- the icon arrives and goes away under the mouse: its tooltip goes with it
+    f:SetScript("OnHide", function(self)
+        if self.tipShown and GameTooltip and (not GameTooltip.GetOwner or GameTooltip:GetOwner() == self) then GameTooltip:Hide() end
+        self.tipShown = false
+    end)
     f.edge = f:CreateTexture(nil, "BACKGROUND")
     f.edge:SetAllPoints()
     f.tex = f:CreateTexture(nil, "ARTWORK")
