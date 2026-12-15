@@ -1,8 +1,8 @@
 -- One More Quest: a healer in a dungeon asks the warlock for a Soulstone (decision 488)
 -- Healer (options role or group role), a warlock of level 18 or more in the group, inside a dungeon:
 -- a card "Ask <Name> for a Soulstone". A left click whispers the warlock and the card stays away
--- for a minute. With the Soulstone on me the card rests; it comes back when the stone is gone, or
--- 30 minutes after I got it, as long as we are still in the dungeon. A right click puts it away as usual.
+-- for a minute. Once I got the Soulstone the card rests for 30 minutes (the warlock's cooldown), also when
+-- the stone was used up in between; then it comes back as long as we are still in the dungeon (fix 919). A right click puts it away as usual.
 -- Auras are read through OMQ.ReadAura; while they are hidden the 30 minute timer decides.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -105,11 +105,13 @@ function S.HasStone()
     return false
 end
 
--- the card rests while the stone is on (or the auras are hidden) and less than 30 minutes old
+-- the card rests for 30 minutes from the moment I got the stone: while it is on (or the auras are hidden),
+-- and also after it was used up, since the warlock's Soulstone has a 30 minute cooldown (fix 919)
 function S.Resting()
     local has = S.HasStone()
-    if has == false then S.gotAt = nil; return false end
-    return S.gotAt ~= nil and now() - S.gotAt < S.KEEP
+    if S.gotAt and now() - S.gotAt < S.KEEP then return true end
+    if has == false then S.gotAt = nil end
+    return false
 end
 
 S.TEXT = "Could you put a Soulstone on me, please? :)"
