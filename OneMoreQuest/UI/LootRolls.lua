@@ -777,11 +777,23 @@ local function ease(p) return 1 - (1 - p) * (1 - p) * (1 - p) end   -- fast star
 -- the share of the way done (0 = middle, 1 = at its place), nil = not flying (any more)
 function L.FlyProgress(e, t)
     if type(e) ~= "table" or not e.fly or e.sample or moveMode then return nil end
-    local dt = (t or now()) - e.fly
+    local dt = (e.hover or t or now()) - e.fly       -- fix 915: the mouse on the big icon holds it where it is
     if dt < 0 then dt = 0 end
     if dt >= L.FLY_HOLD + L.FLY_TIME then e.fly = nil; return nil end
     if dt <= L.FLY_HOLD then return 0 end
     return ease((dt - L.FLY_HOLD) / L.FLY_TIME)
+end
+
+-- fix 915: the mouse left the big icon: in the middle the flight starts now, on the way it goes on from there
+function L.Release(e, t)
+    if type(e) ~= "table" or not e.hover then return end
+    t = t or now()
+    if e.fly then
+        local held = e.hover - e.fly
+        if held < L.FLY_HOLD then e.fly = t - L.FLY_HOLD else e.fly = e.fly + (t - e.hover) end
+    end
+    e.hover = nil
+    L.FlyWatch()
 end
 
 -- size share of the pop in its first moment: grows from half size with a small overshoot (ease out back)
@@ -805,10 +817,12 @@ function L.PopFrame(c)
     if type(c.pop) == "table" then return c.pop end
     local f = CreateFrame("Frame", nil, UIParent)
     f:SetFrameStrata("HIGH")
-    -- fix 914 (MadDadVibe): hovering the big icon shows the item tooltip; the flight goes on as before (no pause)
+    -- fix 914 (MadDadVibe): hovering the big icon shows the item tooltip. Fix 915: while the mouse is on it the icon
+    -- stays where it is; when the mouse leaves it glides off at once (in the middle: no rest of the 2 s wait)
     if f.EnableMouse then f:EnableMouse(true) end
     f:SetScript("OnEnter", function(self)
         local e = c.entry
+        if type(e) == "table" and e.fly and not e.hover then e.hover = now() end
         if not (GameTooltip and type(e) == "table" and str(e.link)) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         if GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(e.link) end
@@ -818,9 +832,11 @@ function L.PopFrame(c)
     f:SetScript("OnLeave", function(self)
         if self.tipShown and GameTooltip then GameTooltip:Hide() end
         self.tipShown = false
+        L.Release(c.entry)
     end)
     -- the icon arrives and goes away under the mouse: its tooltip goes with it
     f:SetScript("OnHide", function(self)
+        L.Release(c.entry)
         if self.tipShown and GameTooltip and (not GameTooltip.GetOwner or GameTooltip:GetOwner() == self) then GameTooltip:Hide() end
         self.tipShown = false
     end)
