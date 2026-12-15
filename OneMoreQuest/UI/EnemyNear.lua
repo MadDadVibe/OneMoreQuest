@@ -56,6 +56,44 @@ E.seen = {}             -- key -> { key, name, level, class, faction, at, warned
 ----------------------------------------------------------------------
 -- where the warning is quiet
 ----------------------------------------------------------------------
+-- decision 917 (MadDadVibe): quiet also in the neutral goblin towns. Found by the sub zone name (English and
+-- German client) or, inside a building where the sub zone names the building, by the place on the zone map
+-- (map id, x, y, radius as map fractions)
+E.NEUTRAL_NAMES = { "booty bay", "beutebucht", "gadgetzan", "everlook", "ewige warte", "ratchet", "ratschet",
+    "steamwheedle port", "dampfdruckpier" }
+E.NEUTRAL_SPOTS = {
+    { 1434, 0.280, 0.760, 0.055 },   -- Booty Bay (Stranglethorn Vale)
+    { 1446, 0.515, 0.285, 0.040 },   -- Gadgetzan (Tanaris)
+    { 1446, 0.670, 0.230, 0.025 },   -- Steamwheedle Port (Tanaris)
+    { 1452, 0.610, 0.380, 0.030 },   -- Everlook (Winterspring)
+    { 1413, 0.625, 0.375, 0.025 },   -- Ratchet (The Barrens)
+}
+function E.NeutralTown()
+    for _, f in ipairs({ GetSubZoneText, GetMinimapZoneText }) do
+        local t = plain(f)
+        if type(t) == "string" and t ~= "" then
+            t = t:lower()
+            for _, n in ipairs(E.NEUTRAL_NAMES) do
+                if t:find(n, 1, true) then return true end
+            end
+        end
+    end
+    local M = C_Map
+    local map = M and M.GetBestMapForUnit and plain(M.GetBestMapForUnit, "player")
+    if type(map) ~= "number" or not M.GetPlayerMapPosition then return false end
+    local pos
+    for _, s in ipairs(E.NEUTRAL_SPOTS) do
+        if s[1] == map then
+            pos = pos or plain(M.GetPlayerMapPosition, map, "player")
+            if not pos or not pos.GetXY then return false end
+            local x, y = plain(pos.GetXY, pos)
+            if type(x) ~= "number" or type(y) ~= "number" then return false end
+            if (x - s[2]) ^ 2 + (y - s[3]) ^ 2 <= s[4] * s[4] then return true end
+        end
+    end
+    return false
+end
+
 function E.Quiet()
     if IsInInstance then
         local inside, kind = plain(IsInInstance)
@@ -64,6 +102,7 @@ function E.Quiet()
     if OMQ.InMajorCity and OMQ:InMajorCity() then return true end
     local pvp = plain(GetZonePVPInfo)
     if pvp == "sanctuary" then return true end
+    if E.NeutralTown() then return true end
     return false
 end
 
