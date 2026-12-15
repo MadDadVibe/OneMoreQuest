@@ -94,15 +94,19 @@ local function touchLoop()
     if l then l.last = now() end
 end
 function QA._StopLoop() loop = nil end
--- a quest is known by its id, else by its title (old lists without ids)
-local function key(id, title)
-    if id and not isSecret(id) and id ~= 0 then return id end
-    if title and not isSecret(title) and title ~= "" then return "t:" .. title end
+-- a quest is known by its id and by its title: the list and the quest window do not always give both (fix 910)
+local function keys(id, title)
+    local out = {}
+    if id and not isSecret(id) and id ~= 0 then out[#out + 1] = id end
+    if title and not isSecret(title) and title ~= "" then out[#out + 1] = "t:" .. title end
+    return out
 end
 local function itemCount(id)
     local f = (C_Item and C_Item.GetItemCount) or GetItemCount
+    if not f then return nil end
     local ok, n = pcall(f, id)
-    return ok and tonumber(n) or 0
+    if not ok or isSecret(n) then return nil end
+    return tonumber(n)
 end
 -- what a blue quest asks for, learned in its progress window: { {itemID, count}, ..., money = copper }
 local function needsStore()
@@ -111,8 +115,9 @@ local function needsStore()
     db.repeatNeeds = db.repeatNeeds or {}
     return db.repeatNeeds
 end
-function QA.LearnNeeds(id)
-    if not id or isSecret(id) or id == 0 then return end
+function QA.LearnNeeds(id, title)
+    local ks = keys(id, title)
+    if #ks == 0 then return end
     local need = {}
     for i = 1, (GetNumQuestItems and GetNumQuestItems() or 0) do
         local link = GetQuestItemLink and GetQuestItemLink("required", i)
@@ -122,14 +127,41 @@ function QA.LearnNeeds(id)
     end
     local money = GetQuestMoneyToGet and GetQuestMoneyToGet()
     if tonumber(money) and tonumber(money) > 0 then need.money = tonumber(money) end
-    needsStore()[id] = need
+    local st = needsStore()
+    for _, k in ipairs(ks) do st[k] = need end
+    return need
 end
--- can the blue quest be done once more? unknown quests are tried
-function QA.CanDo(id)
-    local need = id and needsStore()[id]
-    if not need then return true end
-    for _, n in ipairs(need) do if itemCount(n[1]) < n[2] then return false end end
+local function enough(need)
+    for _, n in ipairs(need) do
+        local have = itemCount(n[1])
+        if have and have < n[2] then return false end
+    end
     if need.money and GetMoney and (GetMoney() or 0) < need.money then return false end
+    return true
+end
+-- a blue quest that did not go stays skipped for BLOCK_TIME seconds, also in the next Alt loop, unless what it
+-- asks for is in the bags again (fix 910)
+QA.BLOCK_TIME = 300
+local blocked = {}
+function QA.Block(id, title, need)
+    for _, k in ipairs(keys(id, title)) do blocked[k] = { t = now(), need = need } end
+end
+local function isBlocked(k)
+    local b = blocked[k]
+    if not b then return false end
+    if now() - b.t > QA.BLOCK_TIME then blocked[k] = nil; return false end
+    if b.need and #b.need > 0 and enough(b.need) then blocked[k] = nil; return false end
+    return true
+end
+function QA._ResetBlocked() blocked = {} end
+-- can the blue quest be done once more? unknown quests are tried
+function QA.CanDo(id, title)
+    local st = needsStore()
+    for _, k in ipairs(keys(id, title)) do
+        if isBlocked(k) then return false end
+        local need = st[k]
+        if need then return enough(need) end
+    end
     return true
 end
 -- in the loop: first what runs on its own anyway, then a blue hand-in, then a blue quest to take
@@ -137,13 +169,16 @@ function QA.ChooseLoop(avail, active, failed)
     local q, kind = QA.Choose(avail, active)
     if q then return q, kind end
     failed = failed or {}
+    local function skip(q)
+        for _, k in ipairs(keys(q.id, q.title)) do if failed[k] then return true end end
+        return not QA.CanDo(q.id, q.title)
+    end
+    -- the game marks blue hand-ins complete even when the items are short: what OMQ learned decides (fix 910)
     for _, q in ipairs(active) do
-        local k = key(q.id, q.title)
-        if q.rep and q.complete and not (k and failed[k]) then return q, "turnin" end
+        if q.rep and q.complete and not skip(q) then return q, "turnin" end
     end
     for _, q in ipairs(avail) do
-        local k = key(q.id, q.title)
-        if q.rep and not (k and failed[k]) and QA.CanDo(q.id) then return q, "accept" end
+        if q.rep and not skip(q) then return q, "accept" end
     end
 end
 -- the quest window belongs to the loop: a blue quest, or the one the loop just picked from the list
@@ -152,9 +187,10 @@ local function loopWindow()
     if not l or paused() then return nil end
     if QA.WindowRepeatable() or (l.blueAt and now() - l.blueAt <= QA.LOOP_IDLE) then return l end
 end
-local function windowKey()
-    local id = GetQuestID and GetQuestID()
-    return key(id, GetTitleText and GetTitleText())
+local function windowTitle()
+    local t = GetTitleText and GetTitleText()
+    if isSecret(t) then return nil end
+    return t
 end
 
 -- grey for me? the game says it (isTrivial); else the quest level from the data against the green range
@@ -253,7 +289,10 @@ local function onList(lists)
     if l then q = QA.ChooseLoop(avail, active, l.failed) else q = QA.Choose(avail, active) end
     if q and mayPick() then
         -- a blue pick of the loop: its quest window counts as blue even when the game gives it no id
-        if l then l.blueAt = q.rep and now() or nil end
+        if l then
+            l.blueAt = q.rep and now() or nil
+            l.pickedId, l.pickedTitle = q.id, q.title
+        end
         q.pick()
     end
 end
@@ -280,13 +319,22 @@ local function onProgress()
     local l = loopWindow()
     if l then
         local id = GetQuestID and GetQuestID()
-        QA.LearnNeeds(id)
+        if isSecret(id) then id = nil end
+        local title = windowTitle()
+        -- the picked list entry knows the id and title the list gave: both are marked (fix 910)
+        local pid, ptitle
+        if l.blueAt then pid, ptitle = l.pickedId, l.pickedTitle end
+        local need = QA.LearnNeeds(id, title)
+        if pid or ptitle then QA.LearnNeeds(pid, ptitle) end
         if IsQuestCompletable and IsQuestCompletable() then CompleteQuest(); return end
         -- this blue quest does not go any more: skipped from now on, the next one runs
-        local k = windowKey()
-        if k then l.failed[k] = true end
-        l.blueAt = nil
+        for _, k in ipairs(keys(id, title)) do l.failed[k] = true end
+        for _, k in ipairs(keys(pid, ptitle)) do l.failed[k] = true end
+        QA.Block(id, title, need); QA.Block(pid, ptitle, need)
+        l.blueAt, l.pickedId, l.pickedTitle = nil, nil, nil
         if CloseQuest then CloseQuest() end
+        -- the game does not open the NPC's list again by itself: one more click on him goes on with the next
+        OMQ:Print((title or "This quest") .. " cannot be handed in any more - click the NPC again for the next one.")
         return
     end
     if paused() or not QA.On("autoTurnIn") or QA.WindowRepeatable() then return end
@@ -407,7 +455,8 @@ local function onComplete()
         local i = n == 1 and 1 or nil
         if n > 1 then i = QA.BestReward(n) or 1 end
         picks = {}
-        loopWindow().blueAt = nil
+        local lw = loopWindow()
+        lw.blueAt, lw.pickedId, lw.pickedTitle = nil, nil, nil
         GetQuestReward(i)
         return
     end
