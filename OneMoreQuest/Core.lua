@@ -5,7 +5,7 @@ OMQ = OMQ or {}
 _G.OneMoreQuest = OMQ
 
 OMQ.name = "One More Quest"
-OMQ.version = "1.64.0"
+OMQ.version = "1.65.0"
 
 -- the last bag to look into for what I carry: the reagent bag too, if the client has one (decision 272)
 function OMQ.LastBag()
@@ -46,6 +46,7 @@ local DEFAULTS = {
     guide = { bar = true, receive = true, share = true, sharePlaces = true, mapMarkers = true, markerIcon = 1, questGivers = false, rareMap = false },
     quests = { ignored = {}, titles = {} },
     mainIcon = {},                   -- the main icon of each icon bar, set by Shift + left click (check, run, guide)
+    barOff = {},                     -- icons switched off in the Bars options tab: barOff[bar][id] = true (decision 922)
 }
 
 local function copyDefaults(src, dst)
@@ -111,6 +112,29 @@ function OMQ:MainIconTip(tt, bar, id, current)
     else
         tt:AddLine("Shift-click: make this the main icon", 0.55, 0.75, 1)
     end
+end
+
+-- icons of the check, run and guidance bars switched off in the Bars options tab (decision 922): every icon is on
+-- unless OMQDB.barOff[bar][id] is set. bar = "check", "run" or "guide"; dungeons are "d:<key>" in the run bar,
+-- all profession trainers together "prof" in the guidance bar.
+function OMQ:BarIconOn(bar, id)
+    local o = self.db and self.db.barOff and self.db.barOff[bar]
+    return not (o and o[id])
+end
+
+function OMQ:SetBarIcon(bar, id, on)
+    if not self.db then return end
+    self.db.barOff = self.db.barOff or {}
+    self.db.barOff[bar] = self.db.barOff[bar] or {}
+    self.db.barOff[bar][id] = (not on) and true or nil
+    self:Fire("BAR_ICONS_CHANGED", bar)
+end
+
+-- the Progress Check leaves the check bar at level 60 unless that is switched off (decision 922)
+function OMQ:ProgressHidden(level)
+    level = tonumber(level) or (UnitLevel and tonumber((UnitLevel("player")))) or 1
+    local o = self.db and self.db.options
+    return level >= 60 and not (o and o.progressHide60 == false)
 end
 
 ----------------------------------------------------------------------

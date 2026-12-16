@@ -68,6 +68,7 @@ FE.SECTIONS = {
         "The bag key (B) opens the reagent bag together with your bags, like Shift-B (/omq qol bags)",
         "Pet basics: hunters call, revive and feed their pet, warlocks summon one of their last three demons",
         "Unspent talent points, opens the talent tree",
+        "Bars options tab: switch every icon of the check bar, the run bar (each run, each dungeon and raid - still only in its level range) and the guidance bar on or off; the Progress Check leaves the check bar at level 60 (can be switched off)",
         "Talent Plan (check bar): plan your points ahead, starting from a recommended levelling build for your spec; save your own builds and pick them from a list, one plan per talent group (dual spec); once activated, with one free point the talent card learns the next planned point with one click (never several at once)",
         "Low ammo",
         "Use your elixirs, scrolls, buff food, stones and oils - never, always or in dungeons; a stone or oil goes on the weapon you click",

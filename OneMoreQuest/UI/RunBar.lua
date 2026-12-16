@@ -42,12 +42,14 @@ local pendingLevel
 local mainId = "run"                  -- the icon shown when collapsed and no run is going on (Shift + left click)
 local function currentItems()
     local list = {}
-    for _, it in ipairs(ITEMS) do if not it.show or it.show() then list[#list + 1] = it end end
+    for _, it in ipairs(ITEMS) do
+        if (not it.show or it.show()) and OMQ:BarIconOn("run", it.id) then list[#list + 1] = it end   -- decision 922
+    end
     local level = math.max(UnitLevel and UnitLevel("player") or 1, pendingLevel or 0)   -- UnitLevel can lag behind PLAYER_LEVEL_UP
     if OMQ.DungeonsForLevel and (not OMQ.Unlock or OMQ.Unlock:Has("dungeon")) then   -- the dungeon checks from level 13
         for _, d in ipairs(OMQ:DungeonsForLevel(level)) do
-            list[#list + 1] = { id = "d:" .. d.key, label = d.name, dungeon = d.key, text = d.abbr,
-                tip = "Click: Group Check with the dungeon quests, the entrance and who is how far from it (level " .. d.min .. "-" .. d.max .. ")" }
+            if OMQ:BarIconOn("run", "d:" .. d.key) then list[#list + 1] = { id = "d:" .. d.key, label = d.name, dungeon = d.key, text = d.abbr,
+                tip = "Click: Group Check with the dungeon quests, the entrance and who is how far from it (level " .. d.min .. "-" .. d.max .. ")" } end
         end
     end
     local _, main = OMQ:MainIconFirst("run", list)       -- the main icon stands first (Shift + left click)
@@ -76,6 +78,8 @@ local makeButton
 local function layout()
     if not frame then return end
     items = currentItems()
+    RB.empty = #items == 0                       -- every icon switched off: no bar (decision 922)
+    if RB.empty then frame:Hide(); shownSig = nil; return end
     local active, color = RB.ActiveRun()
     local first = 1                      -- collapsed: the active run's icon (when it is on the bar), else the main icon
     if active then
@@ -90,11 +94,14 @@ local function layout()
     local screenW = (UIParent and UIParent.GetWidth and UIParent:GetWidth()) or 1920
     flipped = left and (left + width > screenW) and true or false
     local up = 6 + ((OMQ.CheckBar and OMQ.CheckBar.HEIGHT) or (SIZE + PAD * 2)) + 3   -- above the check bar, 3 px gap
+    local CBar = OMQ.CheckBar
+    local noCheck = CBar and CBar.IsEmpty and CBar:IsEmpty()
+    if noCheck then up = 6 end                   -- the check bar has no icon left: the run bar takes its place (922)
     frame:ClearAllPoints()
     if anchorBtn then
         if flipped then frame:SetPoint("BOTTOMRIGHT", anchorBtn, "TOPRIGHT", 4, up)
         else frame:SetPoint("BOTTOMLEFT", anchorBtn, "TOPLEFT", -4, up) end
-    elseif _G.OneMoreQuestCheckBar then
+    elseif _G.OneMoreQuestCheckBar and not noCheck then
         frame:SetPoint("BOTTOMLEFT", _G.OneMoreQuestCheckBar, "TOPLEFT", 0, 3)
     elseif guide then
         frame:SetPoint("BOTTOMLEFT", guide, "TOPLEFT", 0, 2)
@@ -258,7 +265,12 @@ function RB:Count()
     return n
 end
 function RB:Items() return items end
-function RB:Refresh() layout() end
+function RB:Refresh()                   -- shown again when an icon came back on (decision 922)
+    local g = OMQ.GuideBar and OMQ.GuideBar.Frame and OMQ.GuideBar:Frame()
+    if g and frame then RB:Follow(g) else layout() end
+end
+function RB:IsEmpty() return RB.empty and true or false end
+RB.ITEMS = ITEMS                        -- the Bars options tab lists them (decision 922)
 function RB:Button(id) return buttons[id] end
 function RB:First() return RB._first end
 function RB:Main() return mainId end
@@ -272,6 +284,7 @@ lvl:SetScript("OnEvent", function(_, e, newLevel)
 end)
 
 OMQ:On("UNLOCK", function() if frame then layout() end end)
+OMQ:On("BAR_ICONS_CHANGED", function() if frame then RB:Refresh() end end)
 
 OMQ:On("READY", function()
     build()

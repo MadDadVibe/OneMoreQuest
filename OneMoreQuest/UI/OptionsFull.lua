@@ -26,34 +26,37 @@ end
 local function changed() OMQ:Fire("SETTINGS_CHANGED", "full"); F:Refresh() end
 
 -- width an option may use: the column, less the indent
-local function widthOf(item) return COL_W - (item.indent and 22 or 0) end
+local function widthOf(item) return (item.width or COL_W) - (item.indent and (item.small and 14 or 22) or 0) end
 
 -- lines a check label needs in its column (decision 318): long labels wrap instead of running into the
 -- next column; estimated from the length, about 5.8 pixels per character of the game font
-local CHAR_W = 5.8
+local CHAR_W, SMALL_W, SMALL_H = 5.8, 5.0, 18          -- small: the compact rows of the Bars tab (decision 922)
 local function checkLines(item)
     local text = type(item.label) == "function" and item.label() or tostring(item.label or "")
-    local room = widthOf(item) - 26
-    return math.max(1, math.ceil(#text * CHAR_W / room))
+    local room = widthOf(item) - (item.small and 20 or 26)
+    return math.max(1, math.ceil(#text * (item.small and SMALL_W or CHAR_W) / room))
 end
 
 local function makeCheck(parent, item)
     local row = CreateFrame("Button", nil, parent)
     local lines = item.master and 1 or checkLines(item)
-    row:SetSize(widthOf(item), ROW_H + (lines - 1) * 14)
+    local small = item.small
+    row:SetSize(widthOf(item), small and (SMALL_H + (lines - 1) * 12) or (ROW_H + (lines - 1) * 14))
     row.box = row:CreateTexture(nil, "ARTWORK")
-    row.box:SetSize(item.master and 18 or 16, item.master and 18 or 16)
+    local bs = item.master and 18 or (small and 12 or 16)
+    row.box:SetSize(bs, bs)
     row.box:SetPoint("LEFT", 0, 0)
     if item.master then row.box:SetColorTexture(0.63, 0.50, 0.21, 1)       -- master switch: gold edge (decision 192)
     else row.box:SetColorTexture(0.30, 0.33, 0.40, 1) end
     row.fill = row:CreateTexture(nil, "OVERLAY")
-    row.fill:SetSize(item.master and 12 or 10, item.master and 12 or 10)
+    local fs = item.master and 12 or (small and 8 or 10)
+    row.fill:SetSize(fs, fs)
     row.fill:SetPoint("CENTER", row.box, "CENTER")
-    row.label = row:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    row.label:SetPoint("LEFT", row.box, "RIGHT", 8, 0)
+    row.label = row:CreateFontString(nil, "OVERLAY", small and "GameFontHighlightSmall" or "GameFontHighlight")
+    row.label:SetPoint("LEFT", row.box, "RIGHT", small and 6 or 8, 0)
     row.label:SetText(item.label)
     if not item.master then
-        row.label:SetWidth(widthOf(item) - 26)
+        row.label:SetWidth(widthOf(item) - (small and 20 or 26))
         row.label:SetJustifyH("LEFT")
         if row.label.SetWordWrap then row.label:SetWordWrap(true) end
     end
@@ -327,6 +330,10 @@ local STRIP = { 0.04, 0.045, 0.06 }
 local DIM_GOLD = { 0.45, 0.36, 0.16 }
 
 local function itemHeight(item)
+    if item.type == "head" then return 22 end                   -- decision 922: Bars tab headings, note, All on/off
+    if item.type == "note" then return 16 end
+    if item.type == "pair" then return 26 end
+    if item.type == "check" and item.small then return SMALL_H + (checkLines(item) - 1) * 12 end
     if item.type == "button" then return 36 end
     if item.type == "edit" then return 56 end
     if item.type == "choice" then return TILE_H + 30 end
@@ -353,6 +360,50 @@ local function splitColumns(items)
     end
     if #items < 4 then cut = #items end                 -- a short tab stays in one column
     return cut
+end
+
+-- decision 922: a heading, a grey note and a pair of small buttons (All on / All off) for the Bars tab
+local function makeHead(parent, item)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(widthOf(item), 22)
+    f.label = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    f.label:SetPoint("BOTTOMLEFT", 0, 4)
+    f.label:SetText(item.label)
+    f.label:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    f.line = f:CreateTexture(nil, "ARTWORK")
+    f.line:SetPoint("BOTTOMLEFT", 0, 1); f.line:SetPoint("BOTTOMRIGHT", -6, 1); f.line:SetHeight(1)
+    f.line:SetColorTexture(DIM_GOLD[1], DIM_GOLD[2], DIM_GOLD[3], 1)
+    f.item = item
+    return f
+end
+
+local function makeNote(parent, item)
+    local f = CreateFrame("Frame", nil, parent)
+    f:SetSize(widthOf(item), 16)
+    f.label = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.label:SetPoint("LEFT", 0, 0)
+    f.label:SetText(item.label)
+    f.label:SetTextColor(GREY[1], GREY[2], GREY[3])
+    f.item = item
+    return f
+end
+
+local function makePair(parent, item)
+    local f = CreateFrame("Frame", nil, parent)
+    local w = widthOf(item)
+    f:SetSize(w, 26)
+    local bw = math.floor((math.min(w, 170) - 6) / 2)
+    f.buttons = {}
+    for i, text in ipairs(item.labels) do
+        local b = flat(f, bw, 20)
+        b.label:SetFontObject("GameFontHighlightSmall")
+        b.label:SetText(text)
+        b:SetPoint("TOPLEFT", (i - 1) * (bw + 6), -1)
+        b:SetScript("OnClick", function() item.click(i); changed() end)
+        f.buttons[i] = b
+    end
+    f.item = item
+    return f
 end
 
 local function makeTab(parent, index, sec, w)
@@ -434,7 +485,7 @@ local function build()
     local room = width - 2 - CLOSE_W
     local weight, total = {}, 0
     for i, sec in ipairs(sections) do
-        weight[i] = #sec.title + (sec.master and 2 or 0) + 4
+        weight[i] = #sec.title + (sec.master and 2 or 0) + 7          -- +7: ten tabs since decision 922, none under 50 px
         total = total + weight[i]
     end
     local tabs = {}
@@ -480,6 +531,32 @@ local function build()
             widgets[#widgets + 1] = { tab = ti, SetShown = function(_, v) if v then line:Show() else line:Hide() end end }
             y = y - ROW_H - 16
         end
+        if sec.grid then                 -- decision 922: fixed columns of their own width (item.col), compact rows
+            local xs, gx = {}, PAD
+            local ys, firstCheck = {}, {}
+            local ggap = math.floor((width - PAD * 2 - (function() local t = 0; for _, cw in ipairs(sec.grid) do t = t + cw end; return t end)()) / math.max(1, #sec.grid - 1))
+            for c, cw in ipairs(sec.grid) do xs[c] = gx; gx = gx + cw + ggap; ys[c] = y end
+            for _, item in ipairs(sec.items) do
+                local c = sec.grid[item.col or 1] and (item.col or 1) or 1
+                local align = sec.gridAlign and sec.gridAlign[c]
+                if align and ys[c] == y and item.type == "check" and firstCheck[align] then ys[c] = firstCheck[align] end
+                item.width = sec.grid[c]
+                local w
+                if item.type == "head" then w = makeHead(frame, item)
+                elseif item.type == "note" then w = makeNote(frame, item)
+                elseif item.type == "pair" then w = makePair(frame, item)
+                elseif item.type == "check" then w = makeCheck(frame, item)
+                else w = makeButton(frame, item) end
+                if item.type == "check" and not firstCheck[c] then firstCheck[c] = ys[c] end
+                w:SetPoint("TOPLEFT", xs[c] + (item.indent and 14 or 0), ys[c])
+                w.tab = ti
+                widgets[#widgets + 1] = w
+                ys[c] = ys[c] - itemHeight(item)
+            end
+            local low = y
+            for _, v in pairs(ys) do low = math.min(low, v) end
+            tallest = math.max(tallest, top - low)
+        else
         local cut = splitColumns(sec.items)
         local ys = { y, y }
         for i, item in ipairs(sec.items) do
@@ -499,6 +576,7 @@ local function build()
             ys[col] = ys[col] - itemHeight(item)
         end
         tallest = math.max(tallest, top - math.min(ys[1], ys[2]))
+        end
     end
 
     -- footer: the name on the left, the list of everything the addon does on the right (decision 247)

@@ -196,11 +196,15 @@ end
 
 function B:Rebuild()
     if not frame then return end
-    local items = { MEET, GROUP }
-    for _, k in ipairs(OMQ.Guide.kinds) do items[#items + 1] = k end
+    -- the meeting point always stays (the other bars hang on it); the rest can be switched off in the Bars
+    -- options tab (decision 922), all profession trainers with one switch ("prof")
+    local items = { MEET }
+    if OMQ:BarIconOn("guide", GROUP.id) then items[#items + 1] = GROUP end
+    for _, k in ipairs(OMQ.Guide.kinds) do if OMQ:BarIconOn("guide", k.id) then items[#items + 1] = k end end
     local profs = professionItems()
     local sig = {}
-    for _, k in ipairs(profs) do items[#items + 1] = k; sig[#sig + 1] = k.id end
+    local profOn = OMQ:BarIconOn("guide", "prof")
+    for _, k in ipairs(profs) do if profOn then items[#items + 1] = k end; sig[#sig + 1] = k.id end
     profSignature = table.concat(sig, ",")
     OMQ:MainIconFirst("guide", items)        -- the main icon (Shift + left click) stands first and stays shown
     for i, k in ipairs(items) do
@@ -274,6 +278,8 @@ do
     end)
 end
 OMQ:On("GUIDE_CHANGED", function() B:Refresh() end)
+OMQ:On("BAR_ICONS_CHANGED", function(bar) if bar == "guide" and frame then B:Rebuild() end end)
+B.MEET, B.GROUP = MEET, GROUP           -- the Bars options tab lists them (decision 922)
 OMQ:On("MOVE_MODE", function(on) moveMode = on and true or false; B:Refresh() end)
 
 OMQ:RegisterCommand("bar", function(arg)

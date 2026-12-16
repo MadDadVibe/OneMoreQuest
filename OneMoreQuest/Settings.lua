@@ -347,6 +347,82 @@ function S:SnoozeLabel(idle)
 end
 
 
+-- the Bars tab (decision 922): one switch per icon of the check bar, the run bar (runs + every dungeon and raid)
+-- and the guidance bar, in a compact grid; every icon is on by default. Columns: 1 check bar, 2 runs + guidance,
+-- 3 and 4 the dungeons and raids (short name and level range as on their icons, full name in the tooltip).
+S.BAR_GRID = { 182, 182, 112, 112 }
+local function barSwitch(bar, id, label, col, tip)
+    return { type = "check", small = true, col = col, label = label, tip = tip, bar = bar, barId = id,
+             get = function() return OMQ:BarIconOn(bar, id) end,
+             set = function(v) OMQ:SetBarIcon(bar, id, v) end }
+end
+local function barAll(bar, ids, col)
+    return { type = "pair", col = col, bar = bar,
+             labels = { "All on", "All off" },
+             click = function(i) for _, id in ipairs(ids()) do OMQ:SetBarIcon(bar, id, i == 1) end end }
+end
+local function barItems()
+    local out = {}
+    local CB, RB, GB = OMQ.CheckBar, OMQ.RunBar, OMQ.GuideBar
+    -- column 1: the check bar
+    local checks = (CB and CB.ITEMS) or {}
+    out[#out + 1] = { type = "head", col = 1, label = "Check bar" }
+    out[#out + 1] = barAll("check", function()
+        local ids = {}
+        for _, it in ipairs(checks) do ids[#ids + 1] = it.id end
+        return ids
+    end, 1)
+    for _, it in ipairs(checks) do
+        out[#out + 1] = barSwitch("check", it.id, it.label, 1, "Shows the " .. it.label .. " icon in the check bar. Icons that open with a level stay hidden until then.")
+        if it.id == "progress" then
+            out[#out + 1] = { type = "check", small = true, indent = true, col = 1, label = "Hide at level 60",
+                tip = "At level 60 the Progress Check leaves the check bar. Switch off to keep it there.",
+                get = function() return OMQ.db.options.progressHide60 ~= false end,
+                set = function(v)
+                    OMQ.db.options.progressHide60 = v and true or false
+                    OMQ:Fire("BAR_ICONS_CHANGED", "check")
+                end }
+        end
+    end
+    -- column 2: the runs, then the guidance bar
+    local runs = (RB and RB.ITEMS) or {}
+    out[#out + 1] = { type = "head", col = 2, label = "Run bar" }
+    out[#out + 1] = barAll("run", function()
+        local ids = {}
+        for _, it in ipairs(runs) do ids[#ids + 1] = it.id end
+        for _, d in ipairs(OMQ.Dungeons or {}) do ids[#ids + 1] = "d:" .. d.key end
+        return ids
+    end, 2)
+    for _, it in ipairs(runs) do
+        out[#out + 1] = barSwitch("run", it.id, it.label, 2, "Shows the " .. it.label .. " icon in the run bar.")
+    end
+    local kinds = {}
+    if GB and GB.GROUP then kinds[#kinds + 1] = GB.GROUP end
+    for _, k in ipairs((OMQ.Guide and OMQ.Guide.kinds) or {}) do kinds[#kinds + 1] = k end
+    out[#out + 1] = { type = "head", col = 2, label = "Guidance bar" }
+    out[#out + 1] = barAll("guide", function()
+        local ids = {}
+        for _, k in ipairs(kinds) do ids[#ids + 1] = k.id end
+        ids[#ids + 1] = "prof"
+        return ids
+    end, 2)
+    for _, k in ipairs(kinds) do
+        out[#out + 1] = barSwitch("guide", k.id, k.label, 2, "Shows the " .. k.label .. " icon in the guidance bar. The meeting point always stays.")
+    end
+    out[#out + 1] = barSwitch("guide", "prof", "Profession trainers", 2, "Shows a trainer icon for each of your professions in the guidance bar.")
+    -- columns 3 and 4: every dungeon and raid; on the bar only when it fits your level
+    local list = OMQ.Dungeons or {}
+    out[#out + 1] = { type = "head", col = 3, label = "Dungeons and raids" }
+    out[#out + 1] = { type = "note", col = 3, label = "Shown only in their level range" }
+    local half = math.ceil(#list / 2)
+    for i, d in ipairs(list) do
+        local range = d.min == d.max and tostring(d.min) or (d.min .. "-" .. d.max)
+        out[#out + 1] = barSwitch("run", "d:" .. d.key, (d.abbr or d.key) .. " (" .. range .. ")", i <= half and 3 or 4,
+            d.name .. " (level " .. range .. "): its icon in the run bar while your level is in this range, and in the arrows of the Group Check.")
+    end
+    return out
+end
+
 local function allSections()
     local alerts = alertItems()
     append(alerts, {
@@ -716,6 +792,7 @@ local function allSections()
                   OMQDB.flip.chars[k].on = v and true or false
               end }
         ) },
+        { title = "BARS", col = 2, grid = S.BAR_GRID, gridAlign = { [4] = 3 }, items = barItems() },
         { title = "INTERFACE", col = 2, items = {
             { type = "check", label = "Minimap icon",
               tip = "If hidden: /omq options opens the quick options, /omq minimap brings the icon back.",

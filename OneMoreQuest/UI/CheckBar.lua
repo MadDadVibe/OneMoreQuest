@@ -57,7 +57,11 @@ local mainId = "ready"                -- the icon shown when collapsed (Shift + 
 local badges = {}                     -- small numbers on an icon: badges.old = grey quests in the log (601)
 local function currentItems()
     local list = {}
-    for _, it in ipairs(ITEMS) do if not it.show or it.show() then list[#list + 1] = it end end
+    local level = math.max(UnitLevel and tonumber((UnitLevel("player"))) or 1, CB.pendingLevel or 0)
+    for _, it in ipairs(ITEMS) do
+        if (not it.show or it.show()) and OMQ:BarIconOn("check", it.id)      -- Bars options tab (decision 922)
+            and not (it.id == "progress" and OMQ:ProgressHidden(level)) then list[#list + 1] = it end
+    end
     -- the runs and the dungeon buttons live in the run bar above (UI/RunBar.lua, decision 602)
     local _, main = OMQ:MainIconFirst("check", list)     -- the main icon stands first (Shift + left click)
     mainId = main or "ready"
@@ -82,6 +86,8 @@ end
 local function layout()
     if not frame then return end
     items = currentItems()
+    CB.empty = #items == 0                       -- every icon switched off: no bar (decision 922)
+    if CB.empty then frame:Hide(); return end
     local n = expanded and #items or CB.COLLAPSED
     local width = PAD * 2 + n * (SIZE + GAP) - GAP
     local GB = OMQ.GuideBar
@@ -251,7 +257,12 @@ function CB:Count()                    -- the fixed items available now (bets fr
     return n
 end
 function CB:Items() return items end
-function CB:Refresh() layout() end
+function CB:Refresh()                   -- shown again when an icon came back on (decision 922)
+    local g = OMQ.GuideBar and OMQ.GuideBar.Frame and OMQ.GuideBar:Frame()
+    if g and frame then follow(g) else layout() end
+end
+function CB:IsEmpty() return CB.empty and true or false end
+CB.ITEMS = ITEMS                        -- the Bars options tab lists them (decision 922)
 function CB:Button(id) return buttons[id] end
 function CB:SetBadge(id, n)
     badges[id] = n
@@ -263,10 +274,12 @@ function CB:Main() return mainId end
 local lvl = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LEVEL_UP", "PLAYER_ENTERING_WORLD" }) do pcall(lvl.RegisterEvent, lvl, e) end
 lvl:SetScript("OnEvent", function(_, e, newLevel)
-    if frame then layout() end
+    if e == "PLAYER_LEVEL_UP" then CB.pendingLevel = tonumber(newLevel) end   -- UnitLevel can lag behind (Progress Check at 60)
+    if frame then CB:Refresh() end
 end)
 
 OMQ:On("UNLOCK", function() if frame then layout() end end)
+OMQ:On("BAR_ICONS_CHANGED", function() if frame then CB:Refresh() end end)
 
 OMQ:On("READY", function()
     build()

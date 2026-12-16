@@ -340,7 +340,10 @@ R.Kind = kindOf
 -- the dungeons the arrows switch between (decision 256): those of the check bar (my level), plus the open one
 function R.Relevant()
     local level = UnitLevel and tonumber((UnitLevel("player"))) or 1
-    local list = OMQ.DungeonsForLevel and OMQ:DungeonsForLevel(level) or {}
+    local list = {}
+    for _, d in ipairs(OMQ.DungeonsForLevel and OMQ:DungeonsForLevel(level) or {}) do
+        if OMQ:BarIconOn("run", "d:" .. d.key) then list[#list + 1] = d end   -- switched off in the Bars tab (decision 922)
+    end
     local cur, has = R.dungeon, false
     for _, d in ipairs(list) do if d.key == cur then has = true end end
     if cur and not has and OMQ.Dungeons then        -- opened with /omq ready <key>: keep it in its place
