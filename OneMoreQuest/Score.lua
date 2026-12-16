@@ -282,6 +282,23 @@ SC.API_KEYS = {
     ITEM_MOD_DAMAGE_PER_SECOND_SHORT = "DPS",
 }
 
+-- WoW Forever reports hit, crit and haste as rating points, our weights count 1 % (fix 925, the same way RXPGuides
+-- converts them): the game's rating -> percent at my level, else the level 60 rates of WoWSims Forever (10 hit,
+-- 14 crit, 10 haste rating = 1 %). Hit and crit are one shared stat on Forever (melee, ranged and spells alike).
+SC.RATING_PER_PCT = { HIT = 10, SPHIT = 10, CRIT = 14, SPCRIT = 14, HASTE = 10 }
+SC.RATING_CR = { HIT = "CR_HIT_MELEE", SPHIT = "CR_HIT_SPELL", CRIT = "CR_CRIT_MELEE", SPCRIT = "CR_CRIT_SPELL",
+                 HASTE = "CR_HASTE_MELEE" }
+function SC.RatingToPct(k, v)
+    local per = SC.RATING_PER_PCT[k]
+    if not per or type(v) ~= "number" then return v end
+    local fn, cr = _G.GetCombatRatingBonusForCombatRatingValue, _G[SC.RATING_CR[k] or ""]
+    if fn and cr then
+        local ok, pct = pcall(fn, cr, v)
+        if ok and type(pct) == "number" and pct > 0 then return pct end
+    end
+    return v / per
+end
+
 ----------------------------------------------------------------------
 -- Equip lines (English and German), read by key words
 ----------------------------------------------------------------------
@@ -389,7 +406,7 @@ local cache = {}
 -- all stats of an item in our keys; the tooltip fills what the game's stats leave out
 function SC.Stats(link)
     if type(link) ~= "string" then return {} end
-    local key = link:match("item:[%-%d:]+") or link
+    local key = (link:match("item:[%-%d:]+") or link) .. "@" .. tostring(UnitLevel and UnitLevel("player") or "")
     if cache[key] then return cache[key] end
     local out = {}
     local fn = (C_Item and C_Item.GetItemStats) or GetItemStats
@@ -398,7 +415,7 @@ function SC.Stats(link)
         if ok and type(t) == "table" then
             for k, v in pairs(t) do
                 local our = SC.API_KEYS[k]
-                if our and type(v) == "number" then out[our] = (out[our] or 0) + v end
+                if our and type(v) == "number" then out[our] = (out[our] or 0) + SC.RatingToPct(our, v) end
             end
         end
     end
@@ -419,6 +436,11 @@ function SC.Stats(link)
     end
     for k, v in pairs(fromTip) do
         if not out[k] or out[k] == 0 then out[k] = v end
+    end
+    -- one shared hit and crit stat (fix 925): a spell line next to the game's value is the same stat, not a second one
+    for _, p in ipairs({ { "HIT", "SPHIT" }, { "CRIT", "SPCRIT" } }) do
+        local a, b = out[p[1]], out[p[2]]
+        if b then out[p[1]] = math.max(a or 0, b); out[p[2]] = nil end
     end
     -- the item is not loaded yet: do not keep an empty result
     if next(out) or (C_Item and C_Item.GetItemInfo and C_Item.GetItemInfo(link)) then cache[key] = out end
@@ -536,7 +558,12 @@ function SC.Value(link, class, role, level, spec)
     for k, v in pairs(SC.Stats(link)) do
         local weight
         if k == "DPS" then weight = ranged(link) and (w.DPS_R or 0) or (w.DPS_M or 0)
-        else weight = SC.LevelWeight(w, k, class, role, level) or w[k] or 0 end
+        else
+            -- shared hit and crit (fix 925): the higher of the melee and the spell weight
+            if k == "HIT" and (w.SPHIT or 0) > (w.HIT or 0) then k = "SPHIT"
+            elseif k == "CRIT" and (w.SPCRIT or 0) > (w.CRIT or 0) then k = "SPCRIT" end
+            weight = SC.LevelWeight(w, k, class, role, level) or w[k] or 0
+        end
         total = total + weight * v
     end
     return total
@@ -608,7 +635,7 @@ OMQ:RegisterCommand("score", function()
         if ok then link = l end
     end
     if not link then OMQ:Print("hover an item and type /omq score (bind it to a macro) to see what is read from it"); return end
-    cache[link:match("item:[%-%d:]+") or link] = nil
+    for k in pairs(cache) do if k:find((link:match("item:[%-%d:]+") or link), 1, true) == 1 then cache[k] = nil end end
     local parts = {}
     for k, v in pairs(SC.Stats(link)) do parts[#parts + 1] = k .. "=" .. v end
     table.sort(parts)
