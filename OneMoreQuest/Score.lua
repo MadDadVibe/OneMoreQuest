@@ -15,8 +15,8 @@
 -- power for warriors, 14 attack power = 1 weapon DPS). WoW Forever has one critical strike stat for
 -- melee and spells. Hit and crit (1 = 1 %) depend on the level (decision 826): 1 % of little damage
 -- is little, so they come from SC.HITCRIT per level bracket, taken from the WoW Forever stat weights
--- of RXPGuides (Speedrun profiles, converted to our main stat); hit is never worth less than crit.
--- The values in SC.WEIGHTS are the level 50-60 ones.
+-- of RXPGuides (Speedrun profiles, converted to our main stat) as the shape over the levels. The values in
+-- SC.WEIGHTS and SC.SPEC_WEIGHTS are the level 50-60 ones; the damage stats come from simulations (decision 923).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -116,9 +116,108 @@ W.DRUID = {
     heal   = { HEAL = 1, SP = 1, INT = 0.6, SPI = 0.5, MP5 = 2, SPCRIT = 6, CRIT = 6, STA = 0.3, HASTE = 5, ARMOR = 0.005 },
 }
 
+-- Damage weights per spec at level 60 from simulations (decision 923): WoWSims Forever (https://wowsims.com/forever/,
+-- github.com/wowsims/forever, MIT) stat weights of its pre-raid BiS presets (repository state of 2026-12-15); mage and
+-- warlock simulated the same way with its pre-raid sets (40000 fights; it has no presets for them). Converted to our
+-- units: main stat = 1, hit / crit / haste per 1 % (10 / 14 / 10 rating), weapon DPS per point. Only the damage stats
+-- come from the sims; stamina, spirit, mana per 5 and the defensive stats keep the leveling values of SC.WEIGHTS (a
+-- 3 minute boss fight says nothing about them). Keys are the BiS Check spec keys (Data/BisLists.lua). My own spec
+-- counts for my own items (SC.AutoSpec); the role values in SC.WEIGHTS hold the average of the role's specs
+-- (SC.ROLE_SPECS), for the other dads and for me without talents. Tanks and healers keep their own values.
+SC.SPEC_WEIGHTS = {
+    WARRIOR = {
+        ["arms-warrior"] = { STR = 1, AGI = 0.8, AP = 0.45, HIT = 22.9, CRIT = 14.8, HASTE = 5.9, DPS_M = 7.6 },
+        ["fury-warrior"] = { STR = 1, AGI = 0.77, AP = 0.45, HIT = 7.7, CRIT = 14.4, HASTE = 8, DPS_M = 5.7 },
+    },
+    PALADIN = {
+        ["retribution-paladin"] = { STR = 1, AGI = 0.8, INT = 0.62, AP = 0.42, SP = 0.81, SPDMG = 0.81, HOLY = 0.66, HIT = 32.3, CRIT = 16, HASTE = 14.7, DPS_M = 5.9 },
+        ["shockadin-paladin"] = { STR = 1, AGI = 0.8, INT = 0.74, AP = 0.42, SP = 1, SPDMG = 1, HOLY = 0.86, HIT = 30.1, CRIT = 17.5, HASTE = 11.4, DPS_M = 5.8 },
+    },
+    HUNTER = {
+        ["beast-mastery-hunter"] = { AGI = 1, INT = 0.81, RAP = 0.34, HIT = 13.2, CRIT = 12.2, HASTE = 7.1, DPS_R = 3.3 },
+        ["marksmanship-hunter"] = { AGI = 1, INT = 0.81, RAP = 0.34, HIT = 13.2, CRIT = 12.2, HASTE = 7.1, DPS_R = 3.3 },
+        ["survival-hunter"] = { STR = 0.38, AGI = 1, INT = 0.69, AP = 0.34, RAP = 0.14, HIT = 23.2, CRIT = 15.8, HASTE = 8.3, DPS_M = 4.5, DPS_R = 0.23 },
+    },
+    ROGUE = {
+        ["assassination-rogue"] = { STR = 0.53, AGI = 1, AP = 0.49, HIT = 13.6, CRIT = 13.7, HASTE = 9.4, DPS_M = 4.1 },
+        ["combat-rogue"] = { STR = 0.56, AGI = 1, AP = 0.51, HIT = 12.3, CRIT = 12.1, HASTE = 8.8, DPS_M = 5.4 },
+        ["subtlety-rogue"] = { STR = 0.57, AGI = 1, AP = 0.52, HIT = 11, CRIT = 11.8, HASTE = 7.4, DPS_M = 5.4 },
+    },
+    PRIEST = {
+        ["shadow-priest"] = { INT = 0.26, SP = 1, SPDMG = 1, SHADOW = 1, SPHIT = 12, CRIT = 13.9, SPCRIT = 13.9, HASTE = 0 },
+    },
+    SHAMAN = {
+        ["elemental-shaman"] = { INT = 0.19, SP = 1, SPDMG = 1, FIRE = 0.31, NATURE = 0.69, SPHIT = 11.8, CRIT = 8.5, SPCRIT = 8.5, HASTE = 12.3 },
+        ["enhancement-shaman"] = { STR = 1, AGI = 0.7, INT = 1, AP = 0.45, SP = 0.63, SPDMG = 0.63, FIRE = 0.31, NATURE = 0.31, HIT = 35, CRIT = 18.5, HASTE = 11.5, DPS_M = 6.6 },
+    },
+    MAGE = {
+        ["arcane-mage"] = { INT = 0.98, SP = 1, SPDMG = 1, FIRE = 0.11, ARCANE = 0.89, SPHIT = 14.9, CRIT = 9.6, SPCRIT = 9.6, HASTE = 0.5 },
+        ["fire-mage"] = { INT = 0.42, SP = 1, SPDMG = 1, FIRE = 0.88, ARCANE = 0.12, SPHIT = 16.1, CRIT = 10.7, SPCRIT = 10.7, HASTE = 2.7 },
+        ["frost-mage"] = { INT = 0.54, SP = 1, SPDMG = 1, FROST = 1, SPHIT = 14.6, CRIT = 8.3, SPCRIT = 8.3, HASTE = 8.9 },
+    },
+    WARLOCK = {
+        ["affliction-warlock"] = { INT = 0.34, SP = 1, SPDMG = 1, FIRE = 0.091, SHADOW = 0.91, SPHIT = 10, CRIT = 11.2, SPCRIT = 11.2, HASTE = 6.5 },
+        ["demonology-warlock"] = { INT = 0.35, SP = 1, SPDMG = 1, FIRE = 0.087, SHADOW = 0.91, SPHIT = 13.6, CRIT = 10.4, SPCRIT = 10.4, HASTE = 8.6 },
+        ["destruction-warlock"] = { INT = 0.33, SP = 1, SPDMG = 1, FIRE = 0.66, SHADOW = 0.34, SPHIT = 11.1, CRIT = 10.1, SPCRIT = 10.1, HASTE = 7.3 },
+    },
+    DRUID = {
+        ["balance-druid"] = { INT = 0.23, SP = 1, SPDMG = 1, ARCANE = 0.62, NATURE = 0.38, SPHIT = 11.5, CRIT = 10.1, SPCRIT = 10.1, HASTE = 10 },
+        ["feral-druid"] = { STR = 0.88, AGI = 1, INT = 0.076, AP = 0.36, HIT = 8.5, CRIT = 11, HASTE = 3.1, DPS_M = 3.2 },
+    },
+}
+SC.SPEC_KEYS = { "STR", "AGI", "INT", "AP", "RAP", "SP", "SPDMG", "FIRE", "FROST", "ARCANE", "SHADOW", "NATURE", "HOLY", "HIT", "SPHIT", "CRIT", "SPCRIT", "HASTE", "DPS_M", "DPS_R" }
+-- the specs whose average is the role value
+SC.ROLE_SPECS = {
+    WARRIOR = { damage = { "arms-warrior", "fury-warrior" } }, PALADIN = { damage = { "retribution-paladin" } },
+    HUNTER = { damage = { "beast-mastery-hunter", "marksmanship-hunter", "survival-hunter" } },
+    ROGUE = { damage = { "assassination-rogue", "combat-rogue", "subtlety-rogue" } }, PRIEST = { damage = { "shadow-priest" } },
+    SHAMAN = { damage = { "enhancement-shaman" }, caster = { "elemental-shaman" } },
+    MAGE = { damage = { "arcane-mage", "fire-mage", "frost-mage" } },
+    WARLOCK = { damage = { "affliction-warlock", "demonology-warlock", "destruction-warlock" } },
+    DRUID = { damage = { "feral-druid" }, caster = { "balance-druid" } },
+}
+-- the role values: the average of the role's specs (a stat a spec does not weigh counts 0 for it)
+for class, roles in pairs(SC.ROLE_SPECS) do
+    for role, keys in pairs(roles) do
+        local w = W[class] and W[class][role]
+        if w then
+            for _, k in ipairs(SC.SPEC_KEYS) do
+                local sum, any = 0, false
+                for _, key in ipairs(keys) do
+                    local v = SC.SPEC_WEIGHTS[class][key][k]
+                    if v then any = true; sum = sum + v end
+                end
+                if any then w[k] = math.floor(sum / #keys * 100 + 0.5) / 100 end
+            end
+        end
+    end
+end
+-- a spec's weights: the role's leveling values with the spec's damage stats over them; nil without such a spec
+local specCache = {}
+function SC.SpecWeights(class, role, key)
+    local t = SC.SPEC_WEIGHTS[class or ""]
+    local sw = t and key and t[key]
+    local r = SC.RoleOf(class, role)
+    local base = sw and W[class] and (W[class][r or ""] or W[class].damage)
+    if not base then return nil end
+    -- only for the role the spec plays (a warrior in tank role keeps the tank values)
+    for _, s in ipairs((OMQ.BisSpecs or {})[class] or {}) do
+        if s.key == key and SC.RoleOf(class, s.role) ~= r then return nil end
+    end
+    local ck = class .. "/" .. tostring(r) .. "/" .. key
+    if not specCache[ck] then
+        local w = {}
+        for k, v in pairs(base) do w[k] = v end
+        for _, k in ipairs(SC.SPEC_KEYS) do if sw[k] then w[k] = sw[k] end end
+        specCache[ck] = w
+    end
+    return specCache[ck]
+end
+
 -- hit and crit per level bracket 1-9, 10-19, 20-29, 30-39, 40-49, 50-60 (decision 826), in main stat
 -- points per 1 %; from the WoW Forever stat weights of RXPGuides (Speedrun profiles; mage = frost, fire
--- and arcane, warlock = affliction and destruction averaged). Healers and tanks have no such profile:
+-- and arcane, warlock = affliction and destruction averaged). Since decision 923 a row gives only the shape over
+-- the levels: the weight at a level = the 50-60 weight of the role or spec x (row value / 50-60 row value). Healers and tanks have no such profile:
 -- their SC.WEIGHTS value counts at 50-60 and goes down with SC.LEVEL_CURVE (casters for healers, melee for tanks).
 local function br(...) return { ... } end
 SC.HITCRIT = {
@@ -153,7 +252,7 @@ function SC.LevelWeight(w, k, class, role, level)
     if row then
         -- casters: one crit stat on WoW Forever, so CRIT counts like spell crit
         local list = row[k] or (k == "CRIT" and row.SPCRIT)
-        if list then return list[b] end
+        if list then return (w[k] or 0) * list[b] / list[6] end
         if (row.SPHIT or row.SPCRIT) and not row.HIT then return (w[k] or 0) * SC.LEVEL_CURVE.caster[b] end
         return (w[k] or 0) * SC.LEVEL_CURVE.melee[b]
     end
@@ -395,10 +494,29 @@ function SC.RoleOf(class, role)
     return roles[1]
 end
 
-function SC.WeightsOf(class, role)
+-- my spec for my own items: the BiS Check spec (talents or my choice there) when it fits the class and role
+-- (read again at most every SC.SPEC_TTL seconds: scans score thousands of items)
+SC.SPEC_TTL = 5
+local mySpec, mySpecAt
+function SC.AutoSpec(class, role)
+    if not class or class ~= SC.MyClass() then return nil end
+    local t = GetTime and GetTime() or 0
+    if not mySpecAt or t - mySpecAt >= SC.SPEC_TTL or t < mySpecAt then
+        local BC = OMQ.BisCheck
+        local ok, s = pcall(function() return BC and BC.Current and BC.Current() end)
+        mySpec, mySpecAt = (ok and type(s) == "table" and s.key) and s or false, t
+    end
+    if not mySpec or SC.RoleOf(class, mySpec.role) ~= SC.RoleOf(class, role) then return nil end
+    return mySpec.key
+end
+function SC.ForgetSpec() mySpecAt = nil end
+
+-- spec: a BiS Check spec key, false = the role values, nil = my spec when class and role are mine (SC.AutoSpec)
+function SC.WeightsOf(class, role, spec)
     local t = W[class or ""]
     if not t then return nil end
-    return t[SC.RoleOf(class, role)] or t.damage
+    if spec == nil then spec = SC.AutoSpec(class, role) end
+    return (spec and SC.SpecWeights(class, role, spec)) or t[SC.RoleOf(class, role)] or t.damage
 end
 
 local function ranged(link)
@@ -409,9 +527,9 @@ local function ranged(link)
 end
 
 -- value of one item for a class and role at a level (default: my level; hit and crit depend on it, decision 826)
-function SC.Value(link, class, role, level)
+function SC.Value(link, class, role, level, spec)
     if not link then return 0 end
-    local w = SC.WeightsOf(class, role)
+    local w = SC.WeightsOf(class, role, spec)
     if not w then return 0 end
     level = levelOr(level)
     local total = 0
@@ -425,8 +543,8 @@ function SC.Value(link, class, role, level)
 end
 
 -- the score of link against the worn item: a whole number
-function SC.Delta(link, worn, class, role, level)
-    local d = SC.Value(link, class, role, level) - SC.Value(worn, class, role, level)
+function SC.Delta(link, worn, class, role, level, spec)
+    local d = SC.Value(link, class, role, level, spec) - SC.Value(worn, class, role, level, spec)
     if d >= 0 then return math.floor(d + 0.5) end
     return -math.floor(-d + 0.5)
 end
@@ -442,13 +560,14 @@ function SC.IsTwoHand(link)
     local ok, _, _, _, loc = pcall(f, link)
     return ok and loc == "INVTYPE_2HWEAPON" or false
 end
-function SC.HandDelta(link, equipLoc, worn, mainHand, offHand, class, role, level)
+function SC.HandDelta(link, equipLoc, worn, mainHand, offHand, class, role, level, spec)
     if SC.OFFHAND[equipLoc or ""] and SC.IsTwoHand(mainHand) then return nil, "twohand" end
     if equipLoc == "INVTYPE_2HWEAPON" then
-        local d = SC.Value(link, class, role, level) - SC.Value(mainHand, class, role, level) - SC.Value(offHand, class, role, level)
+        local d = SC.Value(link, class, role, level, spec) - SC.Value(mainHand, class, role, level, spec)
+            - SC.Value(offHand, class, role, level, spec)
         return d >= 0 and math.floor(d + 0.5) or -math.floor(-d + 0.5)
     end
-    return SC.Delta(link, worn, class, role, level)
+    return SC.Delta(link, worn, class, role, level, spec)
 end
 
 function SC.Format(d)
@@ -495,5 +614,6 @@ OMQ:RegisterCommand("score", function()
     table.sort(parts)
     OMQ:Print(link .. ": " .. (#parts > 0 and table.concat(parts, " ") or "no stats read"))
     local c = SC.MyClass()
-    OMQ:Print(string.format("value for you (%s, %s): %.1f", tostring(c), SC.MyRole(), SC.Value(link, c, SC.MyRole())))
+    OMQ:Print(string.format("value for you (%s, %s, %s): %.1f", tostring(c), SC.MyRole(),
+        tostring(SC.AutoSpec(c, SC.MyRole()) or "role values"), SC.Value(link, c, SC.MyRole())))
 end, "what the item score reads from the item under the mouse")

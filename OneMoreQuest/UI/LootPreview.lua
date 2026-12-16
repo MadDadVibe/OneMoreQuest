@@ -46,7 +46,7 @@ end
 -- weaker one is replaced, an empty slot counts the full value); a two-hander replaces both hands
 -- the gain and the slot of that gain (the upgrade card puts the item there, decision 432); level: whose level
 -- hit and crit are weighted for (default mine, decision 826)
-function LP.GainAt(link, equipLoc, class, role, wornOf, level)
+function LP.GainAt(link, equipLoc, class, role, wornOf, level, spec)
     local S = SC()
     local slots = OMQ.Compare and OMQ.Compare.SLOTS and OMQ.Compare.SLOTS[equipLoc or ""]
     if not (S and slots) then return nil end
@@ -57,7 +57,7 @@ function LP.GainAt(link, equipLoc, class, role, wornOf, level)
     -- two-hander against both hands, no off-hand next to a two-hander (decision 285)
     local best, at
     for _, slot in ipairs(slots) do
-        local d = S.HandDelta(link, equipLoc, wornOf(slot), wornOf(16), wornOf(17), class, role, level)
+        local d = S.HandDelta(link, equipLoc, wornOf(slot), wornOf(16), wornOf(17), class, role, level, spec)
         if d and (not best or d > best) then best, at = d, slot end
     end
     -- a one-hander for a dad who fights with two weapons (a weapon in the off hand) may replace the off-hand one too (decision 402)
@@ -65,13 +65,13 @@ function LP.GainAt(link, equipLoc, class, role, wornOf, level)
         local oh = wornOf(17)
         local ohLoc = type(oh) == "string" and select(4, instant(oh))
         if ohLoc == "INVTYPE_WEAPON" or ohLoc == "INVTYPE_WEAPONOFFHAND" then
-            local d = S.Delta(link, oh, class, role, level)
+            local d = S.Delta(link, oh, class, role, level, spec)
             if d and (not best or d > best) then best, at = d, 17 end
         end
     end
     return best, at
 end
-function LP.Gain(link, equipLoc, class, role, wornOf, level) return (LP.GainAt(link, equipLoc, class, role, wornOf, level)) end
+function LP.Gain(link, equipLoc, class, role, wornOf, level, spec) return (LP.GainAt(link, equipLoc, class, role, wornOf, level, spec)) end
 
 -- the best upgrades: list of { id, link, gain, equipLoc, minLevel, quality, icon }, and how many
 -- items are still loading
@@ -141,7 +141,7 @@ function LP.DadUpgrades(link, equipLoc, minLevel)
     for _, d in ipairs(C.Dads()) do
         if d.gear and d.class and S.CanUse(link, d.class, math.max(d.level or 1, minLevel or 0)) then
             local worn = function(slot) return d.gear[slot] or nil end
-            local g = LP.Gain(link, equipLoc, d.class, d.role or "damage", worn, d.level)
+            local g = LP.Gain(link, equipLoc, d.class, d.role or "damage", worn, d.level, false)   -- their spec is unknown
             if g and g > 0 then out[#out + 1] = { name = d.name, gain = g } end
         end
     end

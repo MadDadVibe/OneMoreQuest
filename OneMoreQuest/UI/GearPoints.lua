@@ -131,14 +131,15 @@ function GP.LevelShare(level)
 end
 
 -- points of the worn items: linkOf(slot) -> link; returns points, items counted, items not loaded yet
-function GP.Score(linkOf, class, role, level)
+-- spec: the spec key the item score weighs with (decision 923; false = role values)
+function GP.Score(linkOf, class, role, level, spec)
     local SC = OMQ.Score
     if not SC then return nil, 0, 0 end
     local sum, n, missing = 0, 0, 0
     for _, slot in ipairs((OMQ.GroupILvl and OMQ.GroupILvl.SLOTS) or {}) do
         local l = linkOf(slot)
         if str(l) and l ~= "" then
-            if loaded(l) then sum, n = sum + SC.Value(l, class, role, level), n + 1
+            if loaded(l) then sum, n = sum + SC.Value(l, class, role, level, spec), n + 1
             else missing = missing + 1 end
         end
     end
@@ -154,7 +155,7 @@ function GP.BisPoints(spec, class, level)
     local sum, missing = 0, 0
     for _, e in ipairs(spec[GP.LIST] or {}) do
         local link = "item:" .. e[2]
-        if loaded(link) then sum = sum + OMQ.Score.Value(link, class, spec.role, level)
+        if loaded(link) then sum = sum + OMQ.Score.Value(link, class, spec.role, level, spec.key or false)
         else missing = missing + 1 end
     end
     if missing > 0 or sum <= 0 then return nil end
@@ -171,7 +172,7 @@ end
 -- the share in percent of worn items against the reference; returns pct, points, reference (nil when not ready)
 function GP.Percent(linkOf, class, spec, level)
     if type(spec) ~= "table" then return nil end
-    local pts, n, missing = GP.Score(linkOf, class, spec.role, level)
+    local pts, n, missing = GP.Score(linkOf, class, spec.role, level, spec.key or false)
     if not pts or n == 0 or missing > 0 then return nil end
     local ref = GP.Reference(spec, class, level)
     if not ref then return nil end
@@ -194,7 +195,7 @@ function GP.MyItemPoints(link)
     if not (str(link) and link ~= "" and OMQ.Score) or not loaded(link) then return nil end
     local _, class = UnitClass("player")
     local spec = GP.MySpec()
-    return OMQ.Score.Value(link, class, spec and spec.role or nil, myLevel())
+    return OMQ.Score.Value(link, class, spec and spec.role or nil, myLevel(), spec and spec.key or nil)
 end
 
 -- "78%"

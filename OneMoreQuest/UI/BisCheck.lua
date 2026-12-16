@@ -150,7 +150,11 @@ function BC.Current()
     local st = store()
     return (st.spec and BC.SpecByKey(st.spec)) or BC.Detect()
 end
-function BC.SetSpec(key) store().spec = key; BC:Render() end
+function BC.SetSpec(key)
+    store().spec = key
+    if OMQ.Score and OMQ.Score.ForgetSpec then OMQ.Score.ForgetSpec() end   -- the item score follows the spec (decision 923)
+    BC:Render()
+end
 function BC.ListKind() return store().list or "B" end
 function BC.SetList(k) store().list = k; BC:Render() end
 -- the tab: "gear" (the BiS items), "ench" (enchants) or "cons" (consumables), decision 882
