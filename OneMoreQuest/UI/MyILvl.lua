@@ -3,6 +3,8 @@
 -- look as the group item level icon (UI/GroupILvl.lua). Same rule as there: sum of the item levels of the worn items /
 -- number of worn items, no shirt, no tabard, empty slots do not count, a two-hand weapon counts once.
 -- Hover: the item level of every slot (slot names from the game, so German and English clients both work).
+-- Left click: switch between item level and gear points (% of my spec's pre-raid BiS, UI/GearPoints.lua, decision 921);
+-- in points mode the hover shows the points of every slot.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -41,8 +43,11 @@ end
 
 local function link(slot) return GetInventoryItemLink and GetInventoryItemLink("player", slot) end
 
--- my average (same rule as the group icon), nil without worn items
+local function points() return OMQ.GearPoints and OMQ.GearPoints.IsPoints() end
+
+-- my average (same rule as the group icon), nil without worn items; points mode: my share of the pre-raid BiS
 function MI.Value()
+    if points() then return (OMQ.GearPoints.Mine()) end
     if not OMQ.GroupILvl then return nil end
     return (OMQ.GroupILvl.Average(link))
 end
@@ -55,6 +60,7 @@ function MI.Rows()
         local row = { slot = r[1], name = MI.SlotName(r) }
         if str(l) and l ~= "" then
             row.level = OMQ.GroupILvl and OMQ.GroupILvl.ItemLevel(l) or nil
+            if points() then row.points = OMQ.GearPoints.MyItemPoints(l) end
             local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
             if info then
                 local ok, _, _, q = pcall(info, l)
@@ -70,28 +76,43 @@ end
 
 function MI.Text(v)
     if not v then return "?" end
+    if points() then return OMQ.GearPoints.PctText(v) end
     return tostring(math.floor(v + 0.5))
 end
 
 local function tooltip(self)
+    local pts = points()
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine("Item level")
+    GameTooltip:AddLine(pts and "Gear points" or "Item level")
     for _, r in ipairs(MI.Rows()) do
-        if r.level then
+        local shown = r.level
+        if pts then shown = r.points and tostring(math.floor(r.points + 0.5)) or nil end
+        if shown then
             local cr, cg, cb = 1, 1, 1
             local c = r.quality and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[r.quality]
             if c then cr, cg, cb = c.r, c.g, c.b end
-            GameTooltip:AddDoubleLine(r.name, tostring(r.level), 1, 0.82, 0, cr, cg, cb)
+            GameTooltip:AddDoubleLine(r.name, tostring(shown), 1, 0.82, 0, cr, cg, cb)
         elseif r.empty then
             GameTooltip:AddDoubleLine(r.name, "-", 0.6, 0.6, 0.6, 0.6, 0.6, 0.6)
         else
             GameTooltip:AddDoubleLine(r.name, "...", 1, 0.82, 0, 0.6, 0.6, 0.6)
         end
     end
-    local v = MI.Value()
     GameTooltip:AddLine(" ")
-    GameTooltip:AddDoubleLine("Average", v and string.format("%.1f", v) or "?", 1, 0.82, 0, 1, 1, 1)
-    GameTooltip:AddLine("No shirt, no tabard, empty slots not counted", 0.6, 0.6, 0.6)
+    if pts then
+        local pct, sum, ref, spec = OMQ.GearPoints.Mine()
+        GameTooltip:AddDoubleLine("Points", sum and string.format("%d of %d", math.floor(sum + 0.5), math.floor(ref + 0.5)) or "?",
+            1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine("Share of the pre-raid BiS", OMQ.GearPoints.PctText(pct), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddLine("Spec: " .. OMQ.GearPoints.SpecName(spec) .. " (BiS Check). 100% = as good as the pre-raid BiS of the spec, scaled to your level",
+            0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine("Left click: show item level", 0.6, 0.6, 0.6)
+    else
+        local v = MI.Value()
+        GameTooltip:AddDoubleLine("Average", v and string.format("%.1f", v) or "?", 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddLine("No shirt, no tabard, empty slots not counted", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Left click: show gear points", 0.6, 0.6, 0.6)
+    end
     GameTooltip:Show()
 end
 
@@ -124,6 +145,11 @@ local function build()
     frame:SetScript("OnEnter", tooltip)
     frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
     frame:SetScript("OnShow", function() MI.Render() end)
+    frame:SetScript("OnMouseUp", function(self, button)
+        if button ~= "LeftButton" or not OMQ.GearPoints then return end
+        OMQ.GearPoints.Toggle()
+        if GameTooltip.IsOwned and GameTooltip:IsOwned(self) then tooltip(self) end
+    end)
     return frame
 end
 
@@ -144,7 +170,7 @@ end
 -- Events
 ----------------------------------------------------------------------
 ev = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "GET_ITEM_INFO_RECEIVED" }) do pcall(ev.RegisterEvent, ev, e) end
+for _, e in ipairs({ "PLAYER_EQUIPMENT_CHANGED", "GET_ITEM_INFO_RECEIVED", "PLAYER_LEVEL_UP" }) do pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, event)
     if event == "GET_ITEM_INFO_RECEIVED" and not MI.Shown() then return end
     MI.Render()

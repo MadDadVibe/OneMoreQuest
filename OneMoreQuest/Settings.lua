@@ -388,6 +388,12 @@ local function allSections()
                   OMQ.db.options.myILvl = v and true or false
                   if OMQ.MyILvl then OMQ.MyILvl.Render() end
               end },
+            -- decision 921: item level or gear points for both icons
+            { type = "segment", label = "Compare gear by",
+              tip = "Item level: the average item level (both icons). Gear points: the points OMQ gives every worn item for the spec, as a share of the spec's pre-raid BiS scaled to the level (100% = as good as the pre-raid BiS), so classes and specs can be compared. Left click on either icon switches too.",
+              options = { "Item level", "Gear points" },
+              get = function() return (OMQ.GearPoints and OMQ.GearPoints.IsPoints()) and 2 or 1 end,
+              set = function(i) if OMQ.GearPoints then OMQ.GearPoints.SetMode(i == 2 and "points" or "ilvl") end end },
             { type = "check", label = "Alt on an item: compare with the group",
               tip = "Hold Alt while hovering an item to see how it compares for every group member.",
               get = function() return OMQ.db.options.compare ~= false end,

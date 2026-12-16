@@ -32,6 +32,7 @@ Design mockups made while building the addon (some still with German texts); the
 - **Meeting point** and map pin shared with the group; arrow to the nearest dad when you fell behind; follow key for the nearest dad; follow the group's flights.
 - **Group item level**: a round icon left of the group frames shows how far the average item level of your group is from yours; hover lists every member, right click hides it for this group.
 - **My item level**: a round icon below the lower trinket slot of the character window shows your own average item level; hover shows every slot.
+- **Gear points**: left click on either icon switches from item level to gear points - the spec points of all worn items as a share of the spec's pre-raid BiS, scaled to the level, so classes and specs can be compared.
 - **Item score** in every item tooltip, for you and every dad: what each one wears and whether the item is an upgrade for his class and role.
 - **Mana break note** when a dad drinks.
 

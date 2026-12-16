@@ -7,7 +7,8 @@
 -- while the game's inspect window is open. Forever's inspect has no range limit (MadDadVibe), a failed read is
 -- tried again after GI.RETRY. Shown in every group from 2 players on, also in raids.
 -- Hover: every member with his value, highest first. Right click: away for this group; a new group (other leader or
--- the group left) brings it back.
+-- the group left) brings it back. Left click: switch between item level and gear points (% of the spec's pre-raid BiS,
+-- UI/GearPoints.lua, decision 921); in points mode the number is the others' average share minus mine.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -77,7 +78,10 @@ function GI.Average(linkOf)
     return sum / n, n, missing
 end
 
+local function points() return OMQ.GearPoints and OMQ.GearPoints.IsPoints() end
+
 function GI.Mine()
+    if points() then return (OMQ.GearPoints.Mine()) end
     return (GI.Average(function(slot) return GetInventoryItemLink and GetInventoryItemLink("player", slot) end))
 end
 
@@ -117,16 +121,39 @@ function GI.Members()
     return list
 end
 
--- the gear a dad sent (Gear.lua), as a slot -> link function, nil without gear
+-- the gear a dad sent (Gear.lua), as a slot -> link function, nil without gear; also his level and role
 local function dadGear(key)
     if not (OMQ.Gear and OMQ.Gear.Of) then return nil end
-    local gear = OMQ.Gear:Of(key)
+    local gear, level, role = OMQ.Gear:Of(key)
     if type(gear) ~= "table" or next(gear) == nil then return nil end
-    return function(slot) return gear[slot] or nil end
+    return function(slot) return gear[slot] or nil end, level, role
+end
+
+local function unitLevel(unit)
+    local l = UnitLevel and UnitLevel(unit)
+    return (num(l) and l > 0) and l or nil
+end
+
+-- the gear points share of a member (decision 921): value, how, spec, guessed
+local function pointsOf(m)
+    local GP = OMQ.GearPoints
+    local gear, level, role = dadGear(m.key)
+    local d = data[m.key]
+    local how = "dad"
+    if not gear then
+        if not (d and d.links) then return nil, d and "inspect" or nil end
+        local links = d.links
+        gear, how = function(slot) return links[slot] end, "inspect"
+    end
+    level = tonumber(level) or (m.unit and unitLevel(m.unit)) or (d and d.level) or 60
+    local spec, guessed = GP.SpecOf({ class = m.class, role = how == "dad" and role or nil,
+                                      tab = how == "inspect" and d and d.tab or nil, unit = m.unit })
+    return (GP.Percent(gear, m.class, spec, level)), how, spec, guessed
 end
 
 -- the value of a member: dads from their gear, the others from the last inspect
 function GI.ValueOf(m)
+    if points() then return pointsOf(m) end
     local gear = dadGear(m.key)
     if gear then
         local avg = GI.Average(gear)
@@ -164,13 +191,14 @@ function GI.Summary()
     local mine = GI.Mine()
     local rows, sum, n = {}, 0, 0
     for _, m in ipairs(GI.Members()) do
-        local v, how = GI.ValueOf(m)
-        rows[#rows + 1] = { name = m.name, class = m.class, value = v, how = how }
+        local v, how, spec, guessed = GI.ValueOf(m)
+        rows[#rows + 1] = { name = m.name, class = m.class, value = v, how = how, spec = spec, guessed = guessed }
         if v then sum, n = sum + v, n + 1 end
     end
     local _, myClass = UnitClass("player")
     local myName = UnitName and UnitName("player")
-    rows[#rows + 1] = { name = str(myName) and myName or "You", class = myClass, value = mine, me = true }
+    local mySpec = points() and OMQ.GearPoints.MySpec() or nil
+    rows[#rows + 1] = { name = str(myName) and myName or "You", class = myClass, value = mine, me = true, spec = mySpec }
     table.sort(rows, function(a, b)
         if (a.value ~= nil) ~= (b.value ~= nil) then return a.value ~= nil end
         if a.value and b.value and a.value ~= b.value then return a.value > b.value end
@@ -181,12 +209,19 @@ function GI.Summary()
     return { mine = mine, avg = avg, diff = diff, read = n, rows = rows }
 end
 
--- "+4", "-4", "0", "?"
+-- "+4", "-4", "0", "?" (points mode: "+12%")
 function GI.Text(diff)
     if not diff then return "?" end
     local r = diff >= 0 and math.floor(diff + 0.5) or -math.floor(-diff + 0.5)
-    if r > 0 then return "+" .. r end
-    return tostring(r)
+    local pct = points() and "%" or ""
+    if r > 0 then return "+" .. r .. pct end
+    return tostring(r) .. pct
+end
+-- one value for the tooltip and the chat: "61.4" or "78%"
+function GI.Value(v)
+    if not v then return nil end
+    if points() then return OMQ.GearPoints.PctText(v) end
+    return string.format("%.1f", v)
 end
 function GI.Color(diff)
     if not diff then return 1, 1, 1 end
@@ -219,6 +254,14 @@ local function readPending()
     data[p.key] = d
     if avg then
         d.avg, d.n, d.at, d.failedAt, d.stale = avg, n, now(), nil, nil
+        -- for the gear points (decision 921): the links, the talent tree with the most points, the level
+        d.links = {}
+        for _, slot in ipairs(GI.SLOTS) do
+            local l = GetInventoryItemLink and GetInventoryItemLink(p.unit, slot)
+            if str(l) and l ~= "" then d.links[slot] = l end
+        end
+        d.tab = OMQ.GearPoints and OMQ.GearPoints.InspectTab() or nil
+        d.level = unitLevel(p.unit)
     else
         d.failedAt = now()
     end
@@ -312,25 +355,34 @@ end
 
 local function tooltip(self)
     local s = GI.Summary()
+    local pts = points()
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:AddLine("Group item level")
+    GameTooltip:AddLine(pts and "Group gear points (% of the spec's pre-raid BiS)" or "Group item level")
     for _, r in ipairs(s.rows) do
         local c = r.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[r.class]
         local cr, cg, cb = 1, 1, 1
         if c then cr, cg, cb = c.r, c.g, c.b end
         local name = r.me and (r.name .. " (you)") or r.name
+        if pts and r.spec then
+            name = name .. " - " .. OMQ.GearPoints.SpecName(r.spec) .. (r.guessed and " ?" or "")
+        end
         if r.value then
-            GameTooltip:AddDoubleLine(name, string.format("%.1f", r.value), cr, cg, cb, 1, 1, 1)
+            GameTooltip:AddDoubleLine(name, GI.Value(r.value), cr, cg, cb, 1, 1, 1)
         else
             GameTooltip:AddDoubleLine(name, "not read yet", cr, cg, cb, 0.6, 0.6, 0.6)
         end
     end
     GameTooltip:AddLine(" ")
-    if s.avg then GameTooltip:AddDoubleLine("Group average (without you)", string.format("%.1f", s.avg), 1, 0.82, 0, 1, 1, 1) end
+    if s.avg then GameTooltip:AddDoubleLine("Group average (without you)", GI.Value(s.avg), 1, 0.82, 0, 1, 1, 1) end
     if s.diff then
         local r, g, b = GI.Color(s.diff)
-        GameTooltip:AddDoubleLine("Difference to you", string.format("%+.1f", s.diff), 1, 0.82, 0, r, g, b)
+        GameTooltip:AddDoubleLine("Difference to you", pts and GI.Text(s.diff) or string.format("%+.1f", s.diff), 1, 0.82, 0, r, g, b)
     end
+    if pts then
+        GameTooltip:AddLine("100% = as good as the pre-raid BiS of the spec, scaled to the level. ? = spec guessed",
+            0.6, 0.6, 0.6, true)
+    end
+    GameTooltip:AddLine(pts and "Left click: show item level" or "Left click: show gear points", 0.6, 0.6, 0.6)
     GameTooltip:AddLine("Right click: hide for this group", 0.6, 0.6, 0.6)
     GameTooltip:Show()
 end
@@ -340,7 +392,7 @@ local function build()
     frame = CreateFrame("Button", "OneMoreQuestGroupILvl", UIParent)
     frame:SetSize(GI.SIZE, GI.SIZE)
     frame:SetFrameStrata("MEDIUM")
-    frame:RegisterForClicks("RightButtonUp")
+    frame:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     local bg = frame:CreateTexture(nil, "BACKGROUND")
     bg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
     bg:SetVertexColor(0, 0, 0, 0.8)
@@ -353,7 +405,13 @@ local function build()
     local text = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     text:SetPoint("CENTER", frame, "CENTER", 0, 0)
     frame.text = text
-    frame:SetScript("OnClick", function(_, button) if button == "RightButton" then GameTooltip:Hide(); GI.Hide() end end)
+    frame:SetScript("OnClick", function(self, button)
+        if button == "RightButton" then GameTooltip:Hide(); GI.Hide(); return end
+        if OMQ.GearPoints then
+            OMQ.GearPoints.Toggle()
+            if GameTooltip.IsOwned and GameTooltip:IsOwned(self) then tooltip(self) end
+        end
+    end)
     frame:SetScript("OnEnter", tooltip)
     frame:SetScript("OnLeave", function() GameTooltip:Hide() end)
     frame:Hide()
@@ -386,10 +444,19 @@ function GI._Reset() data, pending, placedOn = {}, nil, nil end
 ----------------------------------------------------------------------
 ev = CreateFrame("Frame")
 for _, e in ipairs({ "GROUP_ROSTER_UPDATE", "GROUP_LEFT", "INSPECT_READY", "UNIT_INVENTORY_CHANGED",
-                     "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PARTY_LEADER_CHANGED" }) do
+                     "PLAYER_EQUIPMENT_CHANGED", "PLAYER_REGEN_ENABLED", "PARTY_LEADER_CHANGED",
+                     "GET_ITEM_INFO_RECEIVED", "PLAYER_LEVEL_UP" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
+local itemWait = false
 ev:SetScript("OnEvent", function(_, event, a1)
+    if event == "GET_ITEM_INFO_RECEIVED" then
+        -- points need the stats of every item (the BiS reference too): render once after a burst of item answers
+        if itemWait or not points() or not GI.Shown() then return end
+        itemWait = true
+        C_Timer.After(0.5, function() itemWait = false; GI.Render() end)
+        return
+    end
     if event == "INSPECT_READY" then
         if pending and (a1 == pending.key or not str(a1)) then readPending() end
         return
@@ -427,10 +494,16 @@ OMQ:RegisterCommand("ilvl", function(arg)
         OMQ:Print("Group item level: shown again")
         return
     end
-    local s = GI.Summary()
-    OMQ:Print(string.format("Group item level: you %s, group %s, difference %s",
-        s.mine and string.format("%.1f", s.mine) or "?", s.avg and string.format("%.1f", s.avg) or "?", GI.Text(s.diff)))
-    for _, r in ipairs(s.rows) do
-        OMQ:Print("  " .. tostring(r.name) .. ": " .. (r.value and string.format("%.1f", r.value) or "not read yet"))
+    if (arg == "points" or arg == "level") and OMQ.GearPoints then
+        OMQ.GearPoints.SetMode(arg == "points" and "points" or "ilvl")
+        OMQ:Print(arg == "points" and "Gear compare: gear points (% of the spec's pre-raid BiS)" or "Gear compare: item level")
+        return
     end
-end, "group item level (show = bring the icon back)")
+    local s = GI.Summary()
+    OMQ:Print(string.format("%s: you %s, group %s, difference %s",
+        points() and "Group gear points" or "Group item level", GI.Value(s.mine) or "?", GI.Value(s.avg) or "?", GI.Text(s.diff)))
+    for _, r in ipairs(s.rows) do
+        local spec = (points() and r.spec) and (" (" .. OMQ.GearPoints.SpecName(r.spec) .. (r.guessed and "?" or "") .. ")") or ""
+        OMQ:Print("  " .. tostring(r.name) .. spec .. ": " .. (GI.Value(r.value) or "not read yet"))
+    end
+end, "group item level (show = bring the icon back, points / level = what is compared)")
