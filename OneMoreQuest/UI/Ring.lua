@@ -8,7 +8,11 @@
 --     again closes it without doing anything.
 --   Hold to open: hold the key, move the mouse towards an icon (it lights up), let go = that icon is used. Back in the
 --     middle (or far outside the ring) nothing is used when the key is let go. A short tap of the key (let go within
---     0.3 s in the middle) mounts (fix 893).
+--     0.3 s in the middle) mounts (fix 893). Fix 927 (MadDadVibe 2026-12-16): the ring stays invisible for the first
+--     0.3 s and out of a fight a key let go within 0.3 s always mounts, wherever the mouse went - a tap never uses a
+--     potion by mistake. In a fight the restricted code has no clock and the addon may not tell it the time (attributes
+--     of the secure ring are locked), so there only the look waits 0.3 s (alpha is not protected); a very fast flick
+--     there still uses the icon in that direction.
 -- Look (decision 896, MadDadVibe chose the mockup): a stone disc with a gold rim and dividers (Media/Ring_Disc<n>),
 -- round sockets with the icons, a lit wedge and glow in hold mode, and the name of the lit or hovered icon in the middle.
 -- Taint: everything is the game's secure templates. The key is a secure action button; its click is wrapped by a
@@ -37,7 +41,7 @@ function R.Layout(n)
 end
 R.AREA = 900             -- size of the invisible square that reads the mouse direction in hold mode
 R.DEAD = 26              -- middle: letting go here does nothing (pixels), a short tap here mounts (hold mode)
-R.TAP = 0.3              -- hold mode: key let go within this many seconds in the middle = mount (timed by R.MarkLong)
+R.TAP = 0.3              -- hold mode: key let go within this many seconds = mount (timed by R.MarkLong); the ring shows after it (fix 927)
 R.HEARTHSTONE = 6948
 -- the class travel spells (mage teleports of both factions, druid, shaman)
 R.TRAVEL = {
@@ -434,6 +438,7 @@ R.KEY_SNIPPET = [=[
         else
             ring:ClearAllPoints()
             ring:SetPoint("CENTER", "$cursor")
+            ring:SetAlpha(1)
             ring:Show()
         end
         return false
@@ -441,6 +446,7 @@ R.KEY_SNIPPET = [=[
     if down then
         ring:ClearAllPoints()
         ring:SetPoint("CENTER", "$cursor")
+        ring:SetAlpha(0)
         ring:Show()
         ring:SetAttribute("omq-long", nil)
         return false
@@ -448,12 +454,23 @@ R.KEY_SNIPPET = [=[
     if not ring:IsShown() then return false end
     local x, y = ring:GetMousePosition()
     ring:Hide()
-    if not x then return false end
+    if not x then
+        -- far outside the ring: a tap out of a fight still mounts (fix 927), else nothing
+        if (PlayerInCombat and PlayerInCombat()) or ring:GetAttribute("omq-long") then return false end
+        local mi = ring:GetAttribute("omq-mount") or 0
+        if mi < 1 then return false end
+        x, y = 0.5, 0.5
+    end
     local area = ring:GetAttribute("omq-area")
     local dead = ring:GetAttribute("omq-dead")
     local dx, dy = (x - 0.5) * area, (y - 0.5) * area
     local bi
-    if dx * dx + dy * dy < dead * dead then
+    local fight = PlayerInCombat and PlayerInCombat()
+    if not fight and not ring:GetAttribute("omq-long") then
+        -- fix 927: let go within 0.3 s (ring not shown yet) = a tap = mount, never the icon in the mouse direction
+        bi = ring:GetAttribute("omq-mount") or 0
+        if bi < 1 then return false end
+    elseif dx * dx + dy * dy < dead * dead then
         -- a short tap in the middle mounts (MadDadVibe 2026-12-12); held longer and back in the middle = nothing
         -- the restricted code has no clock: the ring's own (insecure) update marks "omq-long" after 0.3 s (fix 897).
         -- That works out of a fight only - in a fight no mount anyway, so a tap there does nothing.
@@ -522,7 +539,11 @@ local function slice(i)
     hl:SetAllPoints()
     hl:SetTexture(R.MEDIA .. "Ring_Glow")
     hl:SetAlpha(0.35)
-    b:SetScript("OnEnter", function(self) R.hover = self.entry; tooltip(self); R.Hub() end)
+    b:SetScript("OnEnter", function(self)
+        R.hover = self.entry
+        if R.Seen() then tooltip(self) end
+        R.Hub()
+    end)
     b:SetScript("OnLeave", function() R.hover = nil; R.Hub(); if GameTooltip then GameTooltip:Hide() end end)
     if SecureHandlerWrapScript then SecureHandlerWrapScript(b, "OnClick", ring, "", R.SLICE_POST) end
     ring:SetFrameRef("omq-slice" .. i, b)
@@ -572,6 +593,25 @@ function R.MarkLong(f)
     local now = GetTime and GetTime() or 0
     if R.shownAt and now - R.shownAt > R.TAP then
         f:SetAttribute("omq-long", true)
+        return true
+    end
+    return false
+end
+
+-- hold mode: the ring shows itself only once the key is held longer than a tap (fix 927). SetAlpha is not protected, so
+-- this works in a fight too; the restricted code set alpha 0 on key down.
+local function alpha(f) local a = f and f.GetAlpha and f:GetAlpha(); return type(a) == "number" and a or 1 end
+function R.Seen() return alpha(ring) >= 0.5 end
+function R.Reveal(f)
+    f = f or ring
+    if not (f and f.IsShown and f:IsShown()) then return false end
+    if R.Mode() ~= "hold" then
+        if alpha(f) < 1 then f:SetAlpha(1) end
+        return true
+    end
+    local now = GetTime and GetTime() or 0
+    if R.shownAt and now - R.shownAt > R.TAP then
+        if alpha(f) < 1 then f:SetAlpha(1) end
         return true
     end
     return false
@@ -640,6 +680,7 @@ local function build()
     ring:SetScript("OnUpdate", function(self)
         R.Light()
         R.MarkLong(self)
+        R.Reveal(self)
     end)
     ring:Hide()
     key = CreateFrame("Button", "OneMoreQuestRingKey", UIParent, "SecureActionButtonTemplate")

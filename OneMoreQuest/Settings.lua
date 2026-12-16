@@ -827,7 +827,7 @@ local function allSections()
               get = function() return OMQ.db.options.ring ~= false end,
               set = function(v) OMQ.db.options.ring = v and true or false; if OMQ.Ring then OMQ.Ring.Apply() end end },
             { type = "segment", indent = true, label = "Ring menu use",
-              tip = "Click to open: press the key, the ring shows, click an icon. The key again closes it. Hold to open: hold the key, move the mouse towards an icon (it lights up) and let go to use it; back in the middle nothing is used. A short tap of the key mounts.",
+              tip = "Click to open: press the key, the ring shows, click an icon. The key again closes it. Hold to open: hold the key, move the mouse towards an icon (it lights up) and let go to use it; back in the middle nothing is used. The ring shows after 0.3 s; a shorter tap of the key mounts.",
               options = { "Click to open", "Hold to open" },
               get = function() return OMQ.db.options.ringMode == "hold" and 2 or 1 end,
               set = function(i) OMQ.db.options.ringMode = (i == 2) and "hold" or nil; if OMQ.Ring then OMQ.Ring.Apply() end end },
