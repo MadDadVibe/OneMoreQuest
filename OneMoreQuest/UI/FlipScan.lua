@@ -1675,6 +1675,15 @@ function F.TimeRows()
                           b = all > 0 and string.format("%d%%", math.floor(r.n * 100 / all + 0.5)) or "-", s = r.n, u = "",
                           v = r.from, gain = r.avg, result = r.avg and signed(r.avg) or "-" }
     end
+    local tm, tall = F.SaleMinutes()                     -- MadDadVibe 2026-12-16: time in the selling auction
+    out[#out + 1] = { key = "tm", name = "Time in AH until sold", b = "share", s = "sold", u = "", v = "from here", result = "avg profit" }
+    for i, r in ipairs(tm) do
+        if r.hi or r.n > 0 then
+            out[#out + 1] = { key = "tm" .. i, name = r.name,
+                              b = tall > 0 and string.format("%d%%", math.floor(r.n * 100 / tall + 0.5)) or "-", s = r.n, u = "",
+                              v = r.from, gain = r.avg, result = r.avg and signed(r.avg) or "-" }
+        end
+    end
     return out
 end
 -- fix 777 (MadDadVibe): by equipment slot (head, feet, ..., ring, amulet, trinket each on its own)
@@ -2250,6 +2259,41 @@ function F.HoursToSell()
         from = from - b[i].n
     end
     return b, all, est
+end
+-- MadDadVibe 2026-12-16: how long the selling auction stood until it sold (only the auction that sold, not the ones
+-- that came back before), measured from the post log and the sale mail like "Avg. time to sale"; 30-minute steps in the
+-- first 2 h, then 2-hour steps up to 8 h. A sale later than its auction length + 1 h is a wrong match and is left out.
+F.TIME_IN_AH = { { 0, 30, "0-30 min" }, { 30, 60, "30-60 min" }, { 60, 90, "60-90 min" }, { 90, 120, "90 min-2 h" },
+    { 120, 240, "2-4 h" }, { 240, 360, "4-6 h" }, { 360, 480, "6-8 h" }, { 480, nil, "over 8 h" } }
+function F.SaleMinutes()
+    local gain = {}
+    for _, e in ipairs(db().times or {}) do
+        if e.s == 1 and e.id and e.t then gain[tostring(e.id) .. ":" .. e.t] = e.g or 0 end
+    end
+    local b = {}
+    for i in ipairs(F.TIME_IN_AH) do b[i] = { n = 0, g = 0, gn = 0 } end
+    local all = 0
+    for _, p in ipairs(F.PostEnds()) do
+        if p.sold and p.sold >= 0 and not (p.src and p.src.seed) and p.sold <= ((p.h or 2) + 1) * 3600 then
+            local m = p.sold / 60
+            for i, r in ipairs(F.TIME_IN_AH) do
+                if m >= r[1] and (not r[2] or m < r[2]) then
+                    local g = gain[tostring(p.id) .. ":" .. (p.t + p.sold)]
+                    b[i].n = b[i].n + 1
+                    if g then b[i].g, b[i].gn = b[i].g + g, b[i].gn + 1 end
+                    break
+                end
+            end
+            all = all + 1
+        end
+    end
+    local from = all
+    for i, r in ipairs(F.TIME_IN_AH) do
+        b[i].lo, b[i].hi, b[i].name, b[i].from = r[1], r[2], r[3], from
+        b[i].avg = b[i].gn > 0 and math.floor(b[i].g / b[i].gn + 0.5) or nil
+        from = from - b[i].n
+    end
+    return b, all
 end
 -- decision 813 (MadDadVibe): the average time from the post to the sale, per auction length (2 h / 8 h), from the post
 -- log (1.15.0 on) and the sale mails; auctions taken over from the AH (seed) have no known post time and do not count
