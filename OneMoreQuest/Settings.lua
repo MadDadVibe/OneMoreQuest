@@ -380,6 +380,14 @@ local function allSections()
                   OMQ.db.options.groupILvl = v and true or false
                   if OMQ.GroupILvl then OMQ.GroupILvl.Render() end
               end },
+            -- decision 920: my item level in the character window
+            { type = "check", label = "My item level in the character window",
+              tip = "A round icon below the lower trinket slot of the character window shows your average item level (no shirt, no tabard, empty slots not counted). Hover shows the item level of every slot.",
+              get = function() return OMQ.db.options.myILvl ~= false end,
+              set = function(v)
+                  OMQ.db.options.myILvl = v and true or false
+                  if OMQ.MyILvl then OMQ.MyILvl.Render() end
+              end },
             { type = "check", label = "Alt on an item: compare with the group",
               tip = "Hold Alt while hovering an item to see how it compares for every group member.",
               get = function() return OMQ.db.options.compare ~= false end,
