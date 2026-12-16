@@ -119,20 +119,76 @@ function BC.TabPoints(i)
     return tonumber(v)
 end
 
--- my spec from the talents (the tree with the most points); without points the preferred role decides
+-- learned points per talent tree of the ACTIVE talent group: { p1, p2, p3 } or nil when nothing can be read
+-- (the game's tree info, else the Talent Plan's reading of the Forever talent nodes, keys "tree.row.col")
+function BC.TreePoints()
+    local per, any = { 0, 0, 0 }, false
+    for t = 1, 3 do
+        local p = BC.TabPoints(t)
+        if p and p > 0 then per[t] = p; any = true end
+    end
+    if any then return per end
+    local TP = OMQ.TalentPlan
+    if TP and TP.ReadGame then
+        local ok, c = pcall(TP.ReadGame)
+        if ok and type(c) == "table" and type(c.ranks) == "table" then
+            for key, r in pairs(c.ranks) do
+                local t = tonumber(tostring(key):sub(1, 1))
+                if t and per[t] and tonumber(r) and r > 0 then per[t] = per[t] + r; any = true end
+            end
+        end
+    end
+    return any and per or nil
+end
+
+-- Dual Spec (decision 926): the active talent group (1 or 2) and how many the character has
+local function call(f, ...)
+    if type(f) ~= "function" then return nil end
+    local ok, v = pcall(f, ...)
+    if ok and type(v) == "number" and not (issecretvalue and issecretvalue(v)) then return v end
+end
+function BC.Group()
+    local g = call(GetActiveTalentGroup)
+        or (C_SpecializationInfo and call(C_SpecializationInfo.GetActiveSpecGroup))
+    return (g == 2) and 2 or 1
+end
+function BC.NumGroups()
+    local n = call(GetNumTalentGroups)
+        or (C_SpecializationInfo and call(C_SpecializationInfo.GetNumSpecGroups))
+    return (n and n >= 2) and 2 or 1
+end
+
+-- " (spec 2)" behind the spec name when the character has Dual Spec, else ""
+function BC.GroupText()
+    if BC.NumGroups() < 2 then return "" end
+    return " (spec " .. BC.Group() .. ")"
+end
+
+-- the role chosen for the active talent group (Preferred Role), nil without a choice
+function BC.GroupRole()
+    local st = store()
+    return st.roles and st.roles[BC.Group()] or nil
+end
+-- the role that picks between two specs of one tree (feral cat/bear): the group's choice, else the old option
+function BC.RawRole()
+    return BC.GroupRole() or (OMQ.db and OMQ.db.options and OMQ.db.options.role) or nil
+end
+
+-- my spec from the talents of the active group (the tree with the most points); without points the role decides
 function BC.Detect()
     local specs = BC.Specs()
     if #specs == 0 then return nil end
     local best, bp = nil, 0
+    local per = BC.TreePoints()
     for t = 1, 3 do
-        local p = BC.TabPoints(t)
+        local p = per and per[t]
         if p and p > bp then best, bp = t, p end
     end
     if not best and GetSpecialization then
         local ok, s = pcall(GetSpecialization)
         if ok and tonumber(s) then best = tonumber(s) end
     end
-    local role = OMQ.Score and OMQ.Score.MyRole and OMQ.Score.MyRole() or nil
+    local role = BC.RawRole()
     if best then
         local first, same
         for _, s in ipairs(specs) do
@@ -146,14 +202,95 @@ function BC.Detect()
     for _, s in ipairs(specs) do if s.role == role and s.tab > 0 then return s end end
     return specs[1]
 end
-function BC.Current()
+
+-- the choice made before Dual Spec support (one spec for the character) goes to the talent group it fits:
+-- the active one when its talents are of that tree, else the other one (once the talents can be read)
+function BC.Migrate()
     local st = store()
-    return (st.spec and BC.SpecByKey(st.spec)) or BC.Detect()
+    if not st.spec then return end
+    local per = BC.TreePoints()
+    if not per then return end
+    local old = BC.SpecByKey(st.spec)
+    local g = BC.Group()
+    local target = g
+    if old and BC.NumGroups() == 2 then
+        local det = BC.Detect()
+        if det and det.tab ~= old.tab then target = (g == 1) and 2 or 1 end
+    end
+    st.specs = st.specs or {}
+    if st.specs[target] == nil then st.specs[target] = st.spec end
+    st.spec = nil
 end
+
+-- my spec: my choice for the active talent group, else my talents (kept 1 s: tooltips and scans ask often)
+local curSpec, curAt
+function BC.Current()
+    local t = GetTime and GetTime() or 0
+    if curAt and t - curAt < 1 and t >= curAt then return curSpec end
+    BC.Migrate()
+    local st = store()
+    local key = (st.specs and st.specs[BC.Group()]) or st.spec
+    curSpec, curAt = (key and BC.SpecByKey(key)) or BC.Detect(), t
+    return curSpec
+end
+function BC.Forget() curAt = nil end
 function BC.SetSpec(key)
-    store().spec = key
-    if OMQ.Score and OMQ.Score.ForgetSpec then OMQ.Score.ForgetSpec() end   -- the item score follows the spec (decision 923)
+    local st, g = store(), BC.Group()
+    BC.Migrate()
+    st.specs = st.specs or {}
+    st.specs[g] = key
+    if st.roles then st.roles[g] = nil end
+    BC.Forget()                 -- the role follows the chosen spec
+    BC.SpecChanged(true)
     BC:Render()
+end
+-- Preferred Role for the active talent group: a chosen spec of another role is dropped; when the talents point to
+-- a spec of another role, the first spec of the new role becomes the group's choice (spec and role stay one)
+function BC.SetRole(r)
+    local st, g = store(), BC.Group()
+    BC.Migrate()
+    st.roles = st.roles or {}
+    st.roles[g] = r
+    st.specs = st.specs or {}
+    local cur = st.specs[g] and BC.SpecByKey(st.specs[g])
+    if cur and cur.role ~= r then st.specs[g] = nil end
+    local det = not st.specs[g] and BC.Detect()
+    if det and det.role ~= r then
+        for _, s in ipairs(BC.Specs()) do if s.role == r and (s.tab or 0) > 0 then st.specs[g] = s.key; break end end
+    end
+    BC.Forget()
+    BC.SpecChanged(true)
+end
+
+-- after a spec switch (talent group, talents, my choice): item score, gear points and the dads follow
+local lastSig
+function BC.SpecChanged(force)
+    BC.Forget()
+    local ok, s = pcall(BC.Current)
+    local SC = OMQ.Score
+    local sig = tostring(ok and type(s) == "table" and s.key or "-") .. "|" .. tostring(SC and SC.MyRole and SC.MyRole() or "")
+    if sig == lastSig and not force then return false end
+    local first = lastSig == nil
+    lastSig = sig
+    if SC and SC.ForgetSpec then SC.ForgetSpec() end
+    if OMQ.MyILvl and OMQ.MyILvl.Render then pcall(OMQ.MyILvl.Render) end
+    if OMQ.GroupILvl and OMQ.GroupILvl.Render then pcall(OMQ.GroupILvl.Render) end
+    if BC.IsOpen and BC:IsOpen() then BC:Render() end
+    if not first and OMQ.Gear and OMQ.Gear.Send then OMQ.Gear:Send({}) end   -- the others learn the new role
+    return true
+end
+do
+    local ev = CreateFrame("Frame")
+    for _, e in ipairs({ "ACTIVE_TALENT_GROUP_CHANGED", "PLAYER_TALENT_UPDATE", "CHARACTER_POINTS_CHANGED",
+                         "TRAIT_CONFIG_UPDATED", "PLAYER_ENTERING_WORLD" }) do
+        pcall(ev.RegisterEvent, ev, e)
+    end
+    local pending = false
+    ev:SetScript("OnEvent", function()
+        if pending then return end
+        pending = true
+        C_Timer.After(1, function() pending = false; BC.SpecChanged() end)
+    end)
 end
 function BC.ListKind() return store().list or "B" end
 function BC.SetList(k) store().list = k; BC:Render() end
@@ -495,6 +632,7 @@ end
 
 function BC:Render()
     if not win then return end
+    BC.Forget()                                         -- the window always reads the spec afresh
     local class = myClass()
     local specs = BC.Specs(class)
     local cur = BC.Current()
@@ -530,7 +668,7 @@ function BC:Render()
         nextHead:Hide(); noteFs:Hide()
         listBtns[1]:Hide(); listBtns[2]:Hide()
         local what = (tab == "ench") and "Enchants" or "Raid consumables"
-        view.sub = cur and string.format("%s %s - %s", cur.name, (kind == "B") and "Pre-Raid BiS" or "Realistic", what)
+        view.sub = cur and string.format("%s%s %s - %s", cur.name, BC.GroupText(), (kind == "B") and "Pre-Raid BiS" or "Realistic", what)
             or "No BiS list for your class."
         sub:SetText(view.sub)
         local y = OMQ.BisExtras.Render(win, tab, cur, kind, TOP)
@@ -573,7 +711,7 @@ function BC:Render()
     end
     local n = math.min(#list, MAX_ROWS)
     view.have, view.total = have, n
-    view.sub = cur and string.format("%s %s - %d of %d items", cur.name, (kind == "B") and "Pre-Raid BiS" or "Realistic", have, n)
+    view.sub = cur and string.format("%s%s %s - %d of %d items", cur.name, BC.GroupText(), (kind == "B") and "Pre-Raid BiS" or "Realistic", have, n)
         or "No BiS list for your class."
     sub:SetText(view.sub)
     local y = TOP - n * ROW_H - 8

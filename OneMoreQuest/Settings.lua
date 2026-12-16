@@ -566,7 +566,7 @@ local function allSections()
               set = function(v) OMQ.db.options.qol.reagentBag = v and true or false; if OMQ.BagKey then OMQ.BagKey.Apply() end end },
             -- decision 203: the role for the item score, as spec icons
             { type = "choice", label = "Preferred Role", names = true,
-              tip = "Your role for the item score the other dads see on Alt. The stats of an item are weighted for your class and this role. Damage is the default.",
+              tip = "Your role for the item score the other dads see on Alt. The stats of an item are weighted for your class and this role. With Dual Spec each spec keeps its own role; without a choice the role follows the spec of your talents (or your choice in the BiS Check).",
               options = (function()
                   local out = {}
                   for i, r in ipairs(OMQ.Score and OMQ.Score.RoleChoices() or {}) do

@@ -7,7 +7,8 @@
 --               x GP.LevelShare(level) (items of a lower level carry fewer stats: (level + 5) / 65, at most 1)
 -- 100 % = gear as good as the pre-raid BiS, scaled to the level. Hit and crit weights follow the level (decision 826),
 -- for the worn items and for the reference alike.
--- Spec: mine from the BiS Check (my choice there, else my talents); dads from the role they send with their gear;
+-- Spec: mine from the BiS Check for the active talent group (Dual Spec, decision 926: my choice there for that
+-- group, else its talents); dads from the role they send with their gear;
 -- everybody else from the talent tree with the most points at the inspect, else from the group role, else the first
 -- spec of the class (marked as a guess).
 -- Mode: OMQDB.options.gearCompare = "points" or nil (item level). Left click on either icon switches both.

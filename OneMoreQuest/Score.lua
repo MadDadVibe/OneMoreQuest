@@ -607,13 +607,24 @@ end
 -- My role (option in the full options window, sent with the gear)
 ----------------------------------------------------------------------
 function SC.MyClass() local _, c = UnitClass("player"); return c end
+-- Dual Spec (decision 926): the role follows the active talent group: the role chosen for it, else the role of
+-- its spec (my choice in the BiS Check or my talents), else the old account-wide option
 function SC.MyRole()
+    local class = SC.MyClass()
+    local BC = OMQ.BisCheck
+    if BC and BC.Current then
+        local okR, chosen = pcall(function() return BC.GroupRole and BC.GroupRole() end)
+        if okR and chosen and SC.RoleOf(class, chosen) == chosen then return chosen end
+        local ok, s = pcall(BC.Current)
+        if ok and type(s) == "table" and s.role and SC.RoleOf(class, s.role) == s.role then return s.role end
+    end
     local r = OMQ.db and OMQ.db.options and OMQ.db.options.role
-    return SC.RoleOf(SC.MyClass(), r) or "damage"
+    return SC.RoleOf(class, r) or "damage"
 end
 function SC.SetMyRole(r)
     OMQ.db.options.role = r
-    if OMQ.Gear then OMQ.Gear:Send({}) end          -- the others learn the new role
+    if OMQ.BisCheck and OMQ.BisCheck.SetRole then OMQ.BisCheck.SetRole(r)      -- sends the gear role itself
+    elseif OMQ.Gear then OMQ.Gear:Send({}) end      -- the others learn the new role
 end
 function SC.RoleChoices()
     local c = SC.MyClass()

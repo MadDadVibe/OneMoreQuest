@@ -40,7 +40,8 @@ local function idOf(link) return type(link) == "string" and tonumber(link:match(
 -- the verdicts are kept per item link; a change of the worn gear, the level or the role starts over
 local cache, sig = {}, nil
 local function signature()
-    local parts = { tostring(UnitLevel and UnitLevel("player")), tostring(OMQ.Score and OMQ.Score.MyRole and OMQ.Score.MyRole()) }
+    local parts = { tostring(UnitLevel and UnitLevel("player")), tostring(OMQ.Score and OMQ.Score.MyRole and OMQ.Score.MyRole()),
+        tostring(OMQ.Score and OMQ.Score.AutoSpec and OMQ.Score.AutoSpec(OMQ.Score.MyClass(), OMQ.Score.MyRole())) }   -- Dual Spec (926)
     for _, s in ipairs(OMQ.Gear and OMQ.Gear.SLOTS or {}) do parts[#parts + 1] = worn(s) or "" end
     return table.concat(parts, "|")
 end
