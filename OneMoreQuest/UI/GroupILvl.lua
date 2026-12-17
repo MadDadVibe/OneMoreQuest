@@ -384,7 +384,7 @@ local function tooltip(self)
     end
     GameTooltip:AddLine(pts and "Left click: show item level" or "Left click: show gear points", 0.6, 0.6, 0.6)
     GameTooltip:AddLine("Right click: hide for this group", 0.6, 0.6, 0.6)
-    GameTooltip:AddLine("Shift + left click: rolls of this dungeon", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("Shift + left click: rolls of this dungeon or the last place", 0.6, 0.6, 0.6)
     GameTooltip:Show()
 end
 

@@ -11,9 +11,10 @@
 -- Decision 929 (MadDadVibe): the whole card takes the same clicks as the big icon while I may still choose (left = Need,
 -- right = Greed, Shift + right = Pass); Shift/Ctrl + left on the item icon still links / tries it on. Option
 -- "Roll buttons on the cards" (options.lootRollButtons, default on) shows or hides the three small buttons.
--- Decision 930 (MadDadVibe): every finished roll inside a dungeon/raid is kept (OMQ.db.lootRollHist, per character,
--- survives /reload, starts fresh in the next other instance). Shift + left click on the round group icon opens them all
--- again as grey cards (newest first) and closes them again; right click on a grey card (not its icon) closes that card.
+-- Decision 930 (MadDadVibe): every finished roll is kept; fix 931: for good, everywhere, with place and date
+-- (OMQ.db.lootRollLog[guid], newest first, at most L.HIST_MAX). Shift + left click on the round group icon opens the
+-- rolls of the current/last place again as grey cards (newest first) and closes them again; right click on a grey card
+-- (not its icon) closes that card.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -73,30 +74,37 @@ end
 
 L.HINT_CLICKS = "Left click: Need   Right click: Greed   Shift + right click: Pass"
 L.HINT_CLOSE = "Right click: close"
-L.HIST_MAX = 150         -- rolls kept for one dungeon/raid
+L.HIST_MAX = 5000        -- fix 931: rolls kept for good per character (the oldest drop out)
 L.HIST_SHOW = 15         -- grey cards opened at once (newest)
 
 ----------------------------------------------------------------------
--- Decision 930: rolls of the current/last dungeon or raid
+-- Decision 930 / fix 931: every finished roll is kept for good; the group icon opens the current/last place
 ----------------------------------------------------------------------
--- instance id of the dungeon/raid I am in, nil outside
-function L.InstanceKey()
-    if not GetInstanceInfo then return nil end
-    local ok, name, kind, _, _, _, _, _, iid = pcall(GetInstanceInfo)
-    if not ok or (kind ~= "party" and kind ~= "raid") then return nil end
-    return tostring(iid or name)
+-- where I am: dungeon/raid by instance id, outside by zone; second value = name to show
+function L.PlaceKey()
+    if GetInstanceInfo then
+        local ok, name, kind, _, _, _, _, _, iid = pcall(GetInstanceInfo)
+        if ok and (kind == "party" or kind == "raid") then return "i:" .. tostring(iid or name), str(name) and name or nil end
+    end
+    local z = (GetRealZoneText and GetRealZoneText()) or (GetZoneText and GetZoneText()) or nil
+    if not str(z) or z == "" then z = "?" end
+    return "z:" .. z, z
 end
 
--- the kept list of this character; a new other instance starts it fresh
-function L.History(inst)
+-- the kept list of this character, newest first (OMQ.db.lootRollLog[guid]); the v1.70.0 store moves over once
+function L.History()
     if not OMQ.db then return nil end
     local me = (UnitGUID and UnitGUID("player")) or "?"
-    local h = OMQ.db.lootRollHist
-    if type(h) ~= "table" or h.guid ~= me or type(h.list) ~= "table" then
-        h = { guid = me, list = {} }; OMQ.db.lootRollHist = h
+    OMQ.db.lootRollLog = type(OMQ.db.lootRollLog) == "table" and OMQ.db.lootRollLog or {}
+    local old = OMQ.db.lootRollHist
+    if type(old) == "table" and type(old.list) == "table" and old.guid and not OMQ.db.lootRollLog[old.guid] then
+        for _, x in ipairs(old.list) do x.place = x.place or ("i:" .. tostring(old.inst)) end
+        OMQ.db.lootRollLog[old.guid] = old.list
     end
-    if inst and h.inst ~= inst then h.inst, h.list = inst, {} end
-    return h
+    OMQ.db.lootRollHist = nil
+    local list = OMQ.db.lootRollLog[me]
+    if type(list) ~= "table" then list = {}; OMQ.db.lootRollLog[me] = list end
+    return list
 end
 
 local function copy(t)
@@ -105,19 +113,18 @@ local function copy(t)
     return o
 end
 
--- a finished card inside a dungeon/raid goes into the kept list (once)
+-- a finished card goes into the kept list (once), with place and date
 function L.Remember(e)
     if type(e) ~= "table" or e.snap or e.hist or e.test or e.sample or not str(e.link) then return nil end
-    local inst = L.InstanceKey()
-    if not inst then return nil end
-    local h = L.History(inst)
-    if not h then return nil end
-    local s = { link = e.link, key = e.key, rolls = copy(e.rolls), order = copy(e.order), winner = e.winner,
+    local list = L.History()
+    if not list then return nil end
+    local place, where = L.PlaceKey()
+    local s = { place = place, where = where, link = e.link, key = e.key, rolls = copy(e.rolls), order = copy(e.order), winner = e.winner,
                 winHow = e.winHow, winNum = e.winNum, allPassed = e.allPassed, ended = e.ended,
                 t = (time and time()) or 0 }
     e.snap = s
-    table.insert(h.list, 1, s)                   -- newest first
-    while #h.list > L.HIST_MAX do table.remove(h.list) end
+    table.insert(list, 1, s)                     -- newest first
+    while #list > L.HIST_MAX do table.remove(list) end
     return s
 end
 
@@ -133,13 +140,13 @@ function L.ToggleHistory()
         L.Render()
         return false
     end
-    local h = L.History(L.InstanceKey())
-    local list = h and h.list or {}
+    local list = L.History() or {}
+    local place = list[1] and list[1].place      -- the current/last place: the newest rolls of one place in a row
     local live = {}
     for _, e in ipairs(entries) do if e.snap then live[e.snap] = true end end
     local n = 0
     for _, s in ipairs(list) do
-        if n >= L.HIST_SHOW then break end
+        if n >= L.HIST_SHOW or s.place ~= place then break end
         if not live[s] then
             local e = copy(s)
             e.rolls, e.order = e.rolls or {}, e.order or {}
@@ -148,7 +155,7 @@ function L.ToggleHistory()
             n = n + 1
         end
     end
-    if n == 0 and OMQ.Print then OMQ:Print("Roll view: no finished rolls in this dungeon yet") end
+    if n == 0 and OMQ.Print then OMQ:Print("Roll view: no finished rolls yet") end
     L.Render()
     return n > 0
 end
