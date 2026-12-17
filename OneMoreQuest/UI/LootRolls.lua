@@ -37,7 +37,7 @@ L.POP_GAP = 24           -- space between icons of several items that drop at on
 L.ICON = 34
 L.FLY_HOLD = 2.0         -- seconds in the middle
 L.FLY_TIME = 1.0         -- seconds of the way to its place
-L.CLICK_HOVER = 0.5      -- fix 916: seconds on the big icon before a click rolls
+L.CLICK_WAIT = 0.5       -- fix 928: seconds after the big icon appears before a click rolls (hover does not matter)
 L.PRIO = { need = 3, greed = 2, de = 2, pass = 0 }
 L.WORD = { need = "Need", greed = "Greed", de = "Disenchant", pass = "Pass" }
 
@@ -797,11 +797,12 @@ function L.Release(e, t)
     L.FlyWatch()
 end
 
--- fix 916: a click on the big icon after hovering long enough rolls; false = nothing done
+-- fix 916: a click on the big icon rolls; false = nothing done. Fix 928 (MadDadVibe): the first L.CLICK_WAIT s after
+-- the icon appeared a click does nothing; after that every click counts at once, also right when the mouse comes on
 function L.PopClick(e, button, t)
-    if type(e) ~= "table" or not e.hover then return false end
+    if type(e) ~= "table" or not e.fly or e.popDone then return false end
     t = t or now()
-    if t - e.hover < L.CLICK_HOVER then return false end
+    if t - (e.t0 or e.fly) < L.CLICK_WAIT then return false end
     local shift = IsShiftKeyDown and IsShiftKeyDown()
     local rollType
     if button == "LeftButton" and not shift then rollType = 1
@@ -849,7 +850,7 @@ function L.PopFrame(c)
         GameTooltip:Show()
         self.tipShown = true
     end)
-    -- fix 916 (MadDadVibe): after L.CLICK_HOVER s on the icon a click chooses: left = Need, right = Greed,
+    -- fix 916 (MadDadVibe): from L.CLICK_WAIT s after the icon appeared (fix 928) a click chooses: left = Need, right = Greed,
     -- Shift + right = Pass; the icon then glides to its card at once
     f:SetScript("OnMouseUp", function(self, button) L.PopClick(c.entry, button) end)
     f:SetScript("OnLeave", function(self)
