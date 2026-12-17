@@ -11,6 +11,9 @@
 -- Decision 929 (MadDadVibe): the whole card takes the same clicks as the big icon while I may still choose (left = Need,
 -- right = Greed, Shift + right = Pass); Shift/Ctrl + left on the item icon still links / tries it on. Option
 -- "Roll buttons on the cards" (options.lootRollButtons, default on) shows or hides the three small buttons.
+-- Decision 930 (MadDadVibe): every finished roll inside a dungeon/raid is kept (OMQ.db.lootRollHist, per character,
+-- survives /reload, starts fresh in the next other instance). Shift + left click on the round group icon opens them all
+-- again as grey cards (newest first) and closes them again; right click on a grey card (not its icon) closes that card.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -69,6 +72,94 @@ function L.ButtonsShown()
 end
 
 L.HINT_CLICKS = "Left click: Need   Right click: Greed   Shift + right click: Pass"
+L.HINT_CLOSE = "Right click: close"
+L.HIST_MAX = 150         -- rolls kept for one dungeon/raid
+L.HIST_SHOW = 15         -- grey cards opened at once (newest)
+
+----------------------------------------------------------------------
+-- Decision 930: rolls of the current/last dungeon or raid
+----------------------------------------------------------------------
+-- instance id of the dungeon/raid I am in, nil outside
+function L.InstanceKey()
+    if not GetInstanceInfo then return nil end
+    local ok, name, kind, _, _, _, _, _, iid = pcall(GetInstanceInfo)
+    if not ok or (kind ~= "party" and kind ~= "raid") then return nil end
+    return tostring(iid or name)
+end
+
+-- the kept list of this character; a new other instance starts it fresh
+function L.History(inst)
+    if not OMQ.db then return nil end
+    local me = (UnitGUID and UnitGUID("player")) or "?"
+    local h = OMQ.db.lootRollHist
+    if type(h) ~= "table" or h.guid ~= me or type(h.list) ~= "table" then
+        h = { guid = me, list = {} }; OMQ.db.lootRollHist = h
+    end
+    if inst and h.inst ~= inst then h.inst, h.list = inst, {} end
+    return h
+end
+
+local function copy(t)
+    local o = {}
+    for k, v in pairs(t) do o[k] = type(v) == "table" and copy(v) or v end
+    return o
+end
+
+-- a finished card inside a dungeon/raid goes into the kept list (once)
+function L.Remember(e)
+    if type(e) ~= "table" or e.snap or e.hist or e.test or e.sample or not str(e.link) then return nil end
+    local inst = L.InstanceKey()
+    if not inst then return nil end
+    local h = L.History(inst)
+    if not h then return nil end
+    local s = { link = e.link, key = e.key, rolls = copy(e.rolls), order = copy(e.order), winner = e.winner,
+                winHow = e.winHow, winNum = e.winNum, allPassed = e.allPassed, ended = e.ended,
+                t = (time and time()) or 0 }
+    e.snap = s
+    table.insert(h.list, 1, s)                   -- newest first
+    while #h.list > L.HIST_MAX do table.remove(h.list) end
+    return s
+end
+
+function L.HistoryOpen()
+    for _, e in ipairs(entries) do if e.hist then return true end end
+    return false
+end
+
+-- Shift + left click on the group icon: open all kept rolls as grey cards, or close them again
+function L.ToggleHistory()
+    if L.HistoryOpen() then
+        for i = #entries, 1, -1 do if entries[i].hist then table.remove(entries, i) end end
+        L.Render()
+        return false
+    end
+    local h = L.History(L.InstanceKey())
+    local list = h and h.list or {}
+    local live = {}
+    for _, e in ipairs(entries) do if e.snap then live[e.snap] = true end end
+    local n = 0
+    for _, s in ipairs(list) do
+        if n >= L.HIST_SHOW then break end
+        if not live[s] then
+            local e = copy(s)
+            e.rolls, e.order = e.rolls or {}, e.order or {}
+            e.hist, e.done, e.t0 = true, now(), now()
+            entries[#entries + 1] = e
+            n = n + 1
+        end
+    end
+    if n == 0 and OMQ.Print then OMQ:Print("Roll view: no finished rolls in this dungeon yet") end
+    L.Render()
+    return n > 0
+end
+
+-- right click on a grey card: that card goes
+function L.Dismiss(e)
+    if type(e) ~= "table" or not e.done or e.sample then return false end
+    for i = #entries, 1, -1 do if entries[i] == e then table.remove(entries, i) end end
+    L.Render()
+    return true
+end
 
 ----------------------------------------------------------------------
 -- Parsing the chat lines
@@ -222,10 +313,11 @@ function L.OnMsg(msg)
             e.done, e.winner = now(), x.who
             local r = e.rolls[x.who]
             e.winHow, e.winNum = x.how or (r and r.how), x.num or (r and r.num)
+            L.Remember(e)
         end
     elseif x.kind == "allpass" then
         local e = findEntry(key, function() return true end)
-        if e then e.done, e.allPassed = now(), true end
+        if e then e.done, e.allPassed = now(), true; L.Remember(e) end
     end
     L.Render()
     return x
@@ -321,10 +413,13 @@ function L.Tick()
     local changed = false
     for i = #entries, 1, -1 do
         local e = entries[i]
-        if e.done and t - e.done >= L.KEEP then
+        if e.hist then
+            -- decision 930: opened kept rolls stay until closed
+        elseif e.done and t - e.done >= L.KEEP then
             table.remove(entries, i); changed = true
         elseif not e.done and t - e.t0 > ((e.dur and e.rollID) and (e.dur + L.LATE) or L.NO_TIME) then
             e.done, e.ended = t, true; changed = true
+            L.Remember(e)
         end
     end
     if changed or #entries > 0 then L.Render() end
@@ -391,7 +486,10 @@ local function cardTip(owner, c)
         GameTooltip:AddLine("Drag the icon to move the view", 0.7, 0.85, 1)
     else
         if c.entry and str(c.entry.link) and GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(c.entry.link) end
-        if L.CanChoose(c.entry) then GameTooltip:AddLine(L.HINT_CLICKS, 0.7, 0.85, 1) end
+        if L.CanChoose(c.entry) then GameTooltip:AddLine(L.HINT_CLICKS, 0.7, 0.85, 1)
+        elseif owner == c and type(c.entry) == "table" and c.entry.done and not c.entry.sample then
+            GameTooltip:AddLine(L.HINT_CLOSE, 0.7, 0.85, 1)
+        end
     end
     GameTooltip:Show()
 end
@@ -618,7 +716,11 @@ local function makeCard(i)
     end)
     c.icon = b
     -- decision 929: the card itself takes the roll clicks (its buttons and +/- keep their own)
-    c:SetScript("OnMouseUp", function(self, button) L.CardClick(c.entry, button) end)
+    c:SetScript("OnMouseUp", function(self, button)
+        -- decision 930: right click on a grey card (not on its icon) closes it
+        if button == "RightButton" and type(c.entry) == "table" and c.entry.done and not moveMode then L.Dismiss(c.entry); return end
+        L.CardClick(c.entry, button)
+    end)
     c:SetScript("OnEnter", function(self) cardTip(self, c) end)
     c:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     c.name = c:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -711,8 +813,8 @@ local function paint(c, e)
     -- roll buttons while I may still choose; the time and the name move left of them
     local choose = L.CanChoose(e)
     local allowed = choose and L.Allowed(e) or nil
-    -- decision 929: the card catches the mouse only while I may choose (a grey card lets the camera turn)
-    if c.EnableMouse then c:EnableMouse(choose and true or false) end
+    -- decision 929: the card catches the mouse only while I may choose; decision 930: a grey card too (right click closes)
+    if c.EnableMouse then c:EnableMouse((choose or (e.done and not e.sample)) and true or false) end
     local showButtons = choose and L.ButtonsShown()
     for _, rb in ipairs(c.buttons) do
         if showButtons then

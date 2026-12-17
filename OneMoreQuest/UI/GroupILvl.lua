@@ -384,6 +384,7 @@ local function tooltip(self)
     end
     GameTooltip:AddLine(pts and "Left click: show item level" or "Left click: show gear points", 0.6, 0.6, 0.6)
     GameTooltip:AddLine("Right click: hide for this group", 0.6, 0.6, 0.6)
+    GameTooltip:AddLine("Shift + left click: rolls of this dungeon", 0.6, 0.6, 0.6)
     GameTooltip:Show()
 end
 
@@ -407,6 +408,11 @@ local function build()
     frame.text = text
     frame:SetScript("OnClick", function(self, button)
         if button == "RightButton" then GameTooltip:Hide(); GI.Hide(); return end
+        -- decision 930: Shift + left click opens/closes the rolls of this dungeon/raid
+        if IsShiftKeyDown and IsShiftKeyDown() then
+            if OMQ.LootRolls and OMQ.LootRolls.ToggleHistory then OMQ.LootRolls.ToggleHistory() end
+            return
+        end
         if OMQ.GearPoints then
             OMQ.GearPoints.Toggle()
             if GameTooltip.IsOwned and GameTooltip:IsOwned(self) then tooltip(self) end
