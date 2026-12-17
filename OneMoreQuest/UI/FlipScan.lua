@@ -115,6 +115,16 @@ F.KNIGHT_PLATE = 40       -- false: Knight everywhere
 F.DUAL_SUFFIX = { defender = true }   -- decision 760: always on in the Dual Spec profile; fix 801 (MadDadVibe): Healer and Champion out, they do not sell
 F.DUAL_KNIGHT = 38        -- decision 760: Knight on plate from level 38 in Dual Spec
 F.KNIGHT_MAIL = { 10, 39 } -- fix 741 (MadDadVibe): Knight also on mail ("Schwere Ruestung") of required level 10-39
+-- decision 933 (MadDadVibe, from the flip data of 27.11.-17.12.): suffix + armor kind (1 cloth .. 4 plate) that sold
+-- badly need a bigger gap (the ratio times WEAK_RATIO, 2x -> 2.5x); Beast on cloth is never looked for
+F.WEAK = { elder = { [2] = true, [3] = true }, bandit = { [3] = true } }
+F.WEAK_RATIO = 1.25
+F.SKIP_KIND = { beast = { [1] = true } }
+function F.IsWeak(suffix, c, sc)
+    return c == 4 and suffix ~= nil and F.WEAK[suffix] ~= nil and F.WEAK[suffix][sc] == true or false
+end
+-- decision 933 (MadDadVibe): from required level 50 a flip must bring at least 1 gold (the minimum profit otherwise)
+F.HIGH_PROFIT_LEVEL, F.MIN_PROFIT_HIGH = 50, 10000
 function F.KnightFits(c, sc, level)
     if not F.KNIGHT_PLATE then return true end
     local l = level or 0
@@ -279,6 +289,8 @@ function F.Consider(e)
     if e.suffix and F.OFF[e.suffix] and not (m.dual and F.DUAL_SUFFIX[e.suffix]) then e.suffix = nil end   -- fix 739, decision 760
     if e.suffix == "knight" and not F.KnightFits(c, sc, e.level) and not (m.dual and c == 4 and sc == 4 and (e.level or 0) >= F.DUAL_KNIGHT) then e.suffix = nil end   -- fixes 739, 741, decision 760
     if e.suffix and c == 2 and not (F.CASTER[e.suffix] and F.WEAPON_KINDS[sc]) then e.suffix = nil end   -- fixes 723, 729
+    if e.suffix and c == 4 and F.SKIP_KIND[e.suffix] and F.SKIP_KIND[e.suffix][sc] then e.suffix = nil end   -- decision 933
+    e.weak = F.IsWeak(e.suffix, c, sc) or nil              -- decision 933: a bigger gap needed
     e.match = (e.suffix ~= nil and (q == nil or q == 2)) and true or false
     return e.match
 end
@@ -314,16 +326,19 @@ function F.ExpectedProfit(price, sell)
     return math.floor(s * (1 - F.CUT)) - price
 end
 -- the verdict of an item's offers: nil, or { kind = "gap" | "few", n, sell, maxBuy, buy = offers to buy, cost, profit }
-function F.Judge(offers, method, level, vendor)
+function F.Judge(offers, method, level, vendor, weak)
     local m = F.METHODS[method or "flip"] or F.METHODS.flip
     local n = #offers
     if n == 0 then return nil end
+    local ratio = m.ratio * (weak and F.WEAK_RATIO or 1)   -- decision 933
+    local minP = F.MIN_PROFIT
+    if minP and type(level) == "number" and level >= F.HIGH_PROFIT_LEVEL then minP = math.max(minP, F.MIN_PROFIT_HIGH) end   -- decision 933
     local sell, maxBuy, kind
     if n >= m.nth then
         local c1, cn = offers[1].unit, offers[m.nth].unit
-        if cn < c1 * m.ratio then return nil end
+        if cn < c1 * ratio then return nil end
         kind, sell = "gap", cn - 1
-        maxBuy = math.floor(sell / m.ratio)
+        maxBuy = math.floor(sell / ratio)
     elseif m.few then
         kind, maxBuy = "few", F.CHEAP - 1
     elseif m.single and n == 1 and vendor then             -- decision 746: the only offer, at most 2x the vendor price
@@ -334,7 +349,7 @@ function F.Judge(offers, method, level, vendor)
     maxBuy = math.min(maxBuy, F.BuyLimit(m, vendor, level))   -- fixes 724, 733, 744, 747, 755
     local buy, cost, profit = {}, 0, 0
     for _, o in ipairs(offers) do
-        if not o.mine and o.qty == 1 and o.unit <= maxBuy and (not F.MIN_PROFIT or F.ExpectedProfit(o.unit, sell) >= F.MIN_PROFIT) then
+        if not o.mine and o.qty == 1 and o.unit <= maxBuy and (not minP or F.ExpectedProfit(o.unit, sell) >= minP) then
             buy[#buy + 1] = o
             cost = cost + o.buyout
             if sell then profit = profit + math.floor(sell * (1 - F.CUT)) - o.buyout end
@@ -360,7 +375,8 @@ function F.Take(e, offers, check)
     r.level = e.level or r.level or reqLevelOf(e.id)
     r.vendor = e.vendor or r.vendor or vendorOf(e.id)
     r.m = e.m or r.m                                       -- decision 796: the profile that found it
-    local j = F.Judge(offers, single(r.m or F.method), r.level, r.vendor)
+    if e.weak ~= nil then r.weak = e.weak end              -- decision 933
+    local j = F.Judge(offers, single(r.m or F.method), r.level, r.vendor, r.weak)
     local room = F.MAX_HELD and (F.MAX_HELD - F.Held(e.id, r.name)) or nil   -- fix 750
     if j and not (j.buy and j.buy[1]) then j = nil end         -- fix 800: no offer left, no flip (Paint indexed offers[1])
     if j and room then
@@ -862,9 +878,9 @@ function F.OnDone(r, ok)
         F.bought.n = F.bought.n + 1
         F.bought.spent = F.bought.spent + (r.paid or 0)
         F.bought.worth = F.bought.worth + (r.sell and math.floor(r.sell * (1 - F.CUT)) or 0)
-        F.lastName, F.lastKey = r.name, r.itemKey
+        F.lastName, F.lastKey, F.lastProf = r.name, r.itemKey, single(r.m or F.method)   -- decision 933: the buying profile
         F.Remember(r.itemID, r.paid, r.sell, F.LinkSuffix(r.paidLink))
-        F.lastName, F.lastKey = nil, nil
+        F.lastName, F.lastKey, F.lastProf = nil, nil, nil
         if not (r.offers and #r.offers > 0) then r.bought = true end
     else
         r.fresh, r.hold = nil, nil
@@ -888,6 +904,10 @@ function F.Remember(id, paid, sell, sfx)
     o[id] = x
     F.Note(id, "b", paid, F.lastName)
     x.sk = F.SuffixOf(F.lastName) or x.sk                  -- decision 743: the suffix of what I bought
+    if F.lastProf and F.METHODS[F.lastProf] then           -- decision 933: the profile that bought it (per name)
+        x.prof = F.lastProf
+        if type(F.lastName) == "string" then x.profs = x.profs or {}; x.profs[F.lastName] = F.lastProf end
+    end
     if type(F.lastName) == "string" then                   -- fix 750: pieces held per name (item + suffix)
         x.held = x.held or {}
         x.held[F.lastName] = (x.held[F.lastName] or 0) + 1
@@ -1127,7 +1147,7 @@ function F.Vendored(id, price, link)
     F.Stat(id, "v", price, nil, F.PaidAny(id) or 0)        -- decision 743
     F.Lost((F.PaidAny(id) or 0) - (tonumber(price) or 0))  -- fix 754
     F.Release(id)                                          -- fix 750
-    if x.released or F.Expired(x) then F.NoteVendored(id, price, x) end   -- 5x unsold or 48 hours (decision 745)
+    if x.released or F.Expired(x) then F.NoteVendored(id, price, x, link) end   -- 5x unsold or 48 hours (decision 745); 933: the link
     it = items()[id]
     it.cost = (it.cost or 0) + (F.PaidAny(id) or 0)
     if x.ahHours and (x.n or 1) > 1 then x.ahHours = x.ahHours - x.ahHours / x.n end   -- fix 881: its share of the hours goes with it
@@ -1286,6 +1306,13 @@ function F.Stat(id, kind, c, name, cost, fee)
         d.brk[b] = d.brk[b] or newRec()
         addRec(d.brk[b], kind, c, cost, fee)
     end
+    -- decision 933: per profile that really bought it (from 1.71.0 on; older pieces carry no profile)
+    local p = (kind == "b" and F.lastProf) or (x and ((type(name) == "string" and x.profs and x.profs[name]) or x.prof))
+    if p and F.METHODS[p] then
+        d.prof = d.prof or {}
+        d.prof[p] = d.prof[p] or newRec()
+        addRec(d.prof[p], kind, c, cost, fee)
+    end
 end
 -- decision 746: the buttons an item belongs to by its required level (plate 40-42 counts in both of its brackets)
 function F.BracketsOf(id, name)
@@ -1341,13 +1368,17 @@ function F.BracketRows()
 end
 -- the last flips that came back too often and went to the vendor
 F.VENDOR_LOG = 10
-function F.NoteVendored(id, price, x)
+-- decision 933: one row per piece, named after the piece sold (its link), not the item's last bought name; the lost
+-- deposits are the item's whole history and are no longer taken off each piece again
+function F.NoteVendored(id, price, x, link)
     local d = db()
     d.vlog = d.vlog or {}
     local it = items()[id] or {}
     local paid = F.PaidAny(id) or 0
-    table.insert(d.vlog, 1, { id = id, name = it.name or ("item " .. id), sk = x.sk or F.SuffixOf(it.name) or "other",
-        back = x.unsold or 0, loss = (tonumber(price) or 0) - paid - (it.fees or 0), t = stamp() })
+    local name = type(link) == "string" and not isSecret(link) and F.LinkName(link) or nil
+    if not name or name == "" then name = it.name or ("item " .. id) end
+    table.insert(d.vlog, 1, { id = id, name = name, sk = F.SuffixOf(name) or x.sk or "other",
+        back = x.unsold or 0, loss = (tonumber(price) or 0) - paid, t = stamp() })
     while #d.vlog > F.VENDOR_LOG do table.remove(d.vlog) end
 end
 -- once: the per-item history from before, where the stored name shows the suffix clearly
@@ -1583,10 +1614,17 @@ local function detail(name, r, key)
     return { key = key, name = name, b = r.b or 0, s = r.s or 0, u = r.u or 0, v = (r.v or 0) + (r.d or 0),
              gain = done > 0 and profit or nil, result = done > 0 and signed(profit) or "-" }
 end
+-- decision 933: a profile with purchases of its own shows what it really bought; until then the old numbers by level
+-- (they overlap: Snacks, Plate and Dual Spec count in the level brackets too), marked "(by level)"
 function F.ProfileRows()
     F.CleanLoot()
     local out = {}
-    for _, key in ipairs(F.BUTTONS) do out[#out + 1] = detail(F.METHODS[key].label, F.BracketRec(key), key) end
+    local own = db().prof or {}
+    for _, key in ipairs(F.BUTTONS) do
+        local r = own[key]
+        if r and (r.b or 0) > 0 then out[#out + 1] = detail(F.METHODS[key].label, r, key)
+        else out[#out + 1] = detail(F.METHODS[key].label .. " (by level)", F.BracketRec(key), key) end
+    end
     return out
 end
 function F.SuffixRows()
@@ -3461,8 +3499,19 @@ function F.SetSuffix(key, on)
     c.sfx[key] = on and true or false
     F.OFF[key] = (not on) or nil
 end
+-- decision 933 (MadDadVibe, from the flip data): once, unsold hours at most 48 and the sell limit at most 4.50 gold
+F.TUNE_UNSOLD, F.TUNE_SELL_MAX = 48, 45000
+function F.TuneOnce(c)
+    local d = db()
+    if d.tune933 then return false end
+    d.tune933 = true
+    if (tonumber(c.unsoldHours) or 0) > F.TUNE_UNSOLD then c.unsoldHours = F.TUNE_UNSOLD end
+    if (tonumber(c.sellMaxCap) or 0) > F.TUNE_SELL_MAX then c.sellMaxCap = F.TUNE_SELL_MAX end
+    return true
+end
 function F.ApplyCfg()
     local c = cfg(); c.dayHours, c.nightHours = nil, nil     -- decision 842: the old day/night options are gone
+    F.TuneOnce(c)
     for key, def in pairs(F.CFG) do def[2](F.Cfg(key)) end
     F.OFF = {}
     for _, s in ipairs(F.SUFFIXES) do if not F.SuffixOn(s.key) then F.OFF[s.key] = true end end
