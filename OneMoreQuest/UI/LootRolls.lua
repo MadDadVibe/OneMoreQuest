@@ -8,6 +8,9 @@
 -- Lines are read with the game's own text templates (LOOT_ROLL_*), so German and English clients both work.
 -- Move mode: drag the item icon (left mouse, Shift + left as asked by MadDadVibe works too).
 -- Decision 913: a new item first pops up as a big icon with a quality border in the screen middle, then glides onto the card.
+-- Decision 929 (MadDadVibe): the whole card takes the same clicks as the big icon while I may still choose (left = Need,
+-- right = Greed, Shift + right = Pass); Shift/Ctrl + left on the item icon still links / tries it on. Option
+-- "Roll buttons on the cards" (options.lootRollButtons, default on) shows or hides the three small buttons.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -59,6 +62,13 @@ end
 function L.Enabled()
     return not (OMQ.db and OMQ.db.options and OMQ.db.options.lootRolls == false)
 end
+
+-- decision 929: the three small Need / Greed / Pass buttons on the card (default on)
+function L.ButtonsShown()
+    return not (OMQ.db and OMQ.db.options and OMQ.db.options.lootRollButtons == false)
+end
+
+L.HINT_CLICKS = "Left click: Need   Right click: Greed   Shift + right click: Pass"
 
 ----------------------------------------------------------------------
 -- Parsing the chat lines
@@ -360,6 +370,32 @@ function L.Choose(e, rollType)
     return true
 end
 
+-- decision 929: a click on the card (or its item icon) while I may still choose: left = Need, right = Greed,
+-- Shift + right = Pass; false = nothing done (move mode, already chosen, not allowed, other button)
+function L.CardClick(e, button)
+    if moveMode or type(e) ~= "table" or not L.CanChoose(e) then return false end
+    local shift = IsShiftKeyDown and IsShiftKeyDown()
+    local rollType
+    if button == "LeftButton" and not shift then rollType = 1
+    elseif button == "RightButton" then rollType = shift and 0 or 2 end
+    if not rollType then return false end
+    return L.Choose(e, rollType)
+end
+
+-- item tooltip of a card plus the click line while I may still choose
+local function cardTip(owner, c)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
+    if moveMode then
+        GameTooltip:AddLine("Roll view", 1, 0.82, 0)
+        GameTooltip:AddLine("Drag the icon to move the view", 0.7, 0.85, 1)
+    else
+        if c.entry and str(c.entry.link) and GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(c.entry.link) end
+        if L.CanChoose(c.entry) then GameTooltip:AddLine(L.HINT_CLICKS, 0.7, 0.85, 1) end
+    end
+    GameTooltip:Show()
+end
+
 function L.OnCancel(rollID)
     for _, e in ipairs(entries) do if e.rollID == rollID then e.closed = true end end
     L.Render()
@@ -565,25 +601,26 @@ local function makeCard(i)
     b.tex:SetAllPoints()
     b.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     b:RegisterForDrag("LeftButton")
+    if b.RegisterForClicks then b:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
     b:SetScript("OnDragStart", function() if moveMode then holder:StartMoving() end end)
     b:SetScript("OnDragStop", function() holder:StopMovingOrSizing(); savePosition(); L.ApplyPosition() end)
-    b:SetScript("OnEnter", function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        if moveMode then
-            GameTooltip:AddLine("Roll view", 1, 0.82, 0)
-            GameTooltip:AddLine("Drag the icon to move the view", 0.7, 0.85, 1)
-        elseif c.entry and str(c.entry.link) and GameTooltip.SetHyperlink then
-            GameTooltip:SetHyperlink(c.entry.link)
-        end
-        GameTooltip:Show()
-    end)
+    b:SetScript("OnEnter", function(self) cardTip(self, c) end)
     b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    b:SetScript("OnClick", function()
+    b:SetScript("OnClick", function(self, button)
         if moveMode or not (c.entry and str(c.entry.link)) then return end
-        if HandleModifiedItemClick then HandleModifiedItemClick(c.entry.link) end
+        -- Shift/Ctrl + left: link into the chat / try it on (as before); every other click rolls (decision 929)
+        local mod = (IsShiftKeyDown and IsShiftKeyDown()) or (IsControlKeyDown and IsControlKeyDown())
+        if button ~= "RightButton" and mod then
+            if HandleModifiedItemClick then HandleModifiedItemClick(c.entry.link) end
+            return
+        end
+        L.CardClick(c.entry, button or "LeftButton")
     end)
     c.icon = b
+    -- decision 929: the card itself takes the roll clicks (its buttons and +/- keep their own)
+    c:SetScript("OnMouseUp", function(self, button) L.CardClick(c.entry, button) end)
+    c:SetScript("OnEnter", function(self) cardTip(self, c) end)
+    c:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     c.name = c:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     c.name:SetPoint("TOPLEFT", b, "TOPRIGHT", 6, 0)
     c.name:SetPoint("RIGHT", c, "RIGHT", -44, 0)
@@ -674,8 +711,11 @@ local function paint(c, e)
     -- roll buttons while I may still choose; the time and the name move left of them
     local choose = L.CanChoose(e)
     local allowed = choose and L.Allowed(e) or nil
+    -- decision 929: the card catches the mouse only while I may choose (a grey card lets the camera turn)
+    if c.EnableMouse then c:EnableMouse(choose and true or false) end
+    local showButtons = choose and L.ButtonsShown()
     for _, rb in ipairs(c.buttons) do
-        if choose then
+        if showButtons then
             rb.allowed = (rb.rollType == 1 and allowed.need) or (rb.rollType == 2 and allowed.greed) or rb.rollType == 0
             if rb.tex.SetDesaturated then rb.tex:SetDesaturated(not rb.allowed) end
             rb.tex:SetAlpha(rb.allowed and 1 or 0.4)
@@ -685,7 +725,7 @@ local function paint(c, e)
             rb:Hide()
         end
     end
-    local shift = choose and (#c.buttons * (L.BTN + 2)) or 0     -- time and name move left of the buttons
+    local shift = showButtons and (#c.buttons * (L.BTN + 2)) or 0     -- time and name move left of the buttons
     c.time:ClearAllPoints()
     c.time:SetPoint("TOPRIGHT", c, "TOPRIGHT", -24 - shift, -7)
     c.name:ClearAllPoints()

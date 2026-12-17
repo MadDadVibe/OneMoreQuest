@@ -774,6 +774,14 @@ local function allSections()
                   OMQ.db.options.lootRolls = v and true or false
                   if OMQ.LootRolls then OMQ.LootRolls.Render() end
               end },
+            -- decision 929: the small roll buttons on the cards
+            { type = "check", label = "Roll buttons on the cards",
+              tip = "Shows the small Need / Greed / Pass buttons on each roll card. Without them you roll by clicking the card: left click Need, right click Greed, Shift + right click Pass (the clicks always work, also with the buttons shown). Shift + left click on the item icon still links the item into the chat.",
+              get = function() return OMQ.db.options.lootRollButtons ~= false end,
+              set = function(v)
+                  OMQ.db.options.lootRollButtons = v and true or false
+                  if OMQ.LootRolls then OMQ.LootRolls.Render() end
+              end },
         } },
         { title = "CLASS", col = 2, class = true, items = classItems() },
         { title = "FLIP", col = 2, items = flipItems(
