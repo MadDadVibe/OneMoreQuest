@@ -506,6 +506,18 @@ function L.OnCancel(rollID)
     L.Render()
 end
 
+-- fix 934: Need/Greed on a bind-on-pickup item first asks in the game's own confirm window (CONFIRM_LOOT_ROLL). The
+-- choice only counts once that is confirmed (then the chat line comes), so the card stays clickable: when the window is
+-- closed with Cancel or Esc, the card still rolls (the game's roll window is hidden behind the view)
+function L.OnConfirm(rollID)
+    local any = false
+    for _, e in ipairs(entries) do
+        if e.rollID == rollID and not e.done and e.picked then e.picked = nil; any = true end
+    end
+    if any then L.Render() end
+    return any
+end
+
 ----------------------------------------------------------------------
 -- The game's roll window: hidden while the view is on and has the card
 ----------------------------------------------------------------------
@@ -1148,6 +1160,7 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("START_LOOT_ROLL")
 ev:RegisterEvent("CHAT_MSG_LOOT")
 ev:RegisterEvent("CANCEL_LOOT_ROLL")
+pcall(ev.RegisterEvent, ev, "CONFIRM_LOOT_ROLL")       -- fix 934
 ev:SetScript("OnEvent", function(_, event, a, b)
     if not L.Enabled() then return end
     if event == "START_LOOT_ROLL" then
@@ -1155,7 +1168,8 @@ ev:SetScript("OnEvent", function(_, event, a, b)
         L.HookGameFrames()
         L.HideGameFrames()
     elseif event == "CHAT_MSG_LOOT" then L.OnMsg(a)
-    elseif event == "CANCEL_LOOT_ROLL" then L.OnCancel(a) end
+    elseif event == "CANCEL_LOOT_ROLL" then L.OnCancel(a)
+    elseif event == "CONFIRM_LOOT_ROLL" then L.OnConfirm(a) end
 end)
 
 local registered = false

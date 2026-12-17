@@ -488,6 +488,7 @@ function AH.VendorIt(itemID)
     if OMQ.Flip and OMQ.Flip.Owns(itemID) then return false end    -- a bought flip (decision 721)
     if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(itemID) then return OMQ.Flip.ExitWay(itemID) == "vendor" end   -- decision 745
     if OMQ.Vendor and OMQ.Vendor.BoughtBack and OMQ.Vendor.BoughtBack(itemID) then return false end   -- fix 559
+    if OMQ.Vendor and OMQ.Vendor.Kept and OMQ.Vendor.Kept(itemID) then return false end   -- fix 934: "never offer again"
     if ah.lowDay and ah.lowDay[itemID] and ah.lowDay[itemID] == AH.Today() then return true end
     local t = ah.low and ah.low[itemID]
     return t and (time() - t) < AH.LOW_DAYS * 86400 or false

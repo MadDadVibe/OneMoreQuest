@@ -119,6 +119,8 @@ function Q:SellJunk()
             local info = C.GetContainerItemInfo(bag, slot)
             local ahLow = info and info.itemID and OMQ.AuctionHelper and OMQ.AuctionHelper.VendorIt(info.itemID)   -- decision 259
             local back = info and OMQ.Vendor and OMQ.Vendor.BoughtBack and OMQ.Vendor.BoughtBack(info.itemID)   -- fix 559
+            -- fix 934: an item marked "never offer again" at the vendor helper is never sold by itself either
+            if not back and info and OMQ.Vendor and OMQ.Vendor.Kept and OMQ.Vendor.Kept(info.itemID) then back = true end
             -- crafting materials and reagents never go by themselves, not even grey ones (fix 589)
             local mat = info and info.itemID and OMQ.AuctionHelper and OMQ.AuctionHelper.Material and OMQ.AuctionHelper.Material(info.itemID)
             -- enchanted weapons and armor (twink meta) never go by themselves either (fixes 905, 906)

@@ -600,9 +600,9 @@ function NQ.Diag()
         if d then with = with + 1; if has(d[13], 8) then dungeon = dungeon + 1 end end
     end
     out[#out + 1] = string.format("quests in my log: %d, with places: %d, objectives in a dungeon: %d", n, with, dungeon)
-    local members = NQ.Members()
+    local members, noAddon = NQ.Members()      -- fix 934: the count was never read (diag errored)
     local common, unknown = NQ.Common(log, members)
-    out[#out + 1] = string.format("dads with the addon: %d, without: %d, quests everybody has: %d", #members, without, #common)
+    out[#out + 1] = string.format("dads with the addon: %d, without: %d, quests everybody has: %d", #members, noAddon, #common)
     if #unknown > 0 then out[#out + 1] = "no quest list yet from: " .. table.concat(unknown, ", ") end
     local pos = myPos()
     out[#out + 1] = "position: " .. (pos and string.format("%.0f, %.0f, continent %s, map %s", pos.a, pos.b, tostring(pos.inst), tostring(pos.map)) or "none")

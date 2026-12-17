@@ -43,6 +43,13 @@ end
 
 -- bag and slot of a bag button: the modern GetBagID, else the id of its bag frame
 local function bagSlot(btn)
+    -- fix 934: the buttons of the new bank panel know their bank tab and slot (GetBankTabID, GetContainerSlotID)
+    local tab = btn.GetBankTabID and call(btn.GetBankTabID, btn)
+    if type(tab) == "number" then
+        local s = btn.GetContainerSlotID and call(btn.GetContainerSlotID, btn)
+        if type(s) ~= "number" then s = call(btn.GetID, btn) end
+        return tab, s
+    end
     local slot = call(btn.GetID, btn)
     local bag = btn.GetBagID and call(btn.GetBagID, btn)
     if bag == nil then
@@ -179,7 +186,11 @@ local function each(f, fn)
     if not (f and f.EnumerateValidItems) then return false end
     local iter, st, init = call(f.EnumerateValidItems, f)
     if type(iter) ~= "function" then return false end
-    for _, btn in iter, st, init do fn(btn) end
+    -- fix 934: bag frames give (index, button), the bank panel's button pool gives (button, true): take the button
+    for a, b in iter, st, init do
+        local btn = (type(a) == "table" and a) or (type(b) == "table" and b) or nil
+        if btn then fn(btn) end
+    end
     return true
 end
 
