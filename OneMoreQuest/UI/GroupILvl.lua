@@ -20,7 +20,8 @@ GI.GAP = 1.5          -- seconds between two inspects (the server throttles fast
 GI.TIMEOUT = 4        -- an inspect without answer after this counts as failed
 GI.RETRY = 15         -- a failed member is asked again after this
 GI.REFRESH = 600      -- everybody is read again after this
-GI.ITEM_WAIT = 3      -- reads of an inspect answer while item data is still loading (1 s apart)
+GI.ITEM_WAIT = 5      -- reads of an inspect answer while links are missing or item data loads (1 s apart)
+GI.REREADS = 3        -- new inspects of a member whose answer still lacked links (GI.RETRY apart)
 GI.SIZE = 32
 
 local data = {}       -- key (guid) -> { avg, n, at, name, class, failedAt, stale }
@@ -192,7 +193,8 @@ function GI.Summary()
     local rows, sum, n = {}, 0, 0
     for _, m in ipairs(GI.Members()) do
         local v, how, spec, guessed = GI.ValueOf(m)
-        rows[#rows + 1] = { name = m.name, class = m.class, value = v, how = how, spec = spec, guessed = guessed }
+        rows[#rows + 1] = { name = m.name, class = m.class, value = v, how = how, spec = spec, guessed = guessed,
+                            key = m.key }
         if v then sum, n = sum + v, n + 1 end
     end
     local _, myClass = UnitClass("player")
@@ -240,11 +242,36 @@ local function finish()
     if ClearInspectPlayer and not inspectOpen() then pcall(ClearInspectPlayer) end
 end
 
+-- the inspect answer of one slot: the link, else (fix: inspected gear points far too low) "item:<id>" from
+-- GetInventoryItemID. The game leaves the link out for items this client has not seen yet; the item level is an
+-- average and hardly moves, but the gear points are a sum and dropped to a few percent. Returns link, has link
+local function slotLink(unit, slot)
+    local l = GetInventoryItemLink and GetInventoryItemLink(unit, slot)
+    if str(l) and l ~= "" then return l, true end
+    local id = GetInventoryItemID and GetInventoryItemID(unit, slot)
+    if num(id) and id > 0 then
+        local s = "item:" .. id
+        request(s)
+        return s, false
+    end
+    return nil, false
+end
+
+-- read the inspect answer: wait (1 s steps, GI.ITEM_WAIT tries) while links are missing or items still load
 local function readPending()
     local p = pending
     if not p then return end
-    local avg, n, missing = GI.Average(function(slot) return GetInventoryItemLink and GetInventoryItemLink(p.unit, slot) end)
-    if missing > 0 and p.tries < GI.ITEM_WAIT then
+    local links, want, got = {}, 0, 0
+    for _, slot in ipairs(GI.SLOTS) do
+        local l, real = slotLink(p.unit, slot)
+        if l then
+            links[slot], want = l, want + 1
+            if real then got = got + 1 end
+        end
+    end
+    local avg, n, missing = GI.Average(function(slot) return links[slot] end)
+    p.tab = p.tab or (OMQ.GearPoints and OMQ.GearPoints.InspectTab() or nil)
+    if (missing > 0 or got < want) and p.tries < GI.ITEM_WAIT then
         p.tries = p.tries + 1
         p.at = now()
         C_Timer.After(1, function() if pending == p then readPending() end end)
@@ -255,12 +282,10 @@ local function readPending()
     if avg then
         d.avg, d.n, d.at, d.failedAt, d.stale = avg, n, now(), nil, nil
         -- for the gear points (decision 921): the links, the talent tree with the most points, the level
-        d.links = {}
-        for _, slot in ipairs(GI.SLOTS) do
-            local l = GetInventoryItemLink and GetInventoryItemLink(p.unit, slot)
-            if str(l) and l ~= "" then d.links[slot] = l end
-        end
-        d.tab = OMQ.GearPoints and OMQ.GearPoints.InspectTab() or nil
+        d.links, d.got, d.want = links, got, want
+        -- links still missing: read again soon (the items are known to the client by then), a few times at most
+        if got < want then d.rereads = (d.rereads or 0) + 1 else d.rereads = nil end
+        d.tab = p.tab or d.tab
         d.level = unitLevel(p.unit)
     else
         d.failedAt = now()
@@ -276,6 +301,8 @@ function GI.Next()
         if not dadGear(m.key) then
             local d = data[m.key]
             local due = not d or not d.avg or d.stale or (d.at and t - d.at >= GI.REFRESH)
+                or (d.rereads and d.rereads <= GI.REREADS and d.got and d.want and d.got < d.want
+                    and d.at and t - d.at >= GI.RETRY)
             local waiting = d and d.failedAt and t - d.failedAt < GI.RETRY
             if due and not waiting then return m end
         end
@@ -510,6 +537,8 @@ OMQ:RegisterCommand("ilvl", function(arg)
         points() and "Group gear points" or "Group item level", GI.Value(s.mine) or "?", GI.Value(s.avg) or "?", GI.Text(s.diff)))
     for _, r in ipairs(s.rows) do
         local spec = (points() and r.spec) and (" (" .. OMQ.GearPoints.SpecName(r.spec) .. (r.guessed and "?" or "") .. ")") or ""
-        OMQ:Print("  " .. tostring(r.name) .. spec .. ": " .. (GI.Value(r.value) or "not read yet"))
+        local d = r.how == "inspect" and r.key and data[r.key] or nil
+        local read = (d and d.want) and string.format(" (links %d/%d)", d.got or 0, d.want) or ""
+        OMQ:Print("  " .. tostring(r.name) .. spec .. ": " .. (GI.Value(r.value) or "not read yet") .. read)
     end
 end, "group item level (show = bring the icon back, points / level = what is compared)")
