@@ -45,6 +45,7 @@ L.ICON = 34
 L.FLY_HOLD = 2.0         -- seconds in the middle
 L.FLY_TIME = 1.0         -- seconds of the way to its place
 L.CLICK_WAIT = 0.5       -- fix 928: seconds after the big icon appears before a click rolls (hover does not matter)
+L.CLICK_WAIT_RIGHT = 1.0 -- fix 935 (MadDadVibe): right clicks (Greed, Shift + right = Pass) wait 1 s, left clicks stay at 0.5 s
 L.PRIO = { need = 3, greed = 2, de = 2, pass = 0 }
 L.WORD = { need = "Need", greed = "Greed", de = "Disenchant", pass = "Pass" }
 
@@ -959,11 +960,13 @@ function L.Release(e, t)
 end
 
 -- fix 916: a click on the big icon rolls; false = nothing done. Fix 928 (MadDadVibe): the first L.CLICK_WAIT s after
--- the icon appeared a click does nothing; after that every click counts at once, also right when the mouse comes on
+-- the icon appeared a click does nothing; after that every click counts at once, also right when the mouse comes on.
+-- Fix 935: a right click waits L.CLICK_WAIT_RIGHT s instead
 function L.PopClick(e, button, t)
     if type(e) ~= "table" or not e.fly or e.popDone then return false end
     t = t or now()
-    if t - (e.t0 or e.fly) < L.CLICK_WAIT then return false end
+    local wait = button == "RightButton" and L.CLICK_WAIT_RIGHT or L.CLICK_WAIT
+    if t - (e.t0 or e.fly) < wait then return false end
     local shift = IsShiftKeyDown and IsShiftKeyDown()
     local rollType
     if button == "LeftButton" and not shift then rollType = 1
@@ -1011,7 +1014,7 @@ function L.PopFrame(c)
         GameTooltip:Show()
         self.tipShown = true
     end)
-    -- fix 916 (MadDadVibe): from L.CLICK_WAIT s after the icon appeared (fix 928) a click chooses: left = Need, right = Greed,
+    -- fix 916 (MadDadVibe): from L.CLICK_WAIT s (right click: L.CLICK_WAIT_RIGHT, fix 935) after the icon appeared (fix 928) a click chooses: left = Need, right = Greed,
     -- Shift + right = Pass; the icon then glides to its card at once
     f:SetScript("OnMouseUp", function(self, button) L.PopClick(c.entry, button) end)
     f:SetScript("OnLeave", function(self)
