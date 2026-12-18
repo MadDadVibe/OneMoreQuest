@@ -1266,6 +1266,29 @@ function M.ThornsPet(pet, owner)
     return family ~= nil and VOIDWALKER_FAMILY[family] == true
 end
 
+-- decision 936: inside a dungeon or raid (party/raid instance)
+local function inDungeonOrRaid()
+    if not IsInInstance then return false end
+    local ok, inside, kind = pcall(IsInInstance)
+    if not ok or isSecret(inside) or isSecret(kind) then return false end
+    return inside and (kind == "party" or kind == "raid") or false
+end
+M.InDungeonOrRaid = inDungeonOrRaid
+
+-- decision 936: a unit is a tank when the game gives it the role Tank (group finder or the leader's role mark)
+-- or, in a raid, the main tank mark
+function M.IsTank(unit)
+    if UnitGroupRolesAssigned then
+        local ok, r = pcall(UnitGroupRolesAssigned, unit)
+        if ok and type(r) == "string" and not isSecret(r) and r == "TANK" then return true end
+    end
+    if GetPartyAssignment then
+        local ok, v = pcall(GetPartyAssignment, "MAINTANK", unit)
+        if ok and v and not isSecret(v) then return true end
+    end
+    return false
+end
+
 -- a pet counts as in reach when it is alive and seen and its owner is in reach (OMQ knows only the owner's place)
 local function petInReach(pet, owner)
     if UnitIsDeadOrGhost(pet) then return false end
@@ -1497,7 +1520,30 @@ M:Register({
                     -- decision 873: a buff with a raid-wide version is checked on the whole raid
                     local raidWide = inRaid and g.scope == "all" and g.raid ~= nil
                     local missing = {}
-                    if raidWide then
+                    -- decision 936: Thorns in a dungeon or raid only on the tank(s) - me as well, in a raid the
+                    -- whole raid; no pets; no marked tank -> no card
+                    local tankOnly = g.tankOnly and g.scope == "all" and OMQ.db.options.thornsTank ~= false
+                        and inDungeonOrRaid()
+                    if tankOnly then
+                        local cand = {}
+                        if inRaid then
+                            local me = UnitGUID("player")
+                            for i = 1, 40 do
+                                local u = "raid" .. i
+                                local guid = UnitExists(u) and UnitGUID(u)
+                                if guid and not (me and not isSecret(guid) and not isSecret(me) and guid == me) then
+                                    cand[#cand + 1] = u
+                                end
+                            end
+                        else
+                            for i = 1, 4 do cand[#cand + 1] = "party" .. i end
+                        end
+                        units = {}
+                        if M.IsTank("player") then units[1] = "player" end
+                        for _, u in ipairs(cand) do
+                            if UnitExists(u) and M.IsTank(u) then units[#units + 1] = u end
+                        end
+                    elseif raidWide then
                         local me = UnitGUID("player")
                         for i = 1, 40 do
                             local u = "raid" .. i

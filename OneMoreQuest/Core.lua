@@ -5,7 +5,7 @@ OMQ = OMQ or {}
 _G.OneMoreQuest = OMQ
 
 OMQ.name = "One More Quest"
-OMQ.version = "1.71.2"
+OMQ.version = "1.72.0"
 
 -- the last bag to look into for what I carry: the reagent bag too, if the client has one (decision 272)
 function OMQ.LastBag()
@@ -33,6 +33,7 @@ local DEFAULTS = {
         rangeDisplay = false,        -- distance bar to the target, off by default (decision 718)
         petSteps = false,            -- mute pet sounds while the own pet is out (decision 718)
         thornsPets = true,           -- Thorns also on group hunter pets and Voidwalkers (decision 715)
+        thornsTank = true,           -- in dungeons and raids Thorns only on the tank(s) (decision 936)
         compare = true,
         needs = true,
         qtrack = true,               -- group quest tracker (decision 149)

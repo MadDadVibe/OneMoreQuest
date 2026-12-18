@@ -9,6 +9,7 @@
 -- kind "aura": aura on the unit; kind "weapon": weapon enchantment (imbue, poison)
 -- minRage:     only asked for with at least this much rage (warrior)
 -- pets:        also checked on the group's hunter pets and Voidwalkers (option thornsPets, decision 715)
+-- tankOnly:    inside a dungeon or raid only checked on the tanks of the group (option thornsTank, decision 936)
 -- raid:        the raid-wide version (decision 873): in a raid the whole raid is checked, and when two or more
 --              members lack the buff there is one card that casts this spell instead of one card per member
 -- raidOnly:    only asked for inside a raid (Shadow Protection, decision 873)
@@ -84,7 +85,8 @@ OMQ.buffGroups = {
         { id = "motw", label = "Mark of the Wild", scope = "all", kind = "aura",
           cast = { 1126 }, spells = { 1126, 21849 }, raid = { 21849 } },             -- Gift of the Wild
         -- pets = true (decision 715): also on the hunter pets and Voidwalkers of the group (partypet1-4)
-        { id = "thorns", label = "Thorns", scope = "all", kind = "aura", pets = true,
+        -- tankOnly = true (decision 936): in a dungeon or raid only on the tank(s), no card without a marked tank
+        { id = "thorns", label = "Thorns", scope = "all", kind = "aura", pets = true, tankOnly = true,
           cast = { 467 }, spells = { 467 } },
     },
     SHAMAN = {

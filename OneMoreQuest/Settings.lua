@@ -237,6 +237,11 @@ local function classItems()
           tip = "Druids: the missing buff cards also ask for Thorns on the pets of hunters and the Voidwalker of warlocks in your group. A left click on the card casts Thorns on the pet, in the rank for its level. Out of a fight only, like all buff cards.",
           get = function() return OMQ.db.options.thornsPets ~= false end,
           set = function(v) OMQ.db.options.thornsPets = v and true or false; OMQ.Alerts:Evaluate() end },
+        -- decision 936: in dungeons and raids Thorns only on the tank(s)
+        { type = "check", label = "Thorns only on the tank in dungeons and raids",
+          tip = "Druids: inside a dungeon or raid the Thorns card only asks for the tank - whoever has the role Tank in the group (group finder or set by the leader) or the main tank mark in a raid, you too as a bear. Several tanks get one card each. Without a marked tank there is no Thorns card. Outside nothing changes.",
+          get = function() return OMQ.db.options.thornsTank ~= false end,
+          set = function(v) OMQ.db.options.thornsTank = v and true or false; OMQ.Alerts:Evaluate() end },
     }))
     add(ruleItems("pet"))
     add(mark({ "HUNTER", "WARLOCK" }, {
