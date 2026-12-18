@@ -756,7 +756,8 @@ local function onBatch(q)
         local res = ours and not empty and (byKey[keyString(e.itemKey)] or (e.commodity and byId[e.itemID])) or nil
         if not ours then                                -- asked on its own
         elseif e.onResult ~= nil or e.kind then         -- a stock row of the buy mode: one missing in a filled answer is asked on its own
-            if (res or empty) and B and B.FromBatch then B.FromBatch(e, res) end
+            if (res or empty) and B and B.FromBatch then B.FromBatch(e, res)
+            elseif ours and byId[e.itemID] then e.itemKey = byId[e.itemID].itemKey end   -- fix 937: with the key the game answered
         elseif e.flip and F and F.SellPrice then        -- a bought flip: its own price rule on the same-suffix offer (fix 768)
             local sp
             if res then
@@ -1947,6 +1948,13 @@ OMQ:RegisterCommand("ah", function(arg)
         for _, l in ipairs(AH.SpeedReport()) do OMQ:Print(l) end
         return
     end
+    if arg == "stock" then                               -- fix 937: what the Buy tab's searches saw
+        local B = OMQ.AuctionBuy
+        local log = B and B.StockLog and B.StockLog() or {}
+        if #log == 0 then OMQ:Print("auction helper: no stock search seen yet") end
+        for _, l in ipairs(log) do OMQ:Print(l) end
+        return
+    end
     if arg == "food" then                                -- which buff foods still give XP (decision 475)
         local B = OMQ.AuctionBuy
         for _, l in ipairs(B and B.FoodReport and B.FoodReport() or { "food: no buy mode" }) do OMQ:Print(l) end
@@ -1954,5 +1962,5 @@ OMQ:RegisterCommand("ah", function(arg)
     end
     local n = 0
     for _ in pairs(db().skip) do n = n + 1 end
-    OMQ:Print("auction helper: " .. AH.Mode() .. " mode, " .. n .. " skipped items. " .. AH.EarnedText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. ".  /omq ah fast | select | unskip | bags | food | flip | speed")
+    OMQ:Print("auction helper: " .. AH.Mode() .. " mode, " .. n .. " skipped items. " .. AH.EarnedText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") .. ".  /omq ah fast | select | unskip | bags | food | flip | speed | stock")
 end, "auction helper: fast or select mode, forget the skipped items")

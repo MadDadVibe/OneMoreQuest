@@ -358,7 +358,7 @@ end
 -- the price of one piece as the live search saw it: a number, false (nobody sells it) or nil (not asked yet)
 local function priceOf(id)
     local r = byId[id]
-    if not r or r.state == "price" then return nil end
+    if not r or r.state == "price" or r.state == "name" or r.state == "naming" then return nil end   -- fix 937: still looking
     if r.state ~= "ok" then return false end
     local o = r.offers and r.offers[1]
     return o and o.unit or false
@@ -553,11 +553,64 @@ local function readOffers(r)
 end
 
 B.ReadOffers = readOffers                     -- the Shopping tab reads its offers the same way (decision 551)
+-- fix 937: what the stock searches saw (Wizard Oil read "not on sale" while the game's own search found it):
+-- /omq ah stock prints it, OMQDB.ah.stockLog keeps the last B.STOCK_LOG lines
+B.STOCK_LOG = 60
+local function keyText(k)
+    if type(k) ~= "table" then return tostring(k) end
+    return (k.itemID or 0) .. ":" .. (k.itemLevel or 0) .. ":" .. (k.itemSuffix or 0)
+end
+local function stockLog(fmt, ...)
+    local ah = db()
+    ah.stockLog = ah.stockLog or {}
+    local log = ah.stockLog
+    log[#log + 1] = (date and date("%H:%M:%S ") or "") .. string.format(fmt, ...)
+    while #log > B.STOCK_LOG do table.remove(log, 1) end
+end
+B.StockLog = function() return (db()).stockLog or {} end
 local function onStock(r)
     r.offers = readOffers(r)
     r.checkedAt = now()
     r.state = #r.offers > 0 and "ok" or "none"
+    stockLog("%d search (key %s, %s): %d offers", r.itemID, keyText(r.itemKey),
+        r.commodity == true and "commodity" or r.commodity == false and "item" or "?", #r.offers)
+    -- fix 937: no offer under the key the item was asked with - the game's own search goes by the name and takes the
+    -- key of its browse line (an item that does not stack, like Wizard Oil with its charges, is no commodity and its
+    -- key can differ from MakeItemKey's). Once per visit: a browse by the name, then the search with that key.
+    if r.state == "none" and not r.named then
+        local name = info(r.itemID)
+        if name and name ~= "" then r.named, r.state = true, "name" end
+    end
     B.Build()                                   -- the cheapest food may have changed (decision 268)
+end
+-- the answer of the browse by name (fix 937): the line of my item gives the key the game uses
+local function onNamed(r, q)
+    local A = CA()
+    local list = A and A.GetBrowseResults and A.GetBrowseResults() or {}
+    local hit
+    for _, res in ipairs(list) do
+        if res.itemKey and res.itemKey.itemID == r.itemID then hit = res; break end
+    end
+    if hit then
+        stockLog("%d by name '%s': found, key %s, %s each, %d there - searched again", r.itemID, q.name or "?",
+            keyText(hit.itemKey), tostring(hit.minPrice), hit.totalQuantity or 0)
+        r.itemKey, r.commodity, r.state = hit.itemKey, nil, "price"
+    else
+        stockLog("%d by name '%s': not found (%d lines)", r.itemID, q.name or "?", #list)
+        r.state = "none"
+    end
+    B.Build()
+end
+function B.NameQuery(r)
+    local name = info(r.itemID)
+    local P = Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price or 0
+    local PR = OMQ.Prices
+    r.state = "naming"
+    return { browse = true, key = "name" .. r.itemID, name = name,
+             query = { searchString = name or "", sorts = { { sortOrder = P, reverseSort = false } },
+                       filters = PR and PR.QualityFilters and PR.QualityFilters() or {}, itemClassFilters = {},
+                       minLevel = 0, maxLevel = 0 },
+             onResult = function(q) onNamed(r, q) end }
 end
 
 -- what n pieces cost, and how many are there; a row with a price limit counts only the offers under it (decision 431)
@@ -1484,14 +1537,14 @@ end
 -- is a search of the buy mode still to come? (decision 286)
 function B.Pending()
     for _, list in ipairs({ rows, foods, alts }) do
-        for _, r in ipairs(list) do if r.state == "price" then return true end end
+        for _, r in ipairs(list) do if r.state == "price" or r.state == "name" or r.state == "naming" then return true end end
     end
     return false
 end
 -- is a search of the Upgrades tab still to come? (decision 637)
 function B.UpgPending()
     for _, list in ipairs({ candidates, bagCands }) do
-        for _, r in ipairs(list) do if r.state == "price" then return true end end
+        for _, r in ipairs(list) do if r.state == "price" or r.state == "name" or r.state == "naming" then return true end end
     end
     if B.want.kits and B.Kit().waiting then return true end   -- the armor kits (fix 858)
     return (B.want.weapons and browse.state ~= "done") or (B.want.bags and bagBrowse.state ~= "done") and true or false
@@ -1561,14 +1614,11 @@ end
 -- the next search the auction helper's queue should send (after its own price checks)
 -- The stock rows of the Buy tab; the gear and bag searches belong to the Upgrades tab (decision 637).
 function B.NextQuery()
-    for _, r in ipairs(rows) do
-        if r.state == "price" then r.onResult = onStock; return r end
-    end
-    for _, r in ipairs(foods) do
-        if r.state == "price" then r.onResult = onStock; return r end
-    end
-    for _, r in ipairs(alts) do
-        if r.state == "price" then r.onResult = onStock; return r end
+    for _, list in ipairs({ rows, foods, alts }) do
+        for _, r in ipairs(list) do
+            if r.state == "price" then r.onResult = onStock; return r end
+            if r.state == "name" then return B.NameQuery(r) end      -- fix 937
+        end
     end
     return nil
 end
@@ -1918,6 +1968,7 @@ end)
 
 function B.Open()
     buying, late, B.check = nil, nil, nil
+    for _, r in pairs(byId) do r.named = nil end     -- fix 937: the browse by name once per visit
     B.want.weapons, B.want.bags = false, false        -- searched once the Upgrades tab is looked at (decision 637)
     resetGear()
     resetBags()
@@ -2067,7 +2118,7 @@ function B.Render(panel, top)
             row.top:SetText(string.format("%s%d / %d|r", full and "|cff9fdc8a" or "|cffe5e3dc", r.have or 0, r.target))
             local right
             if buying and buying.row == r then right = "Buying..."
-            elseif r.state == "price" then right = "..."
+            elseif r.state == "price" or r.state == "name" or r.state == "naming" then right = "..."
             elseif r.state == "none" then right = "not on sale"
             elseif single then right = "Buy 1 - " .. money0(B.Cost(r, 1))
             elseif full then right = "stocked"
