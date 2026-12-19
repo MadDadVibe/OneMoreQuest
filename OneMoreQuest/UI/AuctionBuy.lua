@@ -338,6 +338,7 @@ local function rowFor(id, kind, line, target, mine)
         byId[id] = r
     end
     r.kind, r.line, r.target, r.mine, r.cheaper = kind, line, target, mine, nil
+    r.own, r.ownIdx, r.sameAs = nil, nil, nil
     return r
 end
 
@@ -474,6 +475,115 @@ function B.PickCount()
     return n
 end
 
+-- Decision 941: my own consumables. A search box in the Buy tab (like the History Check's) finds consumables among
+-- the items the auction scans know (OMQ.PriceHistory, names of the client's language); a click puts the item as an own
+-- row under the four list rows: priced live, filled up by "Fill all" like the others. Its target starts at the value of
+-- its kind (B.TARGET, else B.OWN_TARGET); mouse wheel on the row +/-1, Shift + mouse wheel +/-5. Right click takes it
+-- off again. Kept per character for every level: OMQDB.ah.ownPick[guid] = { { id = , target = }, ... } in the order
+-- added. The Reset button leaves them alone. An item already on the list is not added twice. Same values never
+-- stack, so an own item of the same buff as a list row says so ("same buff as ...") - it is bought anyway.
+B.OWN_TARGET = 10
+B.OWN_MAX = 200
+B.OWN_HITS = 10
+B.OWN_MIN_CHARS = 2
+function B.OwnList()
+    local ah = db()
+    ah.ownPick = ah.ownPick or {}
+    local g = guid()
+    ah.ownPick[g] = ah.ownPick[g] or {}
+    return ah.ownPick[g]
+end
+local function ownIndex(id)
+    for i, e in ipairs(B.OwnList()) do if e.id == id then return i end end
+end
+function B.OwnDefault(id)
+    local kind = OMQ.BuyKind(id)
+    return (kind and B.TARGET[kind]) or B.OWN_TARGET
+end
+-- a consumable: item class 0, or an item the buy list knows (stones, oils, buff food)
+function B.IsConsumableItem(id)
+    if not id then return false end
+    if OMQ.BuyKind(id) then return true end
+    local classID = select(6, instant(id))
+    return classID == 0
+end
+-- the items shown now as list rows (the four columns)
+local function listIds()
+    local out = {}
+    for _, r in ipairs(rows) do if r.col then out[r.itemID] = true end end
+    return out
+end
+function B.IsListed(id) return listIds()[id] == true or ownIndex(id) ~= nil end
+local function refresh()
+    B.Build()
+    if AH().Refresh then AH().Refresh() end
+    if AH().Pump then AH().Pump() end
+end
+function B.AddOwn(id)
+    id = tonumber(id)
+    if not id or not B.IsConsumableItem(id) or B.IsListed(id) then return false end
+    local t = B.OwnList()
+    t[#t + 1] = { id = id, target = B.OwnDefault(id) }
+    refresh()
+    return true
+end
+function B.RemoveOwn(id)
+    local i = ownIndex(id)
+    if not i then return false end
+    table.remove(B.OwnList(), i)
+    refresh()
+    return true
+end
+function B.OwnStep(id, delta)
+    local i = ownIndex(id)
+    if not i then return nil end
+    local e = B.OwnList()[i]
+    e.target = math.max(1, math.min(B.OWN_MAX, (e.target or B.OwnDefault(id)) + delta))
+    refresh()
+    return e.target
+end
+-- what an own item shares with a list row: the same buff line, two buff foods (one Well Fed), two weapon buffs
+local WEAPON = { stone = true, oil = true }
+function B.SameBuff(id, listRows)
+    local line, kind = B.LineOf(id), OMQ.BuyKind(id)
+    if kind == "potion" then return nil end              -- a potion is no buff that lasts
+    for _, r in ipairs(listRows) do
+        if r.itemID ~= id then
+            local k = OMQ.BuyKind(r.itemID) or r.kind
+            if (line and B.LineOf(r.itemID) == line) or (kind == "food" and k == "food")
+                or (WEAPON[kind or ""] and WEAPON[k or ""]) then return r.itemID end
+        end
+    end
+    return nil
+end
+-- the search: consumables among the scanned items whose name holds the text (case-insensitive), names starting with it
+-- first, then shorter; the ones already on my list are left out
+local function lower(x) return (string.lower(x or "")) end
+function B.SearchOwn(text)
+    text = lower(text):gsub("^%s+", ""):gsub("%s+$", "")
+    local H = OMQ.PriceHistory
+    if #text < B.OWN_MIN_CHARS or not H then return {} end
+    local names, listed = H.Names(), listIds()
+    for _, e in ipairs(B.OwnList()) do listed[e.id] = true end
+    local hits = {}
+    for id in pairs(H.Store()) do
+        if not listed[id] then
+            local name = names[id] or (H.ItemName and H.ItemName(id))
+            if name then
+                local at = lower(name):find(text, 1, true)
+                if at and B.IsConsumableItem(id) then hits[#hits + 1] = { id = id, name = name, start = at == 1 } end
+            end
+        end
+    end
+    table.sort(hits, function(a, b)
+        if a.start ~= b.start then return a.start end
+        if #a.name ~= #b.name then return #a.name < #b.name end
+        return a.name < b.name
+    end)
+    while #hits > B.OWN_HITS do table.remove(hits) end
+    return hits
+end
+
 -- the stock rows: the four columns of the fixed list (decision 691), then armor kits and a shield spike as before
 -- (decision 431: the strongest under the limit; every item that could be the one is priced live first)
 function B.Build()
@@ -492,6 +602,17 @@ function B.Build()
         local r = rowFor(it.id, it.kind, "list", B.TARGET[it.kind] or 10, false)
         r.col, r.cap, r.bracket, r.lowered = it.col, nil, it.bracket, it.bracket ~= it.own
         add(r)
+    end
+    local listRows = {}
+    for _, r in ipairs(rows) do listRows[#listRows + 1] = r end
+    for i, e in ipairs(B.OwnList()) do                   -- my own consumables (decision 941)
+        if not seen[e.id] then
+            local kind = OMQ.BuyKind(e.id) or "own"
+            local r = rowFor(e.id, kind, "own", e.target or B.OwnDefault(e.id), false)
+            r.col, r.cap, r.bracket, r.lowered = nil, nil, nil, nil
+            r.own, r.ownIdx, r.sameAs = true, i, B.SameBuff(e.id, listRows)
+            add(r)
+        end
     end
     local never = (db()).never
     local groups = R.Groups(class, role, { stones = {}, kitSlots = 0, spike = B.ShieldWithoutSpike(), level = lvl })   -- kits: Upgrades tab (fix 858)
@@ -517,7 +638,8 @@ function B.Build()
         r.itemKey = r.itemKey or { itemID = r.itemID }
     end
     table.sort(rows, function(a, b)
-        local ka, kb = a.col or (10 + (B.KIND_ORDER[a.kind] or 99)), b.col or (10 + (B.KIND_ORDER[b.kind] or 99))
+        local function key(x) return x.col or (x.own and 5 + x.ownIdx / 1000) or (10 + (B.KIND_ORDER[x.kind] or 99)) end
+        local ka, kb = key(a), key(b)
         if ka ~= kb then return ka < kb end
         return (a.order or 0) < (b.order or 0)
     end)
@@ -2027,13 +2149,28 @@ local function build(panel)
         local r = makeRow(ui, 38)
         r:SetScript("OnClick", function(self, button)
             if not self.r then return end
-            if button == "RightButton" then if self.r.col then B.Lower(self.r.col) end else B.Click(self.r) end
+            if button == "RightButton" then
+                if self.r.own then B.RemoveOwn(self.r.itemID) elseif self.r.col then B.Lower(self.r.col) end
+            else B.Click(self.r) end
         end)
         r:SetScript("OnEnter", function(self)
             if GameTooltip and self.r then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetHyperlink("item:" .. self.r.itemID)
                 if self.r.col then GameTooltip:AddLine("Right click: the item of the next lower level list", 0.6, 0.8, 1) end
+                if self.r.own then
+                    GameTooltip:AddLine("Your pick - mouse wheel: amount +/-1, Shift: +/-5", 0.6, 0.8, 1)
+                    GameTooltip:AddLine("Right click: take it off the list", 0.6, 0.8, 1)
+                end
                 GameTooltip:Show()
+            end
+        end)
+        -- the mouse wheel on an own row sets its amount (decision 941), on every other row it scrolls
+        r:EnableMouseWheel(true)
+        r:SetScript("OnMouseWheel", function(self, d)
+            if self.r and self.r.own then
+                B.OwnStep(self.r.itemID, d * ((IsShiftKeyDown and IsShiftKeyDown()) and 5 or 1))
+            else
+                ui:GetScript("OnMouseWheel")(ui, d)
             end
         end)
         ui.sRows[i] = r
@@ -2069,6 +2206,119 @@ local function build(panel)
     reset:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     ui.reset = reset
     ui.more = fs(ui, "GameFontDisableSmall")
+    -- the search for own consumables (decision 941), right of "Stock up"; its matches lie over the rows
+    local box = CreateFrame("EditBox", "OneMoreQuestAuctionBuySearch", ui, "InputBoxTemplate")
+    box:SetSize(170, 20)
+    box:SetAutoFocus(false)
+    box.hint = fs(box, "GameFontDisableSmall"); box.hint:SetPoint("LEFT", 2, 0); box.hint:SetText("Add a consumable...")
+    local function hint(self) self.hint:SetShown((self:GetText() or "") == "" and not self.focused) end
+    box:SetScript("OnTextChanged", function(self) hint(self); B.SetSearch(self:GetText()) end)
+    box:SetScript("OnEditFocusGained", function(self) self.focused = true; hint(self); B.AskNames() end)
+    box:SetScript("OnEditFocusLost", function(self) self.focused = nil; hint(self) end)
+    box:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
+    box:SetScript("OnEnterPressed", function(self)
+        local h = ui.hits and ui.hits[1]
+        if h and h.id then B.PickHit(h.id) else self:ClearFocus() end
+    end)
+    ui.search = box
+    local hb = CreateFrame("Frame", nil, ui)
+    hb:SetFrameLevel((ui.GetFrameLevel and ui:GetFrameLevel() or 1) + 20)
+    hb:SetSize(260, B.OWN_HITS * 20 + 6)
+    hb:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 0, -2)
+    hb.bg = hb:CreateTexture(nil, "BACKGROUND"); hb.bg:SetAllPoints(); hb.bg:SetColorTexture(0.05, 0.05, 0.07, 0.98)
+    hb.rows = {}
+    for i = 1, B.OWN_HITS do
+        local h = CreateFrame("Button", nil, hb)
+        h:SetSize(254, 20)
+        h:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 20)
+        h.hl = h:CreateTexture(nil, "HIGHLIGHT"); h.hl:SetAllPoints(); h.hl:SetColorTexture(1, 1, 1, 0.1)
+        h.icon = h:CreateTexture(nil, "ARTWORK"); h.icon:SetSize(16, 16); h.icon:SetPoint("LEFT", 2, 0)
+        h.name = fs(h, "GameFontHighlightSmall"); h.name:SetPoint("LEFT", 22, 0); h.name:SetWidth(226)
+        h:SetScript("OnClick", function(self) if self.hit and self.hit.id then B.PickHit(self.hit.id) end end)
+        h:SetScript("OnEnter", function(self)
+            if GameTooltip and self.hit and self.hit.id then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetHyperlink("item:" .. self.hit.id)
+                GameTooltip:AddLine("Click: add it to your consumables", 0.6, 0.8, 1)
+                GameTooltip:Show()
+            end
+        end)
+        h:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        h:Hide()
+        hb.rows[i] = h
+    end
+    hb:Hide()
+    ui.hitBox = hb
+    ui.hits = {}
+    pcall(ui.RegisterEvent, ui, "GET_ITEM_INFO_RECEIVED")
+    local pending
+    ui:SetScript("OnEvent", function()                 -- names that came in later: the matches again
+        if pending or not (C_Timer and C_Timer.After) then return end
+        pending = true
+        C_Timer.After(0.5, function()
+            pending = nil
+            if ui.search and (ui.search:GetText() or "") ~= "" then B.SetSearch(ui.search:GetText()) end
+        end)
+    end)
+end
+
+-- the matches of the search box (decision 941)
+function B.RenderHits()
+    if not ui then return end
+    local hb, hits = ui.hitBox, ui.hits or {}
+    local text = ui.search and ui.search:GetText() or ""
+    local shown = #text >= B.OWN_MIN_CHARS
+    local list = hits
+    if shown and #hits == 0 then list = { { name = "No consumable found" } } end
+    for i, h in ipairs(hb.rows) do
+        local hit = shown and list[i] or nil
+        h.hit = hit
+        h:SetShown(hit ~= nil)
+        if hit then
+            h.name:SetText(hit.name or "")
+            if hit.id then
+                local _, _, quality, _, _, _, _, _, _, icon = info(hit.id)
+                h.name:SetTextColor(qColor(quality))
+                h.icon:SetTexture(icon or select(5, instant(hit.id))); h.icon:Show()
+            else
+                h.name:SetTextColor(0.6, 0.6, 0.6); h.icon:Hide()
+            end
+        end
+    end
+    local n = shown and math.min(#list, B.OWN_HITS) or 0
+    hb:SetHeight(n * 20 + 6)
+    hb:SetShown(n > 0)
+end
+function B.SetSearch(text)
+    if not ui then return end
+    ui.hits = B.SearchOwn(text)
+    B.RenderHits()
+end
+function B.PickHit(id)
+    B.AddOwn(id)
+    if ui and ui.search then ui.search:SetText(""); ui.search:ClearFocus() end
+    if ui then ui.hits = {}; B.RenderHits() end
+end
+-- names of scanned items the game has not told yet: asked a few per second while the search box has the focus
+local asking
+function B.AskNames()
+    if asking then return end
+    local H = OMQ.PriceHistory
+    local req = C_Item and C_Item.RequestLoadItemDataByID
+    if not (H and req) then return end
+    asking = true
+    local function step()
+        if not (ui and ui.search and ui.search.focused and ui:IsShown()) then asking = nil; return end
+        local n, names = 0, H.Names()
+        for id in pairs(H.Store()) do
+            if not names[id] and not (H.ItemName and H.ItemName(id)) then
+                pcall(req, id)
+                n = n + 1
+                if n >= 150 then break end
+            end
+        end
+        if n > 0 and C_Timer and C_Timer.After then C_Timer.After(1, step) else asking = nil end
+    end
+    step()
 end
 B._UI = function() return ui end
 
@@ -2086,6 +2336,7 @@ function B.Render(panel, top)
     local y = 26
     -- stock (the weapons and bags moved to the Upgrades tab, decision 637)
     ui.sTitle:ClearAllPoints(); ui.sTitle:SetPoint("TOPLEFT", 16, -y)
+    ui.search:ClearAllPoints(); ui.search:SetPoint("TOPRIGHT", ui, "TOPLEFT", 364, -(y - 2))
     y = y + 20
     ui.offset = math.min(ui.offset, math.max(0, #rows - B.ROWS))
     local single = B.Mode() == "single"
@@ -2112,6 +2363,8 @@ function B.Render(panel, top)
             local parts = {}
             if unit then parts[#parts + 1] = money(unit) .. " each" end
             if r.lowered then parts[#parts + 1] = "level " .. r.bracket .. " list" end
+            if r.own then parts[#parts + 1] = "your pick" end
+            if r.sameAs then parts[#parts + 1] = "|cffff9933same buff as " .. (info(r.sameAs) or ("item " .. r.sameAs)) .. "|r" end
             if r.mine then parts[#parts + 1] = "you use it" end
             row.sub:SetText(table.concat(parts, " - "))
             local full = (r.need or 0) == 0
