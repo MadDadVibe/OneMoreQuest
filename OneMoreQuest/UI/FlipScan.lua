@@ -1066,7 +1066,9 @@ function F.NoteTime(id, sold, gain, at, got)
     -- decision 802: m = the gold of the sale mail (the sales volume of the 24 h report)
     l[#l + 1] = { t = math.floor(tonumber(at) or stamp()), s = sold and 1 or 0, g = math.floor(tonumber(gain) or 0), id = id,
                   m = sold and math.floor(tonumber(got) or 0) or nil }
+    local e = l[#l]
     while #l > F.TIMES_KEEP do table.remove(l, 1) end
+    if OMQ.FlipReport then OMQ.FlipReport.NoteDay(e) end   -- decision 939: the profit per day, kept for good
     if F.PaintReport then pcall(F.PaintReport) end
 end
 function F.Result(id, sold, got, name, at)
@@ -1825,24 +1827,36 @@ local function statsBuild(panel)
     local y = 4 + F.HEAD_ROWS * 16 + 10
     stats.views = {}
     for i, vw in ipairs(F.STATS_VIEWS) do
-        local b = F._button(stats, 58, 24, vw[2], function()   -- decision 762, fix 777: five buttons; 802: narrower
+        local b = F._button(stats, 56, 24, vw[2], function()   -- decision 762, fix 777: five buttons; 802, 939: narrower
             F.statsView = vw[1]
             F.statsOffset = 0
             F.PaintStats()
         end)
-        b:SetPoint("TOPLEFT", 16 + (i - 1) * 62, -y)
+        b:SetPoint("TOPLEFT", 16 + (i - 1) * 59, -y)
         b.view = vw[1]
         stats.views[i] = b
     end
     -- decision 802: the 24 h report window
-    stats.report = F._button(stats, 44, 24, "24h", function() F.ToggleReport() end)
-    stats.report:SetPoint("TOPLEFT", 16 + #F.STATS_VIEWS * 62, -y)
+    stats.report = F._button(stats, 32, 24, "24h", function() F.ToggleReport() end)
+    stats.report:SetPoint("TOPLEFT", 16 + #F.STATS_VIEWS * 59, -y)
     stats.report.text:SetTextColor(0.4, 0.75, 1)
     stats.report:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:AddLine("24 h report")
         GameTooltip:AddLine("Sales per hour (green bars), sales volume (blue curve), profit, and an hour table", 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    -- decision 939: the lifetime report (coin button right of 24h)
+    stats.life = F._button(stats, 24, 24, "", function() if OMQ.FlipReport then OMQ.FlipReport.Toggle() end end)
+    stats.life:SetPoint("TOPLEFT", 16 + #F.STATS_VIEWS * 59 + 35, -y)
+    stats.life.icon = stats.life:CreateTexture(nil, "ARTWORK"); stats.life.icon:SetSize(18, 18); stats.life.icon:SetPoint("CENTER")
+    stats.life.icon:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
+    stats.life:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("Flip report")
+        GameTooltip:AddLine("Lifetime overview of all flips (all characters): profit, where the gold went, hall of fame, milestones. Also /omq flip report", 1, 1, 1, true)
         GameTooltip:Show()
     end)
     y = y + 32
@@ -2123,10 +2137,14 @@ OMQ:RegisterCommand("flip", function(arg)
         end
         return
     end
+    if arg == "report" then                                -- decision 939: the lifetime report window
+        if OMQ.FlipReport then OMQ.FlipReport.Toggle() end
+        return
+    end
     if arg == "chat" or not F.ShowHistory() then           -- fix 754: the Stats tab of the flip helper, else the chat
         for _, l in ipairs(F.History()) do OMQ:Print(l) end
     end
-end, "item flips: the Stats tab of the flip helper (at the auction house) or the numbers in the chat (chat = always as text, mark = green bag items to mark as flip)")
+end, "item flips: the Stats tab of the flip helper (at the auction house) or the numbers in the chat (chat = always as text, mark = green bag items to mark as flip, report = the lifetime report)")
 
 -- decision 726 (MadDadVibe): a flip is posted for 2 hours (short) by day, for 8 hours from 23:59 German time until
 -- 8:00 the next morning. German time = UTC+1, UTC+2 from the last Sunday of March to the last Sunday of October (1:00 UTC).
