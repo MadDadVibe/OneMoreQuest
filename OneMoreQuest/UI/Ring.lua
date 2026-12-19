@@ -394,6 +394,17 @@ function R.CustomEntry(c)
     end
 end
 
+-- fix 942: the tap mount macro. Druids (bear, cat, travel, moonkin ...) and shamans (Ghost Wolf) cannot mount while
+-- shapeshifted, so the macro drops the form first with the secure /cancelform (same command on German and English
+-- clients). Not in combat (no mount possible there; a bear tank must keep its form) and not while swimming (aquatic
+-- form keeps the breath). Other classes keep their forms: Shadowform, stealth and stances do not stop a mount.
+R.CANCEL_FORM = { DRUID = true, SHAMAN = true }
+function R.MountMacro(mount)
+    local _, class = UnitClass("player")
+    local pre = R.CANCEL_FORM[class] and "/cancelform [form,nocombat,noswimming]\n" or ""
+    return pre .. "/dismount [mounted]\n/run if not IsMounted() then C_MountJournal.SummonByID(" .. mount .. ") end"
+end
+
 -- every possible icon, in the default order: hearthstone, mount, food, drink, buff food, consumables, class travel,
 -- own entries. Each has a key for the editor.
 function R.Candidates()
@@ -405,7 +416,7 @@ function R.Candidates()
     local mount, micon, mspeed, mchosen = R.Mount()
     if mount then
         out[#out + 1] = { kind = "mount", id = mount, icon = micon or R.MOUNT_ICON, speed = mspeed, chosen = mchosen,
-                          attrs = { type = "macro", macrotext = "/dismount [mounted]\n/run if not IsMounted() then C_MountJournal.SummonByID(" .. mount .. ") end" } }
+                          attrs = { type = "macro", macrotext = R.MountMacro(mount) } }
     end
     for _, kind in ipairs({ "food", "drink", "bufffood" }) do
         local id
