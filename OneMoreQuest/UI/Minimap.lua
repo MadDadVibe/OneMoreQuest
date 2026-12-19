@@ -1,7 +1,7 @@
 -- One More Quest: minimap icon
 -- Left click: lifetime window (the vote window while a vote waits for me), right click: quick options, shift + right click: full options,
 -- shift + drag: move around the minimap, shift + left click: move mode (decision 79),
--- ctrl + left click: end this session and start a new one (decision 328).
+-- ctrl + left click: end this session and start a new one (decision 328), ctrl + right click: notepad (decision 938).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -175,6 +175,8 @@ local function createButton()
         OMQ.Tooltip:Hide()
         if mouse == "RightButton" and IsShiftKeyDown() then
             OMQ:Fire("MINIMAP_SHIFT_RIGHT_CLICK")
+        elseif mouse == "RightButton" and IsControlKeyDown and IsControlKeyDown() then
+            OMQ:Fire("MINIMAP_CTRL_RIGHT_CLICK")             -- the notepad (decision 938)
         elseif mouse == "LeftButton" and IsShiftKeyDown() then
             OMQ:Fire("MINIMAP_SHIFT_CLICK")
         elseif mouse == "LeftButton" and IsControlKeyDown and IsControlKeyDown() then

@@ -288,7 +288,7 @@ function Tooltip:Render()
     y = y - 15
     local foot3 = newText(box, "GameFontHighlightSmall")
     foot3:SetPoint("TOP", box, "TOP", 0, y)
-    foot3:SetText("Ctrl + left click: start a new session")
+    foot3:SetText("Ctrl + left click: new session  -  Ctrl + right click: notes")
     foot3:SetTextColor(GREY[1], GREY[2], GREY[3])
     foot2:SetTextColor(GREY[1], GREY[2], GREY[3])
     y = y - 16 - PAD

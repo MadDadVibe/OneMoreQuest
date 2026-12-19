@@ -119,6 +119,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - **Bars options tab:** switch every icon of the check bar, the run bar (each run, each dungeon and raid, still only in its level range) and the guidance bar on or off; the Progress Check leaves the check bar at level 60 unless you keep it.
 - **Dad UI:** the shared interface of the dads with one click per character; your old UI can be restored.
 - Zone of a player next to his whispers (known from group, friends, guild, Dungeon Browser or his OMQ, else a click on [Where?] asks with /who) and in a second tooltip when hovering players in the Dungeon Browser.
+- **Notes:** Ctrl + right click on the minimap icon (or `/omq notes`) opens a notepad with several notes, each with a title; lines with `- ` or `1. ` become lists. Saved as you type, the same notes on all your characters.
 - Chat filter with a window for the hidden messages, hide the objective tracker, sounds, guided tour (`/omq tour`).
 - Collected error reports from the dads for the addon's maintainer.
 

@@ -112,6 +112,7 @@ FE.SECTIONS = {
         "Dad UI: the shared interface of the dads with one click, per character; your old UI can be restored",
         "Chat filter, with a window for the hidden messages",
         "Hide the objective tracker",
+        "Notes: Ctrl + right click on the minimap icon opens a notepad with several notes (title and text, lists with - or 1.), saved for all your characters",
         "Sounds for the alerts and the tracker",
         "Guided tour",
     } },
