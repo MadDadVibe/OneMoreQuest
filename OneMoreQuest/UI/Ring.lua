@@ -250,11 +250,61 @@ local function pickMount(J, ids, skill, ignoreUsable)
     if anyFav then return 0, R.MOUNT_ICON end
     return first, firstIcon
 end
+-- one mount the ring may call: collected, shown, of my faction and its speed allowed by my riding skill. Like fix 911
+-- the journal's "usable" flag is not asked (in a dungeon / after a loading screen it is false for a moment).
+-- Returns name, icon, speed or nil.
+function R.MountRidable(id, skill)
+    local J = C_MountJournal
+    if type(id) ~= "number" or not (J and J.GetMountInfoByID) then return nil end
+    local ok, name, spellID, icon, _, _, _, _, factionOnly, faction, hide, collected = pcall(J.GetMountInfoByID, id)
+    if not (ok and name and collected and not hide) then return nil end
+    local myFaction = UnitFactionGroup and UnitFactionGroup("player")
+    myFaction = (myFaction == "Horde" and 0) or (myFaction == "Alliance" and 1) or nil
+    if factionOnly and myFaction and faction ~= nil and faction ~= myFaction then return nil end
+    local sp = R.MountSpeed(spellID)
+    if sp and skill and skill < 150 and sp > 60 then return nil end
+    return name, icon, sp
+end
+-- the tap mount chosen in the ring editor (decision 940, MadDadVibe 2026-12-19), per character: Setup().mount = the
+-- mount id, nil = the fastest one on its own (below). A chosen mount I no longer have or cannot ride falls back to that.
+function R.ChosenMount()
+    local id = R.Setup().mount
+    if type(id) ~= "number" then return nil end
+    local name, icon, sp = R.MountRidable(id, R.KnownRidingSkill())
+    if name then return id, icon, sp end
+    return nil
+end
+function R.SetMount(id)
+    R.Setup().mount = type(id) == "number" and id or nil
+    if R.Apply then R.Apply() end
+end
+-- every mount the editor offers for the tap: fastest first, then by name
+function R.MountList()
+    local J = C_MountJournal
+    local out = {}
+    if not (J and J.GetMountIDs) then return out end
+    local ok, ids = pcall(J.GetMountIDs)
+    if not ok or type(ids) ~= "table" then return out end
+    local skill = R.KnownRidingSkill()
+    for _, id in ipairs(ids) do
+        local name, icon, sp = R.MountRidable(id, skill)
+        if name and not secret(name) then out[#out + 1] = { id = id, name = name, icon = icon, speed = sp } end
+    end
+    table.sort(out, function(a, b)
+        local x, y = a.speed or 0, b.speed or 0
+        if x ~= y then return x > y end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end)
+    return out
+end
 function R.Mount()
     local J = C_MountJournal
     if not (J and J.GetMountIDs and J.GetMountInfoByID) then return nil end
     local ok, ids = pcall(J.GetMountIDs)
     if not ok or type(ids) ~= "table" then return nil end
+    local cid, cicon, csp = R.ChosenMount()
+    if cid then return cid, cicon, csp, true end
     local skill = R.KnownRidingSkill()
     table.sort(ids)
     local id, icon, speed = pickMount(J, ids, skill, false)
@@ -352,9 +402,9 @@ function R.Candidates()
         out[#out + 1] = { kind = "hearth", id = R.HEARTHSTONE, icon = itemIcon(R.HEARTHSTONE) or R.QUESTION,
                           attrs = { type = "item", item = "item:" .. R.HEARTHSTONE } }
     end
-    local mount, micon, mspeed = R.Mount()
+    local mount, micon, mspeed, mchosen = R.Mount()
     if mount then
-        out[#out + 1] = { kind = "mount", id = mount, icon = micon or R.MOUNT_ICON, speed = mspeed,
+        out[#out + 1] = { kind = "mount", id = mount, icon = micon or R.MOUNT_ICON, speed = mspeed, chosen = mchosen,
                           attrs = { type = "macro", macrotext = "/dismount [mounted]\n/run if not IsMounted() then C_MountJournal.SummonByID(" .. mount .. ") end" } }
     end
     for _, kind in ipairs({ "food", "drink", "bufffood" }) do
@@ -512,6 +562,7 @@ local function tooltip(b)
         GameTooltip:SetText(e.id == 0 and "Random favourite mount" or (name or "Mount"))
         if e.speed then GameTooltip:AddLine(e.speed .. "% riding speed", 0.8, 0.8, 0.8) end
         if R.Mode() == "hold" then GameTooltip:AddLine("A short tap of the ring key mounts too", 0.8, 0.8, 0.8) end
+        GameTooltip:AddLine(e.chosen and "Chosen in the ring editor (/omq ring edit)" or "Choose another in the ring editor (/omq ring edit)", 0.4, 0.8, 1)
     elseif GameTooltip.SetItemByID then
         GameTooltip:SetItemByID(e.id)
     end
