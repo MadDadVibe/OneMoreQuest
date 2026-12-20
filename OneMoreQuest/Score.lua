@@ -407,7 +407,7 @@ SC._tooltipLines = tooltipLines
 -- Its worth comes from Data/EnchantStats.lua by that ID (no text, so German and English clients alike); an
 -- enchantment missing there is read from the lines its tooltip has more than the same item without it.
 -- Each item counts with its own enchantment: the worn weapon with its Crusader, a drop or bag item with
--- whatever it has (usually nothing), so a swap that loses a good enchantment shows less gain.
+-- whatever it has (usually nothing), so a swap that loses a good enchantment shows less gain. Weapons only (fix 945).
 ----------------------------------------------------------------------
 function SC.EnchantID(link)
     if type(link) ~= "string" then return nil end
@@ -520,6 +520,14 @@ function SC.EnchantStats(link)
     return out
 end
 
+-- weapons (item class 2: melee, ranged, wands): only their enchantment counts (fix 945)
+function SC.IsWeapon(link)
+    local f = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if not f or type(link) ~= "string" then return false end
+    local ok, _, _, _, _, _, classID = pcall(f, link)
+    return ok and tonumber(classID) == 2 or false
+end
+
 -- does the game already count the enchantment in its item stats? (then it is not added a second time)
 local function sameStats(a, b)
     for k, v in pairs(a) do if b[k] ~= v then return false end end
@@ -567,8 +575,8 @@ function SC.Stats(link)
     for k, v in pairs(fromTip) do
         if not out[k] or out[k] == 0 then out[k] = v end
     end
-    -- the enchantment on it (decision 944)
-    if not apiHasEnchant then
+    -- the enchantment on it (decision 944), only on weapons (fix 945, MadDadVibe: "nur für waffen")
+    if not apiHasEnchant and SC.IsWeapon(link) then
         for k, v in pairs(SC.EnchantStats(link) or {}) do out[k] = (out[k] or 0) + v end
     end
     -- one shared hit and crit stat (fix 925): a spell line next to the game's value is the same stat, not a second one
