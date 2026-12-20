@@ -11,6 +11,7 @@
 -- in again and again, as before review H2. A blue quest that cannot be done any more (items or money short, or the
 -- game says no) is skipped and the next one runs. The loop belongs to that NPC and ends with Shift, another NPC or
 -- LOOP_IDLE seconds without a quest window. What each blue quest asks for is learned in its progress window.
+-- A blue quest that does not go leaves its window open for the dad to close (fix 943).
 -- Quests shared by a dad are left to QuestSync (decision 128).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -166,7 +167,7 @@ function QA.CanDo(id, title)
     return true
 end
 -- the loop's own log (fix 912): /omq bluelog shows what the lists and quest windows said
-QA.LOG_MAX = 60
+QA.LOG_MAX = 120
 QA.log = {}
 function log(fmt, ...)
     local ok, line = pcall(string.format, fmt, ...)
@@ -307,6 +308,7 @@ local function onList(lists)
         q, kind = QA.ChooseLoop(avail, active, l.failed)
         if not q then log("list: %d to take, %d in log - nothing left for the loop", #avail, #active) end
     else q = QA.Choose(avail, active) end
+    if q and not l then log("auto pick %s '%s'", show(q.id), show(q.title)) end
     if q and mayPick() then
         -- a blue pick of the loop: its quest window counts as blue even when the game gives it no id
         if l then
@@ -356,9 +358,9 @@ local function onProgress()
         for _, k in ipairs(keys(pid, ptitle)) do l.failed[k] = true end
         QA.Block(id, title, need); QA.Block(pid, ptitle, need)
         l.blueAt, l.pickedId, l.pickedTitle = nil, nil, nil
-        if CloseQuest then CloseQuest() end
-        -- the game does not open the NPC's list again by itself: one more click on him goes on with the next
-        OMQ:Print((title or "This quest") .. " cannot be handed in any more - click the NPC again for the next one.")
+        -- the window stays open (fix 943): closing it from the addon left the talk open for the game, the NPC took
+        -- no click until I walked away. Closed by hand (Esc, Goodbye) the next click on him goes on with the next
+        OMQ:Print((title or "This quest") .. " cannot be handed in any more - close the window (Esc) and Alt-click the NPC again for the next one.")
         return
     end
     if paused() or not QA.On("autoTurnIn") or QA.WindowRepeatable() then return end
@@ -496,12 +498,18 @@ local function onComplete()
     GetQuestReward(n == 1 and 1 or nil)
 end
 
+-- every opening and closing of a talk goes into the log (fix 943), also without Alt: if an NPC takes no click
+-- again, /omq bluelog shows whether the game still thought the last talk was open
+QA.TALK_EVENTS = { GOSSIP_SHOW = true, GOSSIP_CLOSED = true, QUEST_GREETING = true, QUEST_DETAIL = true,
+    QUEST_PROGRESS = true, QUEST_COMPLETE = true, QUEST_FINISHED = true,
+    PLAYER_INTERACTION_MANAGER_FRAME_SHOW = true, PLAYER_INTERACTION_MANAGER_FRAME_HIDE = true }
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "GOSSIP_SHOW", "QUEST_GREETING", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_FINISHED" }) do
+for e in pairs(QA.TALK_EVENTS) do
     pcall(ev.RegisterEvent, ev, e)
 end
-ev:SetScript("OnEvent", function(_, event)
+ev:SetScript("OnEvent", function(_, event, arg1)
     local ok, err = pcall(function()
+        log("event %s%s npc=%s", event, arg1 ~= nil and (" " .. show(arg1)) or "", show(UnitName and UnitName("npc")))
         if event == "GOSSIP_SHOW" then onList(gossipLists)
         elseif event == "QUEST_GREETING" then onList(greetingLists)
         elseif event == "QUEST_DETAIL" then onDetail()
@@ -513,7 +521,7 @@ ev:SetScript("OnEvent", function(_, event)
 end)
 
 OMQ:RegisterCommand("bluelog", function()
-    if #QA.log == 0 then OMQ:Print("Alt quest loop: nothing logged yet."); return end
-    OMQ:Print("Alt quest loop, last " .. #QA.log .. " steps:")
+    if #QA.log == 0 then OMQ:Print("Quest talk log: nothing logged yet."); return end
+    OMQ:Print("Quest talk log (Alt loop and NPC talks), last " .. #QA.log .. " steps:")
     for _, line in ipairs(QA.log) do print("  " .. line) end
-end, "bluelog - what the Alt-click quest loop saw and did")
+end, "bluelog - what the Alt-click quest loop and the NPC talks saw and did")
