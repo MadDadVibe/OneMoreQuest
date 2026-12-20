@@ -136,6 +136,25 @@ local function fixedCandidates(kind, arg)
     return out
 end
 
+-- a trainer who teaches a profession up to at least the cap "need" (decision 948): "proftrainer:<prof>:<cap>";
+-- the trainers of the six major cities with their cap (Data/ProfTrainerTiers.lua), my faction only
+local function tierCandidates(prof, need)
+    local out = {}
+    local fac = factionCode()
+    for map, profs in pairs(OMQ.profTrainerTiers or {}) do
+        for _, t in ipairs(profs[prof] or {}) do
+            if t[1] >= need and (not fac or t[5] == "AH" or t[5] == fac) then
+                local w = worldOf({ "proftrainer", prof, map, t[3], t[4], t[5], t[2] })
+                if w then
+                    local shown, title = G.Title(t[2])
+                    out[#out + 1] = { name = shown, title = title, a = w[1], b = w[2], inst = w[3], map = map }
+                end
+            end
+        end
+    end
+    return out
+end
+
 local function learnedCandidates(kind, cls)
     local out = {}
     for _, p in ipairs(OMQ.Places and OMQ.Places:All(kind) or {}) do
@@ -173,6 +192,14 @@ end
 function G:Candidates(kind, arg)
     if kind == "pin" then return pinCandidates() end
     if kind == "corpse" then return corpseCandidates() end
+    if kind == "proftrainer" and arg then
+        local prof, need = arg:match("^(.-):(%d+)$")
+        if prof then
+            local out = tierCandidates(prof, tonumber(need))
+            if #out > 0 then return out end
+            arg = prof
+        end
+    end
     local out = fixedCandidates(kind, arg)
     if kind ~= "proftrainer" and kind ~= "tool" then
         -- what the group learned enriches the fixed list; the same NPC twice counts once (decision 186);
@@ -217,7 +244,7 @@ function G:Start(spec)
     local kind, arg = tostring(spec):match("^([^:]+):?(.*)$")
     if arg == "" then arg = nil end
     local info = KIND[kind]
-    if kind == "proftrainer" and arg then info = { label = arg .. " trainer" } end
+    if kind == "proftrainer" and arg then info = { label = (arg:match("^(.-):%d+$") or arg) .. " trainer" } end
     -- a vendor who sells a profession tool (decision 236): "tool:<item ID>"
     if kind == "tool" and arg then
         local n = C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(tonumber(arg))

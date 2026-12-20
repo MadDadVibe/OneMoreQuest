@@ -986,7 +986,9 @@ M:Register({
 })
 
 ----------------------------------------------------------------------
--- 5. Profession training: skill 50 / 125 / 200 in a major city
+-- 5. Profession training: skill 50 / 125 / 200 in a major city - only in a city where a trainer of my faction
+-- teaches the next rank (decision 948, Data/ProfTrainerTiers.lua): Expert (to 225) and Artisan (to 300) trainers
+-- stand only in some cities; Cooking, Fishing and First Aid learn Expert/Artisan from a book or a quest.
 ----------------------------------------------------------------------
 local STEPS = {
     { cap = 75,  at = 50,  level = 10, rank = "Journeyman" },
@@ -1028,6 +1030,19 @@ end
 
 M.ProfessionLines = professionLines
 
+-- the trainer in this city who teaches the profession (key "Alchemy" ...) up to the cap "need", or nil
+function M.CityTrainer(key, need)
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    local city = map and OMQ.profTrainerTiers and OMQ.profTrainerTiers[map]
+    if not (city and key) then return nil end
+    local fac = UnitFactionGroup and UnitFactionGroup("player")
+    fac = fac == "Alliance" and "A" or fac == "Horde" and "H" or nil
+    for _, t in ipairs(city[key] or {}) do
+        if t[1] >= need and (not fac or t[5] == "AH" or t[5] == fac) then return t end
+    end
+    return nil
+end
+
 M:Register({
     id = "prof", name = "Train a profession level in a major city",
     check = function()
@@ -1042,12 +1057,13 @@ M:Register({
         local result = {}
         for _, l in ipairs(lines) do
             for _, step in ipairs(STEPS) do
-                if l.max == step.cap and l.rank >= step.at and level >= step.level then
+                if l.max == step.cap and l.rank >= step.at and level >= step.level
+                    and M.CityTrainer(l.key or l.name, step.cap + 75) then
                     result[#result + 1] = {
                         key = "prof:" .. l.name .. ":" .. step.cap,
                         text = l.name .. ": train " .. step.rank,
                         icon = "Interface\\Icons\\INV_Misc_Gear_01", color = TEAL,
-                        go = l.key and ("proftrainer:" .. l.key) or nil,
+                        go = l.key and ("proftrainer:" .. l.key .. ":" .. (step.cap + 75)) or nil,
                     }
                 end
             end
