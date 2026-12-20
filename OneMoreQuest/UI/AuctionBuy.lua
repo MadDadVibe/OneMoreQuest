@@ -429,7 +429,7 @@ function B.ListRows(key, lvl)
         local b = p[col] or own
         local id = B.ListItem(key, b, col)
         if id and cname == "weapon" then id = B.FitStone(id) end
-        if id and (L.NEED[id] or 1) <= lvl then
+        if id and (L.NEED[id] or 1) <= lvl and not B.IsOff(col) then
             local kind = cname
             if cname == "weapon" then kind = (OMQ.BuyKnown and OMQ.BuyKnown[id] == "oil") and "oil" or "stone" end
             out[#out + 1] = { col = col, id = id, kind = kind, bracket = b, own = own }
@@ -459,10 +459,38 @@ function B.Lower(col)
     if AH().Pump then AH().Pump() end
     return pick or own
 end
--- every column back to my own bracket (the Reset button)
+-- Decision 946: right click takes a default row off the list (Shift + right click = B.Lower). Kept per character and
+-- across level brackets until Reset: OMQDB.ah.listOff[GUID] = { [column] = true, ["g:" .. line] = true (kit/spike) }
+function B.ListOff()
+    local ah = db()
+    ah.listOff = ah.listOff or {}
+    local o = ah.listOff[guid()]
+    if not o then o = {}; ah.listOff[guid()] = o end
+    return o
+end
+function B.IsOff(key) local ah = db(); local o = ah.listOff and ah.listOff[guid()]; return o ~= nil and o[key] == true end
+function B.TakeOff(r)
+    if not r then return end
+    local key = r.col or (r.line and ("g:" .. r.line))
+    if not key then return end
+    B.ListOff()[key] = true
+    B.Build()
+    if AH().Refresh then AH().Refresh() end
+    if AH().Pump then AH().Pump() end
+    return key
+end
+function B.OffCount()
+    local ah = db()
+    local o = ah.listOff and ah.listOff[guid()]
+    local n = 0
+    for _ in pairs(o or {}) do n = n + 1 end
+    return n
+end
+-- every column back to my own bracket and every row taken off back on the list (the Reset button)
 function B.ResetPicks()
     local ah = db()
     if ah.listPick then ah.listPick[guid()] = nil end
+    if ah.listOff then ah.listOff[guid()] = nil end
     B.Build()
     AH().Refresh()
     AH().Pump()
@@ -618,7 +646,7 @@ function B.Build()
     local groups = R.Groups(class, role, { stones = {}, kitSlots = 0, spike = B.ShieldWithoutSpike(), level = lvl })   -- kits: Upgrades tab (fix 858)
     B.pending = 0
     for _, g in ipairs(groups) do
-        if g.kind == "kit" or g.kind == "spike" then
+        if (g.kind == "kit" or g.kind == "spike") and not B.IsOff("g:" .. (g.line or g.kind)) then
             local ids = {}
             for _, id in ipairs(R.Candidates(g, lvl)) do
                 if not never[id] then
@@ -2150,13 +2178,23 @@ local function build(panel)
         r:SetScript("OnClick", function(self, button)
             if not self.r then return end
             if button == "RightButton" then
-                if self.r.own then B.RemoveOwn(self.r.itemID) elseif self.r.col then B.Lower(self.r.col) end
+                local shift = IsShiftKeyDown and IsShiftKeyDown()
+                if self.r.own then
+                    B.RemoveOwn(self.r.itemID)
+                elseif shift then
+                    if self.r.col then B.Lower(self.r.col) end           -- decision 946: Shift + right = one list lower
+                else
+                    B.TakeOff(self.r)                                     -- decision 946: right = off the list
+                end
             else B.Click(self.r) end
         end)
         r:SetScript("OnEnter", function(self)
             if GameTooltip and self.r then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT"); GameTooltip:SetHyperlink("item:" .. self.r.itemID)
-                if self.r.col then GameTooltip:AddLine("Right click: the item of the next lower level list", 0.6, 0.8, 1) end
+                if not self.r.own and (self.r.col or self.r.line) then
+                    GameTooltip:AddLine("Right click: take it off the list (Reset brings it back)", 0.6, 0.8, 1)
+                end
+                if self.r.col then GameTooltip:AddLine("Shift + right click: the item of the next lower level list", 0.6, 0.8, 1) end
                 if self.r.own then
                     GameTooltip:AddLine("Your pick - mouse wheel: amount +/-1, Shift: +/-5", 0.6, 0.8, 1)
                     GameTooltip:AddLine("Right click: take it off the list", 0.6, 0.8, 1)
@@ -2198,9 +2236,10 @@ local function build(panel)
         if not GameTooltip then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Reset")
-        local n = B.PickCount()
-        GameTooltip:AddLine("Every consumable back to the list of your level (right click took a lower one).", 1, 1, 1, true)
+        local n, off = B.PickCount(), B.OffCount()
+        GameTooltip:AddLine("Every consumable back on the list and from the list of your level (right click took it off, Shift + right click a lower one). Your own picks stay.", 1, 1, 1, true)
         GameTooltip:AddLine(n > 0 and (n .. " from a lower list right now") or "All from the list of your level right now", 0.7, 0.7, 0.7)
+        if off > 0 then GameTooltip:AddLine(off .. " taken off the list right now", 0.7, 0.7, 0.7) end
         GameTooltip:Show()
     end)
     reset:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -2399,8 +2438,8 @@ function B.Render(panel, top)
     end
     ui.hint:ClearAllPoints(); ui.hint:SetPoint("TOPLEFT", 16, -(y + 4))
     ui.reset:ClearAllPoints(); ui.reset:SetPoint("TOPRIGHT", ui, "TOPLEFT", 364, -y)
-    ui.hint:SetText(single and "Left click: buy one - right click: one level list lower"
-        or "Left click: buy what is missing - right click: one level list lower")
+    ui.hint:SetText(single and "Left: buy one - right: off the list - Shift+right: lower list"
+        or "Left: buy missing - right: off the list - Shift+right: lower list")   -- decision 946
     return y + 24
 end
 
