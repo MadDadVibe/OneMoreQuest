@@ -486,11 +486,40 @@ function B.OffCount()
     for _ in pairs(o or {}) do n = n + 1 end
     return n
 end
+-- Decision 947: the mouse wheel on a list row sets its amount like on an own row (+/-1, Shift +/-5, 1..B.OWN_MAX).
+-- Kept per character and column, so it stays when the column shows a lower list or a new level list, until Reset:
+-- OMQDB.ah.listAmount[GUID] = { [column] = amount }. Kit and spike rows keep their amount (slots to fill).
+function B.ListAmount(col, kind)
+    local ah = db()
+    local a = ah.listAmount and ah.listAmount[guid()]
+    return (a and a[col]) or B.TARGET[kind] or 10
+end
+function B.ListStep(col, kind, delta)
+    if not col then return nil end
+    local ah = db()
+    ah.listAmount = ah.listAmount or {}
+    local a = ah.listAmount[guid()]
+    if not a then a = {}; ah.listAmount[guid()] = a end
+    local n = math.max(1, math.min(B.OWN_MAX, B.ListAmount(col, kind) + delta))
+    a[col] = n
+    B.Build()
+    if AH().Refresh then AH().Refresh() end
+    if AH().Pump then AH().Pump() end
+    return n
+end
+function B.AmountCount()
+    local ah = db()
+    local a = ah.listAmount and ah.listAmount[guid()]
+    local n = 0
+    for _ in pairs(a or {}) do n = n + 1 end
+    return n
+end
 -- every column back to my own bracket and every row taken off back on the list (the Reset button)
 function B.ResetPicks()
     local ah = db()
     if ah.listPick then ah.listPick[guid()] = nil end
     if ah.listOff then ah.listOff[guid()] = nil end
+    if ah.listAmount then ah.listAmount[guid()] = nil end
     B.Build()
     AH().Refresh()
     AH().Pump()
@@ -627,7 +656,7 @@ function B.Build()
         if not seen[r.itemID] then seen[r.itemID] = true; rows[#rows + 1] = r; r.order = #rows end
     end
     for _, it in ipairs(B.ListRows(B.ListKey(class, role), lvl)) do
-        local r = rowFor(it.id, it.kind, "list", B.TARGET[it.kind] or 10, false)
+        local r = rowFor(it.id, it.kind, "list", B.ListAmount(it.col, it.kind), false)
         r.col, r.cap, r.bracket, r.lowered = it.col, nil, it.bracket, it.bracket ~= it.own
         add(r)
     end
@@ -2194,7 +2223,10 @@ local function build(panel)
                 if not self.r.own and (self.r.col or self.r.line) then
                     GameTooltip:AddLine("Right click: take it off the list (Reset brings it back)", 0.6, 0.8, 1)
                 end
-                if self.r.col then GameTooltip:AddLine("Shift + right click: the item of the next lower level list", 0.6, 0.8, 1) end
+                if self.r.col then
+                    GameTooltip:AddLine("Shift + right click: the item of the next lower level list", 0.6, 0.8, 1)
+                    GameTooltip:AddLine("Mouse wheel: amount +/-1, Shift: +/-5", 0.6, 0.8, 1)
+                end
                 if self.r.own then
                     GameTooltip:AddLine("Your pick - mouse wheel: amount +/-1, Shift: +/-5", 0.6, 0.8, 1)
                     GameTooltip:AddLine("Right click: take it off the list", 0.6, 0.8, 1)
@@ -2202,11 +2234,14 @@ local function build(panel)
                 GameTooltip:Show()
             end
         end)
-        -- the mouse wheel on an own row sets its amount (decision 941), on every other row it scrolls
+        -- the mouse wheel on an own row (decision 941) or a list row (decision 947) sets its amount, on kits/spikes it scrolls
         r:EnableMouseWheel(true)
         r:SetScript("OnMouseWheel", function(self, d)
+            local step = d * ((IsShiftKeyDown and IsShiftKeyDown()) and 5 or 1)
             if self.r and self.r.own then
-                B.OwnStep(self.r.itemID, d * ((IsShiftKeyDown and IsShiftKeyDown()) and 5 or 1))
+                B.OwnStep(self.r.itemID, step)
+            elseif self.r and self.r.col then
+                B.ListStep(self.r.col, self.r.kind, step)
             else
                 ui:GetScript("OnMouseWheel")(ui, d)
             end
@@ -2237,9 +2272,11 @@ local function build(panel)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Reset")
         local n, off = B.PickCount(), B.OffCount()
-        GameTooltip:AddLine("Every consumable back on the list and from the list of your level (right click took it off, Shift + right click a lower one). Your own picks stay.", 1, 1, 1, true)
+        GameTooltip:AddLine("Every consumable back on the list, from the list of your level and with its normal amount (right click took it off, Shift + right click a lower one, mouse wheel the amount). Your own picks stay.", 1, 1, 1, true)
         GameTooltip:AddLine(n > 0 and (n .. " from a lower list right now") or "All from the list of your level right now", 0.7, 0.7, 0.7)
         if off > 0 then GameTooltip:AddLine(off .. " taken off the list right now", 0.7, 0.7, 0.7) end
+        local amt = B.AmountCount()
+        if amt > 0 then GameTooltip:AddLine(amt .. " with a changed amount right now", 0.7, 0.7, 0.7) end
         GameTooltip:Show()
     end)
     reset:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
