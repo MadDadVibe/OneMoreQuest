@@ -402,6 +402,131 @@ local function tooltipLines(link)
 end
 SC._tooltipLines = tooltipLines
 
+----------------------------------------------------------------------
+-- The enchantment on an item (decision 944): the enchant ID is the 2nd field of "item:" (0 or empty = none).
+-- Its worth comes from Data/EnchantStats.lua by that ID (no text, so German and English clients alike); an
+-- enchantment missing there is read from the lines its tooltip has more than the same item without it.
+-- Each item counts with its own enchantment: the worn weapon with its Crusader, a drop or bag item with
+-- whatever it has (usually nothing), so a swap that loses a good enchantment shows less gain.
+----------------------------------------------------------------------
+function SC.EnchantID(link)
+    if type(link) ~= "string" then return nil end
+    local e = tonumber(link:match("item:%-?%d+:(%-?%d*)") or "")
+    if e and e > 0 then return e end
+    return nil
+end
+-- the same item without its enchantment
+function SC.Unenchanted(link)
+    if type(link) ~= "string" then return link end
+    return (link:gsub("(item:%-?%d+):%-?%d*", "%1:", 1))
+end
+
+-- weapon speed from the tooltip ("Speed 2.60" / "Tempo 2,60", left or right text), else a usual speed by type
+SC.SPEED_GUESS = { INVTYPE_2HWEAPON = 3.3, INVTYPE_RANGED = 2.8, INVTYPE_RANGEDRIGHT = 2.8, INVTYPE_THROWN = 2.0 }
+local function tooltipTexts(link)
+    local out = {}
+    if C_TooltipInfo and C_TooltipInfo.GetHyperlink then
+        local ok, data = pcall(C_TooltipInfo.GetHyperlink, link)
+        if ok and type(data) == "table" and type(data.lines) == "table" then
+            for _, ln in ipairs(data.lines) do
+                if type(ln.leftText) == "string" then out[#out + 1] = ln.leftText end
+                if type(ln.rightText) == "string" then out[#out + 1] = ln.rightText end
+            end
+            return out
+        end
+    end
+    for _, t in ipairs(SC._tooltipLines(link)) do out[#out + 1] = t end
+    local n = 1
+    while _G["OneMoreQuestScanTipTextRight" .. n] do
+        local fs = _G["OneMoreQuestScanTipTextRight" .. n]
+        local t = fs.GetText and fs:GetText()
+        if type(t) == "string" then out[#out + 1] = t end
+        n = n + 1
+    end
+    return out
+end
+function SC.WeaponSpeed(link)
+    local words = { "speed", "tempo" }
+    if type(_G.SPEED) == "string" then table.insert(words, 1, _G.SPEED:lower()) end
+    for _, t in ipairs(tooltipTexts(link)) do
+        local l = t:lower()
+        for _, w in ipairs(words) do
+            local n = l:match("^%s*" .. w .. "%s+(%d+[%.,]%d+)%s*$")
+            if n then
+                local v = tonumber((n:gsub(",", ".")))
+                if v and v > 0 then return v end
+            end
+        end
+    end
+    local loc = select(4, ((C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant or function() end)(link))
+    return SC.SPEED_GUESS[loc or ""] or 2.6
+end
+
+-- an enchantment's tooltip line ("+15 Agility", "+5 Waffenschaden", "+30 Rüstung") -> key, value
+local PRIMARY = {
+    { "STR", "strength", "stärke" }, { "AGI", "agility", "beweglichkeit" },
+    { "STA", "stamina", "ausdauer" }, { "INT", "intellect", "intelligenz" }, { "SPI", "spirit", "willenskraft" },
+}
+function SC.ParseEnchantLine(line)
+    if type(line) ~= "string" then return nil end
+    local l = line:lower()
+    local n = tonumber(l:match("(%d+)"))
+    if not n then return nil end
+    if has(l, "all stats", "alle werte", "alle attribute") then return "ALL", n end
+    if has(l, "weapon damage", "waffenschaden") then return "WDMG", n end
+    for _, p in ipairs(PRIMARY) do
+        for i = 2, #p do if l:find(p[i], 1, true) then return p[1], n end end
+    end
+    if has(l, "armor", "rüstung") and not has(l, "attack", "angriff") then return "ARMOR", n end
+    return SC.ParseLine(line)
+end
+
+-- the enchantment's stats (our keys, hit/crit/haste as rating, WDMG, PDPS) or nil
+function SC.EnchantRaw(link)
+    local id = SC.EnchantID(link)
+    if not id then return nil end
+    local known = OMQ.EnchantStats and OMQ.EnchantStats[id]
+    if known then return known end
+    -- not in the list: the lines the enchanted tooltip has more than the plain one
+    local plain = {}
+    for _, t in ipairs(SC._tooltipLines(SC.Unenchanted(link))) do plain[t] = (plain[t] or 0) + 1 end
+    local out
+    for _, t in ipairs(SC._tooltipLines(link)) do
+        if (plain[t] or 0) > 0 then plain[t] = plain[t] - 1
+        else
+            local k, v, k2, v2 = SC.ParseEnchantLine(t)
+            if k then
+                out = out or {}
+                if k == "ALL" then
+                    for _, s in ipairs({ "STR", "AGI", "STA", "INT", "SPI" }) do out[s] = (out[s] or 0) + v end
+                else out[k] = (out[k] or 0) + v end
+                if k2 then out[k2] = (out[k2] or 0) + v2 end
+            end
+        end
+    end
+    return out
+end
+
+-- the enchantment in score keys: ratings to percent, weapon damage and proc damage to weapon DPS
+function SC.EnchantStats(link)
+    local raw = SC.EnchantRaw(link)
+    if not raw then return nil end
+    local out = {}
+    for k, v in pairs(raw) do
+        if k == "WDMG" then out.DPS = (out.DPS or 0) + v / SC.WeaponSpeed(link)
+        elseif k == "PDPS" then out.DPS = (out.DPS or 0) + v
+        else out[k] = (out[k] or 0) + SC.RatingToPct(k, v) end
+    end
+    return out
+end
+
+-- does the game already count the enchantment in its item stats? (then it is not added a second time)
+local function sameStats(a, b)
+    for k, v in pairs(a) do if b[k] ~= v then return false end end
+    for k, v in pairs(b) do if a[k] ~= v then return false end end
+    return true
+end
+
 local cache = {}
 -- all stats of an item in our keys; the tooltip fills what the game's stats leave out
 function SC.Stats(link)
@@ -410,9 +535,14 @@ function SC.Stats(link)
     if cache[key] then return cache[key] end
     local out = {}
     local fn = (C_Item and C_Item.GetItemStats) or GetItemStats
+    local apiHasEnchant
     if fn then
         local ok, t = pcall(fn, link)
         if ok and type(t) == "table" then
+            if SC.EnchantID(link) then
+                local ok2, t2 = pcall(fn, SC.Unenchanted(link))
+                apiHasEnchant = ok2 and type(t2) == "table" and next(t2) ~= nil and not sameStats(t, t2)
+            end
             for k, v in pairs(t) do
                 local our = SC.API_KEYS[k]
                 if our and type(v) == "number" then out[our] = (out[our] or 0) + SC.RatingToPct(our, v) end
@@ -436,6 +566,10 @@ function SC.Stats(link)
     end
     for k, v in pairs(fromTip) do
         if not out[k] or out[k] == 0 then out[k] = v end
+    end
+    -- the enchantment on it (decision 944)
+    if not apiHasEnchant then
+        for k, v in pairs(SC.EnchantStats(link) or {}) do out[k] = (out[k] or 0) + v end
     end
     -- one shared hit and crit stat (fix 925): a spell line next to the game's value is the same stat, not a second one
     for _, p in ipairs({ { "HIT", "SPHIT" }, { "CRIT", "SPCRIT" } }) do
