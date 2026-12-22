@@ -917,6 +917,7 @@ function F.Remember(id, paid, sell, sfx)
         end
     end
     F.Stat(id, "b", paid, F.lastName)
+    F.NameStat(id, "b", paid, F.lastName)                  -- decision 950
 end
 
 -- decision 735 (MadDadVibe): green BoE gear I looted (mailed to the flip character) is sold like a flip; what it "cost"
@@ -1085,6 +1086,7 @@ function F.Result(id, sold, got, name, at)
         if ahH and tl and tl[#tl] and tl[#tl].id == id then tl[#tl].ah = ahH end
         F.Note(id, "s", got, name)
         F.Stat(id, "s", got, name, paid)                   -- decision 743
+        F.NameStat(id, "s", got, name, paid)               -- decision 950
         F.Release(id, name)                                -- fix 750
         local it = items()[id]
         it.cost = (it.cost or 0) + paid                    -- what the sold pieces cost
@@ -1096,6 +1098,7 @@ function F.Result(id, sold, got, name, at)
     F.Note(id, "u", 0, name)
     F.NoteTime(id, false, -(x.dep or 0), at)               -- decision 762: the lost deposit
     F.Stat(id, "u", 0, name, nil, x.dep)                   -- decision 743
+    F.NameStat(id, "u", 0, name, nil, x.dep)               -- decision 950
     local it = items()[id]
     it.fees = (it.fees or 0) + (x.dep or 0)                -- decision 732: the deposit of an unsold auction is lost
     x.dep = nil
@@ -1115,15 +1118,22 @@ function F.NameKey(id, name) return "name:" .. tostring(id) .. ":" .. tostring(n
 function F.BlockedName(id, name)
     return type(name) == "string" and db().black[F.NameKey(id, name)] ~= nil or false
 end
-function F.BlackDone(id, way, value, link)
-    if not F.Gone(id) then return false end
+-- the name (item + suffix) of the piece that leaves: from its link, else one of the held names, else the item's name
+function F.HeldName(id, link)
     local x = db().owned[id]
+    if not x then return nil end
     local name = type(link) == "string" and not isSecret(link) and F.LinkName(link) or nil
     if not (name and x.held and (x.held[name] or 0) > 0) then
         local any
         for n, c in pairs(x.held or {}) do if c > 0 then any = n; break end end
         name = name or any or (items()[id] and items()[id].name)
     end
+    return type(name) == "string" and not isSecret(name) and name or nil
+end
+function F.BlackDone(id, way, value, link)
+    if not F.Gone(id) then return false end
+    local x = db().owned[id]
+    local name = F.HeldName(id, link)
     if type(name) ~= "string" then return false end
     local _, short = F.DoneReason(id)
     local paid = F.PaidAny(id) or x.paid or 0
@@ -1147,6 +1157,7 @@ function F.Vendored(id, price, link)
     local it = items()[id]
     F.Note(id, "v", price)
     F.Stat(id, "v", price, nil, F.PaidAny(id) or 0)        -- decision 743
+    F.NameStat(id, "v", price, F.HeldName(id, link), F.PaidAny(id) or 0)   -- decision 950
     F.Lost((F.PaidAny(id) or 0) - (tonumber(price) or 0))  -- fix 754
     F.Release(id)                                          -- fix 750
     if x.released or F.Expired(x) then F.NoteVendored(id, price, x, link) end   -- 5x unsold or 48 hours (decision 745); 933: the link
@@ -1315,6 +1326,18 @@ function F.Stat(id, kind, c, name, cost, fee)
         d.prof[p] = d.prof[p] or newRec()
         addRec(d.prof[p], kind, c, cost, fee)
     end
+end
+-- decision 950 (MadDadVibe): the same record per item + suffix as bought (the name), from 1.81.0 on, for the
+-- blacklist suggestion "your profit with exactly this item". OMQDB.flip.names[F.NameKey(id, name)] = rec.
+function F.NameStat(id, kind, c, name, cost, fee)
+    if type(id) ~= "number" or type(name) ~= "string" or isSecret(name) then return end
+    local d = db()
+    d.names = d.names or {}
+    local k = F.NameKey(id, name)
+    local r = d.names[k] or newRec()
+    d.names[k] = r
+    addRec(r, kind, c, cost, fee)
+    r.t = stamp()
 end
 -- decision 746: the buttons an item belongs to by its required level (plate 40-42 counts in both of its brackets)
 function F.BracketsOf(id, name)
@@ -2815,6 +2838,7 @@ function F.Disenchanted(id, value)
     local paid = F.PaidAny(id) or 0
     F.Note(id, "d", value)
     F.Stat(id, "d", value, nil, paid)
+    F.NameStat(id, "d", value, F.HeldName(id), paid)       -- decision 950
     F.Lost(paid - (tonumber(value) or 0))                  -- fix 754
     F.Release(id)                                          -- fix 750
     local it = items()[id]
@@ -2899,6 +2923,57 @@ function F.WhereText(id, name, held)
     if mail > 0 then out[#out + 1] = mail .. " in the mail" end
     return table.concat(out, ", ")
 end
+-- decision 950 (MadDadVibe): the Blacklist tab always suggests one item to take off by hand, with my profit for
+-- exactly that item. Per item + suffix (OMQDB.flip.names, from 1.81.0 on) once that name has SUGGEST_OWN finished
+-- pieces, before that the whole item (all suffixes, OMQDB.flip.items). A good one: at least SUGGEST_PROFIT profit,
+-- SUGGEST_ROI return on what the finished pieces cost and SUGGEST_SOLD sales; the one with the most profit. Without
+-- a good one the entry with the most profit above 0. Right click on the suggestion skips it until the next login.
+F.SUGGEST_OWN = 3
+F.SUGGEST_PROFIT = 40000
+F.SUGGEST_ROI = 0.40
+F.SUGGEST_SOLD = 5
+F.suggestSkip = {}
+function F.BlackProfit(id, name)
+    if type(id) ~= "number" then return nil end
+    local d = db()
+    local own = type(name) == "string" and d.names and d.names[F.NameKey(id, name)]
+    local r, suffix = nil, false
+    if own and (own.s or 0) + (own.v or 0) + (own.d or 0) >= F.SUGGEST_OWN then r, suffix = own, true
+    else r = items()[id] end
+    if not r then return nil end
+    local sold = r.s or 0
+    local done = sold + (r.v or 0) + (r.d or 0)
+    if done <= 0 then return nil end
+    local cost = r.cost or 0
+    local p = math.floor((r.got or 0) - cost - (r.fees or 0) + 0.5)
+    return { p = p, roi = cost > 0 and p / cost or nil, sold = sold, out = (r.v or 0) + (r.d or 0), back = r.u or 0,
+             suffix = suffix }
+end
+function F.BlackSuggest()
+    local best, good
+    for ks, b in pairs(db().black) do
+        if not F.suggestSkip[ks] then
+            local pr = F.BlackProfit(b.id, b.name)
+            if pr and pr.p > 0 then
+                local ok = pr.p >= F.SUGGEST_PROFIT and (pr.roi or 0) >= F.SUGGEST_ROI and pr.sold >= F.SUGGEST_SOLD
+                local r = { ks = ks, id = b.id, name = b.name, icon = b.icon, link = b.link, why = b.why, pr = pr, good = ok,
+                            itemKey = b.key or { itemID = b.id, itemLevel = 0, itemSuffix = 0 } }
+                local function better(a, c) return not c or a.pr.p > c.pr.p or (a.pr.p == c.pr.p and a.ks < c.ks) end
+                if ok and better(r, good) then good = r end
+                if better(r, best) then best = r end
+            end
+        end
+    end
+    return good or best
+end
+function F.ProfitText(pr)                                  -- "9 sold, 2 to vendor, ROI 87 %"
+    local t = string.format("%d sold", pr.sold)
+    if pr.out > 0 then t = t .. string.format(", %d vendor/DE", pr.out) end
+    if pr.roi then t = t .. string.format(", ROI %d %%", math.floor(pr.roi * 100 + 0.5)) end
+    return t
+end
+local function signed(c) return (c < 0 and "-" or "+") .. money(math.abs(c)) end
+F._signed = signed
 -- the blacklist: the temp lines first (2 of them held, fix 750; they go by themselves once one is sold), then the
 -- dismissed ones, the newest first
 function F.BlackRows()
@@ -3394,6 +3469,9 @@ local function blackBuild(panel)
                 if where ~= "" then GameTooltip:AddLine(where, 1, 1, 1) end
             else
                 if x.why then GameTooltip:AddLine("Done flip: " .. x.why, 1, 0.6, 0.2, true) end   -- decision 791
+                local pr = F.BlackProfit(x.id, x.name)             -- decision 950
+                if pr then GameTooltip:AddLine("Your profit: " .. signed(pr.p) .. " (" .. F.ProfitText(pr) .. ")"
+                    .. (pr.suffix and "" or " - all suffixes"), 1, 1, 1, true) end
                 GameTooltip:AddLine("Right click: off the blacklist", 0.6, 0.6, 0.6)
             end
             GameTooltip:AddLine("Shift + left click: search it in the auction house window", 0.6, 0.6, 0.6)
@@ -3401,6 +3479,33 @@ local function blackBuild(panel)
         end)
         blackRows[i] = r
     end
+    local sg = B()._makeRow(black, F.ROW_H)                -- decision 950: the suggestion row above the list
+    sg:SetScript("OnClick", function(self, mouse)
+        local ok, err = pcall(function()
+            local x = self.omq
+            if not x then return end
+            if mouse == "RightButton" then F.suggestSkip[x.ks] = true; F.RepaintBlack()
+            elseif IsShiftKeyDown and IsShiftKeyDown() then F.ShowInGame(x)
+            else F.Unblock(x.ks) end
+        end)
+        if not ok then OMQ:Error("item flips", err) end
+    end)
+    sg:SetScript("OnEnter", function(self)
+        local x = self.omq
+        if not (x and GameTooltip) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        if x.link and GameTooltip.SetHyperlink then GameTooltip:SetHyperlink(x.link)
+        elseif GameTooltip.SetItemByID then GameTooltip:SetItemByID(x.id) end
+        GameTooltip:AddLine(x.good and "Suggestion: this one earned you good money" or "Suggestion: the most profit on the list", 0.25, 0.95, 0.35)
+        GameTooltip:AddLine("Your profit: " .. signed(x.pr.p) .. " (" .. F.ProfitText(x.pr) .. ", " .. x.pr.back .. "x back unsold)", 1, 1, 1, true)
+        GameTooltip:AddLine(x.pr.suffix and "Counted for exactly this item with this suffix"
+            or "Counted for the whole item (all suffixes) - this suffix on its own from 1.81.0 on", 0.6, 0.6, 0.6, true)
+        if x.why then GameTooltip:AddLine("Done flip: " .. x.why, 1, 0.6, 0.2, true) end
+        GameTooltip:AddLine("Left click: off the blacklist - right click: next suggestion", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Shift + left click: search it in the auction house window", 0.6, 0.6, 0.6)
+        GameTooltip:Show()
+    end)
+    black.sug = sg
     black.more = black:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     black.hint = black:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     black.hint:SetWidth(348); black.hint:SetJustifyH("LEFT")
@@ -3416,9 +3521,29 @@ function F.PaintBlack()
     F.blackOffset = math.max(0, math.min(F.blackOffset, math.max(0, #all - F.BLACK_ROWS)))
     local qc = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[2]
     local y = 26
+    local sg, s = black.sug, F.BlackSuggest()              -- decision 950
+    sg.omq = s
+    if s then
+        local icon = s.icon
+        if not icon then
+            local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+            if inst then local ok, _, _, _, _, ic = pcall(inst, s.id); if ok then icon = ic end end
+        end
+        sg.icon:SetTexture(icon)
+        sg.name:SetText(s.name or ("item " .. tostring(s.id)))
+        if qc then sg.name:SetTextColor(qc.r, qc.g, qc.b) else sg.name:SetTextColor(0.12, 1, 0) end
+        sg.top:SetText("|cff40f259" .. signed(s.pr.p) .. "|r")
+        sg.sub:SetText("Suggestion: " .. F.ProfitText(s.pr) .. (s.pr.suffix and "" or " (all suffixes)"))
+        sg.bottom:SetText("click: remove")
+        sg.bg:SetColorTexture(0.09, 0.2, 0.12, 1)
+        sg:ClearAllPoints(); sg:SetPoint("TOPLEFT", 16, -y)
+        sg:Show()
+        y = y + F.ROW_H + 8
+    else sg:Hide() end
     for i, r in ipairs(blackRows) do
         local x = all[F.blackOffset + i]
         r.omq = x
+        r:ClearAllPoints(); r:SetPoint("TOPLEFT", 16, -y)
         if x then
             local icon = x.icon
             if not icon then
