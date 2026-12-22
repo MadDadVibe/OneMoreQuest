@@ -24,8 +24,7 @@ G.FIRST = 20                  -- the lowest level pair
 G.ARRIVE = 60                 -- yards from the spot's middle: on the spot (Start can be pressed)
 G.SETTLE = 2                  -- seconds: an XP change and a quest turn-in or a kill belong together
 G.LOOT_TTL = 60               -- seconds a loot window's sources are kept for the loot lines
-G.RECORD_MIN = 0              -- seconds a run needs to be saved in the records
-G.RECORDS_MAX = 2000
+G.RECORD_MIN = 300            -- seconds a run needs to be saved in the records (decision 953: under 5 minutes not)
 G.AH_CUT = 0.95
 G.ABOVE = 2                   -- mob levels over mine (Goldgrind Check)
 
@@ -168,6 +167,17 @@ end
 -- Records
 ----------------------------------------------------------------------
 function G.Records() return db().records end
+-- a record goes (right click in the record list, decision 953)
+function G.DeleteRecord(id)
+    for i, r in ipairs(db().records) do
+        if r.id == id then
+            table.remove(db().records, i)
+            fire()
+            return true
+        end
+    end
+    return false
+end
 -- my last record on a spot (by its key, else its name)
 function G.LastOn(spot, guid)
     guid = guid or myGuid()
@@ -714,7 +724,6 @@ function G:Finish(reason)
                 secs = secs, kills = r.kills, xp = r.xp, pct = r.pct, coin = math.floor(r.coin + 0.5), worth = r.worth,
                 items = r.items, mobs = r.mobs }
         table.insert(db().records, 1, rec)
-        while #db().records > G.RECORDS_MAX do table.remove(db().records) end
         -- my pace for the Goldgrind Check (decision 695)
         local hist = db().hist[guid()] or {}
         db().hist[guid()] = hist
@@ -1037,6 +1046,10 @@ OMQ:RegisterCommand("grind", function(arg)
     end
     if arg == "start" then
         if not G:Start() then OMQ:Print("Grind Run: pick a spot first and walk there") end
+        return
+    end
+    if arg == "records" or arg == "rekorde" then
+        if OMQ.GrindRecordsUI then OMQ.GrindRecordsUI:Toggle() end
         return
     end
     if arg == "diag" then

@@ -120,6 +120,11 @@ local function buildWindow()
     local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
     close:SetPoint("TOPRIGHT", 2, 2)
     close:SetScript("OnClick", function() UI:Close() end)
+    -- the record list (decision 953)
+    local rec = button(win, "Records", 80, 22)
+    rec:SetPoint("TOPRIGHT", -32, -8)
+    rec:SetScript("OnClick", function() if OMQ.GrindRecordsUI then OMQ.GrindRecordsUI:Open() end end)
+    UI._recBtn = rec
     rows = {}
     for i = 1, ROWS do
         local r = CreateFrame("Button", nil, win)
