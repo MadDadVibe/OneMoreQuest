@@ -165,8 +165,8 @@ local function build()
     frame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); savePosition() end)
     frame:SetScript("OnMouseUp", function(_, button)
         if moveMode then return end
-        -- the Grind Run in the tracker's place: left click pauses, right click ends (decision 518)
-        if OMQ.GrindUI and OMQ.Grind and OMQ.Grind:Active() then OMQ.GrindUI:TrackerClick(button); return end
+        -- the Grind Run route in the tracker's place: right click ends it (decision 952)
+        if OMQ.GrindUI and OMQ.GrindUI.TrackerView() then OMQ.GrindUI:TrackerClick(button); return end
         if button == "RightButton" then OMQ.QTrack:Close() end
     end)
     local border = frame:CreateTexture(nil, "BACKGROUND", nil, -2)
@@ -522,7 +522,7 @@ end
 function U:Render()
     if not frame then return end
     local Q = OMQ.QTrack
-    -- a Grind Run takes the whole card (decision 518): the quest tracker is not needed while it goes
+    -- a Grind Run's route takes the whole card (decisions 518, 952)
     local grind = not moveMode and OMQ.GrindUI and OMQ.GrindUI.TrackerView() or nil
     local view = moveMode and DEMO or grind or U.AreaView() or (Q:Shown() and Q:View()) or U.RunView()
     if view and not grind and U.AreaAway() then view = nil end

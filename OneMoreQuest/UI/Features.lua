@@ -23,7 +23,7 @@ FE.SECTIONS = {
         "Follow the flights of the group",
         "Follow key for the nearest dad",
         { "Area Run: pick a zone, OMQ plans one way through all its quests and their follow-ups; quests that start outside the zone are named when you are near their giver; the quest card says how many quests turning in the quest opens (hover lists them)", unlock = "area" },
-        { "Grind Run: pick a zone or grind right here; the arrow leads you to a spot full of mobs of your level, 30 or 60 minutes, then XP per hour, level percent, loot worth and gold; every spot has a leaderboard of the dads", unlock = "grind" },
+        { "Grind Run: a grind spot for every level pair from 20+21 to 58+59; a short route over its quests, then on the spot a small window with kills, XP and gold per hour and per mob; every run is saved", unlock = "grind" },
         "Mana break note when a dad drinks",
     } },
     { "Dungeons", {

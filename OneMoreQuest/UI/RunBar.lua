@@ -32,7 +32,7 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Run" },
     { id = "area", label = "Area Run", tip = "Click: pick a zone - OMQ plans one way through all its quests and their follow-ups",   -- decision 491, from level 5
       icon = MEDIA .. "Icon_Area", show = function() return not OMQ.Unlock or OMQ.Unlock:Has("area") end },
-    { id = "grind", label = "Grind Run", tip = "Click: pick a zone or grind right here - the arrow leads you to a spot full of mobs, then 30 or 60 minutes",   -- decision 518, from level 10
+    { id = "grind", label = "Grind Run", tip = "Click: grind spots by level (from 20) - a short route over their quests, then kills, XP and gold per hour",   -- decisions 518, 952, from level 10
       icon = MEDIA .. "Icon_Grind", show = function() return not OMQ.Unlock or OMQ.Unlock:Has("grind") end },
     { id = "chain", label = "Chain Run", tip = "Click: quest chains every dad should do (the Cozy Sleeping Bag, the Night Watchman's Torch) - OMQ leads you step by step",   -- decision 595
       icon = MEDIA .. "Icon_Chain" },

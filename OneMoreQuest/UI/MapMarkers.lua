@@ -154,15 +154,21 @@ end
 
 local function grindMarkers(out)
     local G = OMQ.Grind
-    if not G then return nil end
-    local r = G.Active and G:Active() and G:Run()
-    local spot = r and r.spot or G.target
-    if not spot then return nil end
-    local w = G.World(spot.map, spot.x, spot.y)
-    if not w then return nil end
-    out[#out + 1] = { run = "grind", place = w, title = spot.name or "Grind spot", what = "kill mobs here",
-                      key = "g" .. tostring(spot.key), radius = G.ARRIVE }
-    return "grind:" .. tostring(r and r.id or ("to:" .. tostring(spot.key)))
+    if not (G and G.Active and G:Active()) then return nil end
+    local r = G:Run()
+    local any = false
+    for _, m in ipairs(G.Markers()) do
+        local w = G.World(m.place.map, m.place.x, m.place.y)
+        if w then
+            any = true
+            local what = m.kind == "pick" and "pick up the quest" or m.kind == "turnin" and "turn in the quest" or "kill mobs here"
+            out[#out + 1] = { run = "grind", place = w, title = m.title or "Grind spot", what = what,
+                              key = "g" .. m.kind .. tostring(m.id or "") .. ":" .. tostring(m.place.x) .. ":" .. tostring(m.place.y),
+                              radius = m.kind == "spot" and G.ARRIVE or 12 }
+        end
+    end
+    if not any then return nil end
+    return "grind:" .. tostring(r.id)
 end
 
 -- every marker that is to be shown now: { run | search, n, place, title, what, key, ... }

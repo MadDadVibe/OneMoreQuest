@@ -1,35 +1,33 @@
--- One More Quest: Grind Run (decision 518)
---   Pick a zone (or "here"): OMQ lists up to 3 spots for the level (the group's lowest level), -2 to +2, normal mobs
---   only, from Data/GrindSpots.lua (densest circles, respawn times); spots that dads have measured come first, then
---   the dads' own spots ("here", shared in the group). The big arrow leads to the spot; there (50 yards) a card asks
---   30 or 60 minutes. While the run goes the quest tracker's place shows the run (UI/Grind.lua): time remaining,
---   kills, XP per hour; left click pauses (until the next left click, kills in a pause do not count), right click
---   ends it after a question. Only XP of kills counts (quest turn-ins are taken off). The end: kill XP, level
---   percent, XP per hour, the worth of the loot (auction price minus 5 %, or the vendor price when higher; grey and
---   bound items vendor, quest items nothing) and the gold looted; the spot's leaderboard (top 5 XP per hour,
---   level = level at the start) takes a run of 25 minutes or more with 70 % of the time within 150 yards.
---   Gold spot (decision 693): first in a zone's list, the spot with the most gold per hour (Data/GrindLoot.lua x prices).
---   Group: the starter starts it for every dad within 100 yards of the spot; each gets his own summary plus a line
---   for the group. Own spots, deletions and the leaderboards travel in the group (messages GS, GD, GB, GR).
+-- One More Quest: Grind Run by level (decision 952, replaces the zone Grind Run of decision 518)
+--   The picker (UI/Grind.lua) lists one grind spot per level pair from 20+21 to 58+59 and an alternative
+--   (Data/GrindLevels.lua, from the grind spot research): my own pair first. A pick starts the run:
+--     go     - a short route over the spot's quests (Horde and neutral, takeable now: NextQuest.CanTake) - the
+--              arrow leads to the nearest giver of a quest not yet in my log, then to the spot. On the spot
+--              (G.ARRIVE yards) quests not picked up are left out.
+--     ready  - on the spot the grind window opens (UI/GrindWin.lua) with its Start button; nothing counts yet.
+--     run    - Start begins the measuring: kills (PARTY_KILL of me, my pet or a dad whose kill gave me XP, outside
+--              dungeons the victim's npc id), kill XP (quest turn-ins are taken off), coins looted (my money rising
+--              while a loot window is open) and the vendor value of the items looted from creatures, all per hour
+--              and per mob (the corpse of an item / coin from GetLootSourceInfo). Pause and end are buttons.
+--     done   - ended (after a question): the window keeps the final numbers until it is closed; the run is saved
+--              in the records (OMQDB.grind.records, every character, kept for good).
+--     turnin - spot quests in my log whose objectives are fulfilled: the arrow leads to their turn-in places.
+--   A zone spot of the Goldgrind Check (decision 695) starts the same run without quests (G:Go).
+--   One run at a time: a Chain Run ends it and the other way.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
 local G = {}
 OMQ.Grind = G
 
-G.BELOW, G.ABOVE = 2, 2       -- mob levels around mine
-G.SPOTS = 3                   -- spots of the data per zone
-G.APART = 120                 -- yards between two listed spots
-G.ARRIVE = 50                 -- yards: "you are there"
-G.JOIN = 100                  -- yards: a dad of the group takes part in the starter's run
-G.INSIDE = 150                -- yards: on the spot
-G.BOARD_MIN = 25 * 60         -- seconds a run needs for the leaderboard
-G.BOARD_SHARE = 0.7           -- of the time on the spot
-G.BOARD_KEEP = 10
-G.BOARD_SHOW = 5
-G.SETTLE = 2                  -- seconds: an XP change and a quest turn-in belong together
+G.FIRST = 20                  -- the lowest level pair
+G.ARRIVE = 60                 -- yards from the spot's middle: on the spot (Start can be pressed)
+G.SETTLE = 2                  -- seconds: an XP change and a quest turn-in or a kill belong together
+G.LOOT_TTL = 60               -- seconds a loot window's sources are kept for the loot lines
+G.RECORD_MIN = 0              -- seconds a run needs to be saved in the records
+G.RECORDS_MAX = 2000
 G.AH_CUT = 0.95
-G.MINUTES = { 30, 60 }
+G.ABOVE = 2                   -- mob levels over mine (Goldgrind Check)
 
 local function isSecret(v) return issecretvalue and issecretvalue(v) end
 local function num(v) return type(v) == "number" and not isSecret(v) end
@@ -42,22 +40,23 @@ local function call(f, ...)
 end
 local function now() return GetTime() end
 local function clock() return time() end
-local function myGuid() local me = OMQ:GetSelf(); return me and me.guid end
-local function myName() local me = OMQ:GetSelf(); return me and me.name or "?" end
+local function me() return OMQ:GetSelf() end
+local function myGuid() local m = me(); return m and m.guid end
+local function myName() local m = me(); return m and m.name or "?" end
 local function fire() OMQ:Fire("GRIND_CHANGED") end
+local function NQ() return OMQ.NextQuest end
 
 ----------------------------------------------------------------------
--- Saved data: OMQDB.grind = { spots = { key = spot }, gone = { key = true }, boards = { key = { entry } },
---   runs = { guid = run }, hist = { guid = { result } } }
+-- Saved data: OMQDB.grind = { runs = { guid = run }, records = { record, ... } (newest first),
+--   names = { npc = name in the client's language }, hist = { guid = { ... } } (old runs: my pace) }
 ----------------------------------------------------------------------
 local function db()
     OMQDB = OMQDB or {}
     local g = OMQDB.grind or {}
     OMQDB.grind = g
-    g.spots = g.spots or {}
-    g.gone = g.gone or {}
-    g.boards = g.boards or {}
     g.runs = g.runs or {}
+    g.records = g.records or {}
+    g.names = g.names or {}
     g.hist = g.hist or {}
     return g
 end
@@ -93,7 +92,7 @@ function G.MyPos()
     return { a = a, b = b, inst = inst, map = num(map) and map or nil }
 end
 
--- yards between me and a spot, nil when unknown or on another continent
+-- yards between me and a place { map, x, y }, nil when unknown or on another continent
 function G.Dist(spot, pos)
     pos = pos or G.MyPos()
     local w = spot and G.World(spot.map, spot.x, spot.y)
@@ -102,73 +101,25 @@ function G.Dist(spot, pos)
     return math.sqrt((pos.a - w.a) ^ 2 + (pos.b - w.b) ^ 2)
 end
 
-local zoneSet
-local function zones()
-    if not zoneSet then
-        zoneSet = {}
-        for i, z in ipairs(OMQ.QuestZones or {}) do zoneSet[z[1]] = { z = z, i = i } end
-    end
-    return zoneSet
-end
 local function mapInfo(map)
     if not (map and C_Map and C_Map.GetMapInfo) then return nil end
     local i = call(C_Map.GetMapInfo, map)
     return type(i) == "table" and i or nil
 end
--- the zone a map belongs to (the map itself or the first parent that is a zone of the data)
-function G.ZoneOf(map)
-    local m, guard = map, 0
-    while m and guard < 6 do
-        if zones()[m] or (OMQ.GrindSpots and OMQ.GrindSpots[m]) then return m end
-        local i = mapInfo(m)
-        local p = i and i.parentMapID
-        if not num(p) or p == 0 or p == m then break end
-        m, guard = p, guard + 1
-    end
-    return map
-end
 function G.ZoneName(zone)
     local i = mapInfo(zone)
     if i and str(i.name) then return i.name end
-    local z = zones()[zone]
-    return z and z.z[5] or ("zone " .. tostring(zone))
-end
-function G.MyZone()
-    local pos = G.MyPos()
-    return pos and pos.map and G.ZoneOf(pos.map) or nil
+    return "zone " .. tostring(zone)
 end
 
-----------------------------------------------------------------------
--- Spots
-----------------------------------------------------------------------
-function G.MobName(id) return (OMQ.GrindMobs and OMQ.GrindMobs[id]) or ("Mob " .. tostring(id)) end
-
-local function dataSpot(zone, d)
-    local key = string.format("%d:%d:%d", zone, math.floor(d[1] * 10 + 0.5), math.floor(d[2] * 10 + 0.5))
-    local names = {}
-    for i = 1, math.min(#d[7], 4), 2 do names[#names + 1] = G.MobName(d[7][i]) end
-    return { key = key, map = zone, zone = zone, x = d[1], y = d[2], lo = d[3], hi = d[4], n = d[5], kph = d[6],
-             mobs = d[7], name = table.concat(names, ", ") }
+-- a mob's name: as the game named it in a kill, else the English name of the data
+function G.MobName(id)
+    local n = db().names[id]
+    if n then return n end
+    return (OMQ.GrindLevelMobs and OMQ.GrindLevelMobs[id]) or (OMQ.GrindMobs and OMQ.GrindMobs[id]) or ("Mob " .. tostring(id))
 end
 
--- every spot by its key: one of the data or one of the dads
-function G.Spot(key)
-    if type(key) ~= "string" then return nil end
-    local s = db().spots[key]
-    if s then return s end
-    local zone = tonumber(key:match("^(%d+):"))
-    for _, d in ipairs(zone and OMQ.GrindSpots and OMQ.GrindSpots[zone] or {}) do
-        local sp = dataSpot(zone, d)
-        if sp.key == key then return sp end
-    end
-    return nil
-end
-
--- the best run of a spot (its leaderboard's first entry)
-function G.Board(key) return db().boards[key] or {} end
-function G.Best(key) return G.Board(key)[1] end
-
--- the level the spots are for: mine, in a group the lowest of the dads
+-- the level the gold spots are for: mine, in a group the lowest of the dads
 function G.Level()
     local lvl = num(UnitLevel and UnitLevel("player")) and UnitLevel("player") or 1
     for guid, u in pairs(OMQ.users or {}) do
@@ -176,149 +127,54 @@ function G.Level()
     end
     return lvl
 end
+local function myLevel() return num(UnitLevel and UnitLevel("player")) and UnitLevel("player") or 1 end
 
--- the spots of a zone for a level: up to 3 of the data (measured ones first, then by the kills the respawn allows,
--- never two close together), then the dads' own spots of the zone
-function G.Spots(zone, level)
-    level = level or G.Level()
-    local cands = {}
-    for _, d in ipairs(OMQ.GrindSpots and OMQ.GrindSpots[zone] or {}) do
-        if d[3] >= level - G.BELOW and d[4] <= level + G.ABOVE then cands[#cands + 1] = dataSpot(zone, d) end
-    end
-    local function measured(s) local b = G.Best(s.key); return b and b.k or nil end
-    table.sort(cands, function(p, q)
-        local a, b = measured(p), measured(q)
-        if a and b and a ~= b then return a > b end
-        if a and not b then return true end
-        if b and not a then return false end
-        if p.kph ~= q.kph then return p.kph > q.kph end
-        return p.key < q.key
-    end)
+----------------------------------------------------------------------
+-- The level pairs (Data/GrindLevels.lua)
+----------------------------------------------------------------------
+local function levelSpot(row, alt)
+    local d = row and row[alt and 3 or 2]
+    if not d then return nil end
+    return { key = string.format("L%d%s", row[1], alt and "b" or "a"), name = d[1], map = d[2], x = d[3], y = d[4],
+             lo = d[5], hi = d[6], mobs = d[7] or {}, quests = d[8] or {}, pair = row[1], alt = alt and true or false }
+end
+-- every pair { lo, hi, main = spot, alt = spot } from 20+21 on, in level order
+function G.Pairs()
     local out = {}
-    for _, s in ipairs(cands) do
-        local free = true
-        for _, o in ipairs(out) do
-            local w1, w2 = G.World(s.map, s.x, s.y), G.World(o.map, o.x, o.y)
-            local d = (w1 and w2) and math.sqrt((w1.a - w2.a) ^ 2 + (w1.b - w2.b) ^ 2)
-                or math.sqrt((s.x - o.x) ^ 2 + (s.y - o.y) ^ 2) * 30
-            if d < G.APART then free = false; break end
-        end
-        if free then out[#out + 1] = s end
-        if #out >= G.SPOTS then break end
+    for _, row in ipairs(OMQ.GrindLevels or {}) do
+        out[#out + 1] = { lo = row[1], hi = row[1] + 1, main = levelSpot(row, false), alt = levelSpot(row, true) }
     end
-    -- the gold spot first (decision 693); the same spot is not listed twice
-    local gold = G.GoldSpot and G.GoldSpot(zone, level)
-    if gold then
-        for i = #out, 1, -1 do if out[i].key == gold.key then table.remove(out, i) end end
-        table.insert(out, 1, gold)
-    end
-    local own = {}
-    for key, s in pairs(db().spots) do
-        if s.zone == zone and not db().gone[key] then own[#own + 1] = s end
-    end
-    table.sort(own, function(p, q)
-        local a, b = measured(p) or -1, measured(q) or -1
-        if a ~= b then return a > b end
-        return p.key < q.key
-    end)
-    for _, s in ipairs(own) do out[#out + 1] = s end
     return out
 end
-
--- the zones with a spot for the level: mine first, then by the zones' levels
-function G.ZoneList(level)
-    level = level or G.Level()
-    local here = G.MyZone()
-    local seen, out = {}, {}
-    local function add(zone)
-        if seen[zone] then return end
-        seen[zone] = true
-        local list = G.Spots(zone, level)
-        local cnt = #list
-        -- a gold spot of lower mobs alone does not bring a zone into the list (decision 693)
-        if list[1] and list[1].gold and list[1].lo < level - G.BELOW then cnt = cnt - 1 end
-        if cnt > 0 or zone == here then
-            local z = zones()[zone]
-            out[#out + 1] = { zone = zone, name = G.ZoneName(zone), count = #list, here = zone == here,
-                              order = z and z.i or 999, min = z and z.z[2], max = z and z.z[3] }
-        end
+-- the pair of a level (below the first pair: none)
+function G.PairOf(level)
+    level = level or myLevel()
+    if level < G.FIRST then return nil end
+    local lo = level - (level - G.FIRST) % 2
+    for _, p in ipairs(G.Pairs()) do if p.lo == lo then return p end end
+    return nil
+end
+-- a spot by its key ("L34a", "L34b")
+function G.LevelSpot(key)
+    local lo, which = tostring(key or ""):match("^L(%d+)([ab])$")
+    lo = tonumber(lo)
+    for _, row in ipairs(OMQ.GrindLevels or {}) do
+        if row[1] == lo then return levelSpot(row, which == "b") end
     end
-    for zone in pairs(OMQ.GrindSpots or {}) do add(zone) end
-    for _, s in pairs(db().spots) do if s.zone and not db().gone[s.key] then add(s.zone) end end
-    table.sort(out, function(p, q)
-        if p.here ~= q.here then return p.here end
-        if (p.min or 99) ~= (q.min or 99) then return (p.min or 99) < (q.min or 99) end
-        return p.order < q.order
-    end)
-    if here and out[1] and out[1].zone == here and out[1].count == 0 then table.remove(out, 1) end
-    return out
+    return nil
 end
 
 ----------------------------------------------------------------------
--- Own spots ("here")
+-- Records
 ----------------------------------------------------------------------
-local function b36(n)
-    n = math.floor(n)
-    local digits, s = "0123456789abcdefghijklmnopqrstuvwxyz", ""
-    repeat local r = n % 36; s = digits:sub(r + 1, r + 1) .. s; n = math.floor(n / 36) until n == 0
-    return s
-end
-
-function G:Here()
-    local pos = G.MyPos()
-    if not (pos and pos.map) then OMQ:Print("Grind Run: no position here"); return nil end
-    local v = C_Map and call(C_Map.GetPlayerMapPosition, pos.map, "player")
-    local x, y
-    if v then
-        if v.GetXY then x, y = v:GetXY() else x, y = v.x, v.y end
+function G.Records() return db().records end
+-- my last record on a spot (by its key, else its name)
+function G.LastOn(spot, guid)
+    guid = guid or myGuid()
+    for _, r in ipairs(db().records) do
+        if r.guid == guid and ((spot.key and r.key == spot.key) or (not spot.key and r.spot == spot.name)) then return r end
     end
-    if not (num(x) and num(y)) then OMQ:Print("Grind Run: no position here"); return nil end
-    local zone = G.ZoneOf(pos.map)
-    local sub = GetSubZoneText and call(GetSubZoneText)
-    local name = G.ZoneName(zone) .. (str(sub) and (" - " .. sub) or "")
-    local guid = myGuid() or "?"
-    local key = "h" .. b36(clock()) .. guid:sub(-4)
-    local spot = { key = key, map = pos.map, zone = zone, x = math.floor(x * 1000 + 0.5) / 10, y = math.floor(y * 1000 + 0.5) / 10,
-                   name = name, by = myName(), byGuid = guid, own = true, day = date and date("%Y-%m-%d") or "" }
-    db().spots[key] = spot
-    G.SendSpot(spot)
-    fire()
-    return spot
-end
-
-function G:Delete(key)
-    local s = db().spots[key]
-    if not s or s.byGuid ~= myGuid() then return false end
-    db().spots[key] = nil
-    db().gone[key] = true
-    OMQ:Send("GD", key, s.byGuid)
-    fire()
-    return true
-end
-
-----------------------------------------------------------------------
--- Going there
-----------------------------------------------------------------------
-G.target = nil
-G.early = {}                  -- group results that came before my own run ended
-function G:Go(spot)
-    if not spot then return false end
-    G.target = spot
-    local w = G.World(spot.map, spot.x, spot.y)
-    if w and OMQ.Guide then OMQ.Guide:StartAt("Grind Run", w.a, w.b, w.inst, "grind", nil, { name = spot.name, radius = G.ARRIVE }) end
-    G.Check()
-    return true
-end
-
--- the arrow's goal reached: the card asks for the minutes
-function G.Check()
-    local t = G.target
-    if not t or G:Active() then return end
-    local d = G.Dist(t)
-    if d and d <= G.ARRIVE then
-        G.target = nil
-        if OMQ.GrindUI then OMQ.GrindUI:Arrive(t) end
-    end
+    return nil
 end
 
 ----------------------------------------------------------------------
@@ -327,23 +183,9 @@ end
 local function guid() return myGuid() or "?" end
 function G:Run() return db().runs[guid()] end
 function G:Active() return G:Run() ~= nil end
-
-function G.Used(r)
-    r = r or G:Run()
-    if not r then return 0 end
-    local paused = r.paused and (clock() - r.paused) or 0
-    return math.max(0, clock() - r.t0 - (r.pauseSum or 0) - paused)
-end
-function G.Remaining(r)
-    r = r or G:Run()
-    if not r then return 0 end
-    return math.max(0, r.dur - G.Used(r))
-end
-function G.XPH(r)
-    r = r or G:Run()
-    if not r then return 0 end
-    return (r.xp or 0) / math.max(G.Used(r), 60) * 3600
-end
+function G:Phase() local r = G:Run(); return r and r.phase or nil end
+function G:Measuring() local r = G:Run(); return r ~= nil and r.phase == "run" end
+function G:Paused() local r = G:Run(); return r ~= nil and r.phase == "run" and r.paused ~= nil end
 
 local function xpNow()
     local cur, max, lvl = call(UnitXP, "player"), call(UnitXPMax, "player"), call(UnitLevel, "player")
@@ -354,31 +196,111 @@ local function money()
     local m = call(GetMoney)
     return num(m) and m or nil
 end
-
-local function spotCopy(s)
-    return { key = s.key, map = s.map, zone = s.zone, x = s.x, y = s.y, name = s.name, by = s.by, byGuid = s.byGuid }
+local function b36(n)
+    n = math.floor(n)
+    local digits, s = "0123456789abcdefghijklmnopqrstuvwxyz", ""
+    repeat local r = n % 36; s = digits:sub(r + 1, r + 1) .. s; n = math.floor(n / 36) until n == 0
+    return s
 end
 
--- opts: { id = the group run's id, starter = name } (a run the starter began for the group)
-function G:Start(spot, minutes, opts)
-    if not spot or G:Active() then return false end
-    opts = opts or {}
-    minutes = (minutes == 60) and 60 or 30
-    local cur, max, lvl = xpNow()
-    local r = { id = opts.id or (b36(clock()) .. guid():sub(-4)), spot = spotCopy(spot), dur = minutes * 60, mins = minutes,
-                t0 = clock(), pauseSum = 0, xp = 0, pct = 0, kills = 0, gold = 0, items = {}, samples = 0, inside = 0,
-                lvl0 = lvl or 1, xpLast = cur, maxLast = max, lvlLast = lvl, moneyLast = money(),
-                group = opts.id ~= nil or (OMQ:GetChannel() ~= nil), starter = opts.starter }
-    if OMQ.ChainRun and OMQ.ChainRun:Active() then OMQ.ChainRun:End("replaced") end   -- one run at a time (595)
-    db().runs[guid()] = r
-    G.target = nil
-    G.pending, G.quests, G.moneyPend = {}, {}, nil
-    if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
-    if not opts.id and OMQ:GetChannel() then
-        OMQ:Send("GR", "s", r.id, spot.key, tostring(spot.map), string.format("%.1f", spot.x), string.format("%.1f", spot.y),
-                 tostring(minutes), spot.name or "", myName(), tostring(spot.zone or ""))
+-- seconds measured (pauses taken off)
+function G.Used(r)
+    r = r or G:Run()
+    if not (r and r.t0) then return 0 end
+    local stop = r.t1 or clock()
+    local paused = r.paused and (stop - r.paused) or 0
+    return math.max(0, stop - r.t0 - (r.pauseSum or 0) - paused)
+end
+local function perHour(v, r) return (v or 0) / math.max(G.Used(r), 60) * 3600 end
+G.PerHour = perHour
+
+-- vendor value of an item (quest items count nothing)
+function G.Vendor(id)
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    local ok, name, _, _, _, _, _, _, _, _, _, sell, classID = pcall(info or function() end, id)
+    if ok and classID == 12 then return 0 end
+    local v = OMQ.Prices and OMQ.Prices.Vendor and OMQ.Prices.Vendor(id)
+    if num(v) and v > 0 then return v end
+    if ok and name and num(sell) then return sell end
+    if not (ok and name) and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    return 0
+end
+function G.VendorSum(items)
+    local sum = 0
+    for id, n in pairs(items or {}) do sum = sum + G.Vendor(id) * n end
+    return sum
+end
+
+-- the numbers of a run (or a record): kills, XP, coins, vendor value, gold = coins + vendor value, all per hour
+function G.Stats(r)
+    r = r or G:Run()
+    if not r then return nil end
+    local secs = r.secs or G.Used(r)
+    local worth = r.worth or G.VendorSum(r.items)
+    local gold = (r.coin or 0) + worth
+    local h = math.max(secs, 60) / 3600
+    return { secs = secs, kills = r.kills or 0, xp = r.xp or 0, coin = r.coin or 0, worth = worth, gold = gold,
+             kph = (r.kills or 0) / h, xph = (r.xp or 0) / h, gph = gold / h, pct = (r.pct or 0) * 100 }
+end
+
+-- the killed mobs of a run, most kills first: { npc, name, n, coin, worth, items = { { id, n } } }
+function G.MobList(r)
+    r = r or G:Run()
+    local out = {}
+    for npc, m in pairs(r and r.mobs or {}) do
+        local items = {}
+        for id, n in pairs(m.items or {}) do items[#items + 1] = { id = id, n = n } end
+        table.sort(items, function(p, q) if p.n ~= q.n then return p.n > q.n end return p.id < q.id end)
+        local worth = m.worth or G.VendorSum(m.items)
+        out[#out + 1] = { npc = npc, name = m.name or G.MobName(npc), n = m.n or 0, coin = m.coin or 0, worth = worth,
+                          items = items, per = (m.n or 0) > 0 and ((m.coin or 0) + worth) / m.n or 0 }
     end
-    if OMQ.GrindUI then OMQ.GrindUI:HideArrive() end
+    table.sort(out, function(p, q) if p.n ~= q.n then return p.n > q.n end return p.npc < q.npc end)
+    return out
+end
+
+local function newRun(spot)
+    return { id = b36(clock()) .. guid():sub(-4), spot = spot, phase = "go", skipped = {}, kills = 0, xp = 0, pct = 0,
+             coin = 0, items = {}, mobs = {} }
+end
+
+local function endOthers()
+    if OMQ.ChainRun and OMQ.ChainRun:Active() then OMQ.ChainRun:End("replaced") end   -- one run at a time (595)
+end
+
+-- pick a level spot: the route starts (decision 952)
+function G:Choose(key)
+    local spot = type(key) == "table" and key or G.LevelSpot(key)
+    if not spot then return false end
+    if G:Measuring() then G:Finish("replaced") end
+    endOthers()
+    db().runs[guid()] = newRun(spot)
+    G.lastStop = nil
+    G.Tick()
+    OMQ:Fire("QTRACK_CHANGED")
+    fire()
+    return true
+end
+
+-- a zone spot of the Goldgrind Check (decision 695): the same run, without quests
+function G:Go(spot)
+    if not spot then return false end
+    local mobs = {}
+    for i = 1, #(spot.mobs or {}), 2 do mobs[#mobs + 1] = spot.mobs[i] end
+    return G:Choose({ key = spot.key, name = spot.name, map = spot.map, x = spot.x, y = spot.y, lo = spot.lo, hi = spot.hi,
+                      mobs = mobs, quests = {} })
+end
+
+-- Start on the spot: the measuring begins
+function G:Start()
+    local r = G:Run()
+    if not r or (r.phase ~= "ready" and r.phase ~= "go") then return false end
+    local cur, max, lvl = xpNow()
+    r.phase, r.t0, r.pauseSum, r.paused = "run", clock(), 0, nil
+    r.kills, r.xp, r.pct, r.coin, r.items, r.mobs = 0, 0, 0, 0, {}, {}
+    r.lvl0, r.xpLast, r.maxLast, r.lvlLast, r.moneyLast = lvl or myLevel(), cur, max, lvl, money()
+    G.pending, G.quests, G.kills, G.moneyPend = {}, {}, {}, nil
+    if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
     OMQ:Fire("QTRACK_CHANGED")
     fire()
     return true
@@ -386,7 +308,7 @@ end
 
 function G:TogglePause()
     local r = G:Run()
-    if not r then return nil end
+    if not (r and r.phase == "run") then return nil end
     if r.paused then
         r.pauseSum = (r.pauseSum or 0) + (clock() - r.paused)
         r.paused = nil
@@ -394,18 +316,134 @@ function G:TogglePause()
         r.xpLast, r.maxLast, r.lvlLast = xpNow()
         r.moneyLast = money()
     else
+        G.Settle(true); G.SettleKills(true)
         r.paused = clock()
     end
     fire()
     return r.paused ~= nil
 end
-function G:Paused() local r = G:Run(); return r and r.paused ~= nil or false end
 
+----------------------------------------------------------------------
+-- Route: quest givers, then the spot; at the end the turn-ins
+----------------------------------------------------------------------
+local function questLog()
+    local log = {}
+    if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
+        local n = call(C_QuestLog.GetNumQuestLogEntries)
+        for i = 1, num(n) and n or 0 do
+            local info = call(C_QuestLog.GetInfo, i)
+            if type(info) == "table" and not info.isHeader and num(info.questID) then log[info.questID] = true end
+        end
+    end
+    return log
+end
+G.QuestLog = questLog
+
+local function questData(id) return OMQ.QuestPlaces and OMQ.QuestPlaces[id] end
+function G.QuestTitle(id)
+    if C_QuestLog and C_QuestLog.GetTitleForQuestID then
+        local t = call(C_QuestLog.GetTitleForQuestID, id)
+        if str(t) then return t end
+    end
+    local d = questData(id)
+    return d and d[1] or ("Quest " .. tostring(id))
+end
+
+local function nearestPlace(list, pos)
+    local best, bd
+    for _, p in ipairs(list or {}) do
+        local place = { map = p[1], x = p[2], y = p[3] }
+        local d = G.Dist(place, pos) or 1e9
+        if not bd or d < bd then best, bd = place, d end
+    end
+    return best, bd
+end
+
+-- the quests of the route: { id, title, state = "pick" | "log" | "skip", place }
+function G.RouteQuests(r)
+    r = r or G:Run()
+    if not r then return {} end
+    local log, pos, out = questLog(), G.MyPos(), {}
+    local who = NQ() and NQ().Me and NQ().Me() or nil
+    for _, id in ipairs(r.spot.quests or {}) do
+        local e = { id = id, title = G.QuestTitle(id) }
+        local d = questData(id)
+        if log[id] then e.state = "log"
+        elseif r.skipped[id] then e.state = "skip"
+        elseif d and d[7] and NQ() and NQ().CanTake(id, who, log) then
+            e.state = "pick"
+            e.place, e.dist = nearestPlace(d[7], pos)
+        end
+        if e.state then out[#out + 1] = e end
+    end
+    return out
+end
+
+-- the turn-ins: spot quests in my log with their objectives fulfilled
+function G.TurnIns(r)
+    r = r or G:Run()
+    if not r then return {} end
+    local log, pos, out = questLog(), G.MyPos(), {}
+    for _, id in ipairs(r.spot.quests or {}) do
+        if log[id] and NQ() and NQ().IsComplete(id) then
+            local d = questData(id)
+            local place, dist = nearestPlace(d and d[8], pos)
+            out[#out + 1] = { id = id, title = G.QuestTitle(id), place = place, dist = dist }
+        end
+    end
+    table.sort(out, function(p, q) return (p.dist or 1e9) < (q.dist or 1e9) end)
+    return out
+end
+
+-- where the arrow points now: { kind = "pick" | "spot" | "turnin", place, title, id }
+function G.Stop(r)
+    r = r or G:Run()
+    if not r then return nil end
+    if r.phase == "go" then
+        local best
+        for _, e in ipairs(G.RouteQuests(r)) do
+            if e.state == "pick" and e.place and (not best or (e.dist or 1e9) < (best.dist or 1e9)) then best = e end
+        end
+        if best then return { kind = "pick", place = best.place, title = best.title, id = best.id } end
+        return { kind = "spot", place = r.spot, title = r.spot.name }
+    elseif r.phase == "turnin" then
+        local t = G.TurnIns(r)[1]
+        if t and t.place then return { kind = "turnin", place = t.place, title = t.title, id = t.id } end
+    end
+    return nil
+end
+
+local function point(stop)
+    local key = stop and string.format("%s:%s:%.1f:%.1f", stop.kind, tostring(stop.id), stop.place.x or 0, stop.place.y or 0)
+    if key == G.lastStop then return end
+    G.lastStop = key
+    if not (stop and OMQ.Guide) then return end
+    local w = G.World(stop.place.map, stop.place.x, stop.place.y)
+    if not w then return end
+    local label = stop.kind == "pick" and "Pick up" or stop.kind == "turnin" and "Turn in" or "Grind spot"
+    OMQ.Guide:StartAt("Grind Run", w.a, w.b, w.inst, "grind", nil,
+        { name = label .. ": " .. (stop.title or "?"), radius = stop.kind == "spot" and G.ARRIVE or 12 })
+end
+
+-- leave out a quest of the route (the arrow goes on to the next one)
+function G:Skip(id)
+    local r = G:Run()
+    if not (r and id) then return false end
+    r.skipped[id] = true
+    G.Tick()
+    fire()
+    return true
+end
+
+----------------------------------------------------------------------
+-- Measuring: XP, kills, loot, coins
+----------------------------------------------------------------------
 -- XP: every change is kept a moment, quest turn-ins next to it are taken off; the rest is kill XP
-G.pending, G.quests = {}, {}
+G.pending, G.quests, G.kills = {}, {}, {}
+G.lastXpAt = -100
 function G.OnXP()
     local r = G:Run()
-    if not r then return end
+    if not (r and r.phase == "run") then return end
     local cur, max, lvl = xpNow()
     if not cur then return end
     local delta, pct = 0, 0
@@ -421,10 +459,11 @@ function G.OnXP()
     r.xpLast, r.maxLast, r.lvlLast = cur, max, lvl
     if delta > 0 and not r.paused then
         G.pending[#G.pending + 1] = { t = now(), x = delta, p = pct }
+        G.lastXpAt = now()
     end
 end
 function G.OnQuest(_, xp)
-    if not G:Active() then return end
+    if not G:Measuring() then return end
     G.quests[#G.quests + 1] = { t = now(), x = num(xp) and xp or 0 }
 end
 function G.Settle(all)
@@ -439,7 +478,7 @@ function G.Settle(all)
                     q.x, x = q.x - take, x - take
                 end
             end
-            if r and x > 0 then
+            if r and r.phase == "run" and x > 0 then
                 r.xp = r.xp + x
                 r.pct = r.pct + e.p * x / e.x
             end
@@ -453,29 +492,77 @@ function G.Settle(all)
     G.quests = qs
 end
 
--- a kill: the game's "dies, you gain ... experience" line (not in a pause, not a quest turn-in)
-G.kills = {}
-function G.OnKillXP()
-    local r = G:Run()
-    if not r or r.paused then return end
-    G.kills[#G.kills + 1] = now()
+-- "Creature-0-1-2-3-3100-0000" -> 3100 (players, pets and objects: nil)
+function G.NpcOf(g)
+    if not str(g) then return nil end
+    local kind = g:match("^(%a+)%-")
+    if kind ~= "Creature" and kind ~= "Vehicle" then return nil end
+    return tonumber(g:match("^%a+%-%d+%-%d+%-%d+%-%d+%-(%d+)"))
 end
-local function settleKills(all)
+
+local function mob(r, npc)
+    local m = r.mobs[npc]
+    if not m then m = { n = 0, coin = 0, items = {} }; r.mobs[npc] = m end
+    return m
+end
+
+local function unitName(victim)
+    for _, u in ipairs({ "target", "mouseover", "focus" }) do
+        local g = call(UnitGUID, u)
+        if str(g) and g == victim then
+            local n = call(UnitName, u)
+            if str(n) then return n end
+        end
+    end
+    return nil
+end
+
+local function groupMember(killer)
+    local n = call(GetNumGroupMembers) or 0
+    if not num(n) then return false end
+    for i = 1, 4 do
+        for _, u in ipairs({ "party" .. i, "party" .. i .. "pet" }) do
+            local g = call(UnitGUID, u)
+            if str(g) and g == killer then return true end
+        end
+    end
+    return false
+end
+
+-- a kill (PARTY_KILL, outside dungeons readable): mine and my pet's count at once, a dad's when it gave me XP
+function G.OnKill(killer, victim)
+    local r = G:Run()
+    if not (r and r.phase == "run") or r.paused then return end
+    if not (str(killer) and str(victim)) then return end
+    local npc = G.NpcOf(victim)
+    if not npc then return end
+    local name = unitName(victim)
+    if name then db().names[npc] = name end
+    local pet = call(UnitGUID, "pet")
+    local mine = killer == myGuid() or (str(pet) and killer == pet)
+    if not (mine or groupMember(killer)) then return end
+    G.kills[#G.kills + 1] = { t = now(), npc = npc, mine = mine }
+end
+function G.SettleKills(all)
     local r = G:Run()
     local keep = {}
-    for _, t in ipairs(G.kills) do
-        if all or now() - t >= G.SETTLE then
-            local quest = false
-            for _, q in ipairs(G.quests) do if math.abs(q.t - t) <= G.SETTLE then quest = true end end
-            if r and not quest then r.kills = r.kills + 1 end
+    for _, k in ipairs(G.kills) do
+        if all or now() - k.t >= G.SETTLE then
+            local xp = math.abs(G.lastXpAt - k.t) <= G.SETTLE
+            if r and r.phase == "run" and (k.mine or xp) then
+                r.kills = r.kills + 1
+                local m = mob(r, k.npc)
+                m.n = m.n + 1
+                m.name = db().names[k.npc] or m.name
+            end
         else
-            keep[#keep + 1] = t
+            keep[#keep + 1] = k
         end
     end
     G.kills = keep
 end
 
--- loot
+-- the game's "X dies, you gain N experience": names the last mob in the client's language
 local function toPattern(fmt)
     if not str(fmt) then return nil end
     local p = fmt:gsub("%%%d?%$?s", "\001"):gsub("%%%d?%$?d", "\002")
@@ -483,10 +570,52 @@ local function toPattern(fmt)
     p = p:gsub("\001", "(.+)"):gsub("\002", "(%%d+)")
     return "^" .. p
 end
+G.ToPattern = toPattern
+local xpPat
+function G.OnKillXP(msg)
+    if not (G:Measuring() and str(msg)) then return end
+    xpPat = xpPat or toPattern(COMBATLOG_XPGAIN_FIRSTPERSON) or false
+    local name = xpPat and msg:match(xpPat)
+    local k = G.kills[#G.kills]
+    if str(name) and k and now() - k.t <= G.SETTLE then
+        db().names[k.npc] = name
+        local r = G:Run()
+        if r and r.mobs[k.npc] then r.mobs[k.npc].name = name end
+    end
+end
+
+-- loot: the open loot window's sources (creatures) per item and the coins per corpse
+G.lootSrc, G.coinSrc = {}, {}
+local lootOpen, moneyAt = false, nil
+function G.OnLootOpened()
+    lootOpen = true
+    if not G:Measuring() then return end
+    G.coinSrc = {}
+    local n = call(GetNumLootItems)
+    for i = 1, num(n) and n or 0 do
+        local srcs = { call(GetLootSourceInfo, i) }
+        local link = call(GetLootSlotLink, i)
+        local id = str(link) and tonumber(link:match("item:(%d+)"))
+        for j = 1, #srcs, 2 do
+            local npc = G.NpcOf(srcs[j])
+            if npc then
+                if id then
+                    G.lootSrc[id] = G.lootSrc[id] or {}
+                    table.insert(G.lootSrc[id], { npc = npc, t = now() })
+                elseif num(srcs[j + 1]) then
+                    G.coinSrc[#G.coinSrc + 1] = { npc = npc, c = srcs[j + 1] }
+                end
+            end
+        end
+    end
+end
+function G.OnLootClosed() lootOpen = false end
+function G.SetLootOpen(v) lootOpen = v and true or false end
+
 local pats
 function G.OnLoot(msg)
     local r = G:Run()
-    if not r or r.paused or not str(msg) then return end
+    if not (r and r.phase == "run") or r.paused or not str(msg) then return end
     if not pats then
         pats = {}
         for _, f in ipairs({ LOOT_ITEM_SELF_MULTIPLE or "", LOOT_ITEM_SELF or "" }) do
@@ -498,23 +627,44 @@ function G.OnLoot(msg)
         local link, n = msg:match(p)
         if link then
             local id = tonumber(link:match("item:(%d+)"))
-            if id then r.items[id] = (r.items[id] or 0) + (tonumber(n) or 1) end
+            local list = id and G.lootSrc[id]
+            -- only drops of creatures count (not quest rewards, purchases or mail)
+            while list and list[1] and now() - list[1].t > G.LOOT_TTL do table.remove(list, 1) end
+            local src = list and table.remove(list, 1)
+            if src then
+                n = tonumber(n) or 1
+                r.items[id] = (r.items[id] or 0) + n
+                local m = mob(r, src.npc)
+                m.items[id] = (m.items[id] or 0) + n
+            end
             return
         end
     end
 end
 
--- gold: a rise of my money while the loot window is open, or next to the game's "You loot ..." line
-local lootOpen, moneyAt = false, nil
+-- coins: a rise of my money while the loot window is open, or next to the game's "You loot ..." line; each corpse
+-- of the loot window gets its part
+local function addCoin(r, d)
+    r.coin = r.coin + d
+    local total = 0
+    for _, s in ipairs(G.coinSrc) do total = total + s.c end
+    if total > 0 then
+        for _, s in ipairs(G.coinSrc) do
+            local m = mob(r, s.npc)
+            m.coin = m.coin + d * s.c / total
+        end
+        G.coinSrc = {}
+    end
+end
 function G.OnMoney()
     local r = G:Run()
     local m = money()
-    if not (r and m) then return end
+    if not (r and m and r.phase == "run") then return end
     local d = m - (r.moneyLast or m)
     r.moneyLast = m
     if d <= 0 or r.paused then return end
     if lootOpen or (moneyAt and now() - moneyAt <= G.SETTLE) then
-        r.gold = r.gold + d
+        addCoin(r, d)
         moneyAt = nil
     else
         G.moneyPend = { t = now(), d = d }
@@ -522,16 +672,142 @@ function G.OnMoney()
 end
 function G.OnMoneyMsg()
     local r = G:Run()
-    if not r then return end
+    if not (r and r.phase == "run") then return end
     local p = G.moneyPend
     if p and now() - p.t <= G.SETTLE and not r.paused then
-        r.gold = r.gold + p.d
+        addCoin(r, p.d)
         G.moneyPend = nil
     else
         moneyAt = now()
     end
 end
-function G.SetLootOpen(v) lootOpen = v and true or false end
+
+----------------------------------------------------------------------
+-- The end and the records
+----------------------------------------------------------------------
+-- end the measuring: the record is saved, the window keeps the numbers; reason "cancel" / "replaced" drop a run
+-- that has not started measuring
+function G:Finish(reason)
+    local r = G:Run()
+    if not r then return nil end
+    if r.phase ~= "run" then
+        db().runs[guid()] = nil
+        if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
+        G.lastStop = nil
+        OMQ:Fire("QTRACK_CHANGED")
+        fire()
+        return nil
+    end
+    G.Settle(true); G.SettleKills(true)
+    if r.paused then r.pauseSum = (r.pauseSum or 0) + (clock() - r.paused); r.paused = nil end
+    r.t1 = clock()
+    local secs = G.Used(r)
+    r.secs = secs
+    r.worth = G.VendorSum(r.items)
+    for _, m in pairs(r.mobs) do m.worth = G.VendorSum(m.items) end
+    local _, _, lvl = xpNow()
+    local rec
+    if secs >= G.RECORD_MIN then
+        local m = me() or {}
+        rec = { id = r.id, t = r.t0, guid = guid(), char = myName(), class = m.class, realm = call(GetRealmName),
+                key = r.spot.key, spot = r.spot.name, map = r.spot.map, pair = r.spot.pair, lvl0 = r.lvl0, lvl1 = lvl or r.lvl0,
+                secs = secs, kills = r.kills, xp = r.xp, pct = r.pct, coin = math.floor(r.coin + 0.5), worth = r.worth,
+                items = r.items, mobs = r.mobs }
+        table.insert(db().records, 1, rec)
+        while #db().records > G.RECORDS_MAX do table.remove(db().records) end
+        -- my pace for the Goldgrind Check (decision 695)
+        local hist = db().hist[guid()] or {}
+        db().hist[guid()] = hist
+        table.insert(hist, 1, { kph = r.kills / math.max(secs, 60) * 3600, secs = secs, key = r.spot.key, day = date and date("%Y-%m-%d") or "" })
+        while #hist > 20 do table.remove(hist) end
+    end
+    r.phase, r.record = "done", rec and rec.id or nil
+    G.lastStop = nil
+    OMQ:Fire("QTRACK_CHANGED")
+    fire()
+    OMQ:Fire("GRIND_DONE", rec)
+    return rec
+end
+function G:Cancel() return G:Finish("cancel") end
+
+-- the window is closed after the end: on to the turn-ins, or the run is over
+function G:Close()
+    local r = G:Run()
+    if not r then return end
+    if r.phase == "run" then return end
+    if r.phase == "done" and #G.TurnIns(r) > 0 then
+        r.phase = "turnin"
+        G.lastStop = nil
+        G.Tick()
+    else
+        db().runs[guid()] = nil
+        if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
+        G.lastStop = nil
+    end
+    OMQ:Fire("QTRACK_CHANGED")
+    fire()
+end
+
+function G.Tick()
+    local r = G:Run()
+    if not r then return end
+    if r.phase == "run" then
+        G.Settle(); G.SettleKills()
+        return
+    end
+    if r.phase == "go" then
+        local d = G.Dist(r.spot)
+        if d and d <= G.ARRIVE then
+            -- on the spot: quests not picked up are left out, the window offers Start
+            for _, e in ipairs(G.RouteQuests(r)) do if e.state == "pick" then r.skipped[e.id] = true end end
+            r.phase = "ready"
+            G.lastStop = nil
+            if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
+            OMQ:Fire("QTRACK_CHANGED")
+            fire()
+            return
+        end
+        point(G.Stop(r))
+    elseif r.phase == "turnin" then
+        local stop = G.Stop(r)
+        if not stop then
+            db().runs[guid()] = nil
+            if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
+            G.lastStop = nil
+            OMQ:Fire("QTRACK_CHANGED")
+            fire()
+            return
+        end
+        point(stop)
+    end
+end
+
+-- the map markers of the run: the stop the arrow points at and the spot
+function G.Markers()
+    local r = G:Run()
+    if not r then return {} end
+    local out = {}
+    local stop = G.Stop(r)
+    if stop and stop.kind ~= "spot" then out[#out + 1] = stop end
+    if r.phase == "go" or r.phase == "ready" or r.phase == "run" then
+        out[#out + 1] = { kind = "spot", place = r.spot, title = r.spot.name }
+    end
+    return out
+end
+
+----------------------------------------------------------------------
+-- Worth and the Goldgrind Check (decisions 693, 695, 866)
+----------------------------------------------------------------------
+
+-- a zone spot of Data/GrindSpots.lua (the Goldgrind Check, decision 695)
+local function dataSpot(zone, d)
+    local key = string.format("%d:%d:%d", zone, math.floor(d[1] * 10 + 0.5), math.floor(d[2] * 10 + 0.5))
+    local names = {}
+    for i = 1, math.min(#d[7], 4), 2 do names[#names + 1] = G.MobName(d[7][i]) end
+    return { key = key, map = zone, zone = zone, x = d[1], y = d[2], lo = d[3], hi = d[4], n = d[5], kph = d[6],
+             mobs = d[7], name = table.concat(names, ", ") }
+end
+G.DataSpot = dataSpot
 
 -- worth of an item: auction price minus the cut, or the vendor price when that is higher; grey and bound items
 -- the vendor price; quest items nothing
@@ -689,23 +965,6 @@ function G.GoldMobs(global, level)
     return out
 end
 
--- the zone's gold spot for a level: mobs from level - G.GOLD_BELOW to level + G.ABOVE, the most copper per hour
-function G.GoldSpot(zone, level)
-    level = level or G.Level()
-    local pace, best = G.Pace(), nil
-    for _, d in ipairs(OMQ.GrindSpots and OMQ.GrindSpots[zone] or {}) do
-        if d[4] <= level + G.ABOVE and d[3] >= level - G.GOLD_BELOW then
-            local s = dataSpot(zone, d)
-            local per, top, gph, coin, kph = G.SpotGold(s, pace)
-            if gph > 0 and (not best or gph > best.gph or (gph == best.gph and s.key < best.key)) then
-                s.gold, s.per, s.top, s.gph, s.coin, s.kphUsed = true, per, top, gph, coin, kph
-                best = s
-            end
-        end
-    end
-    return best
-end
-
 -- the game knows an asked item now: the window shows the new worth (once a second at most)
 local refreshAt
 function G.OnItemInfo(id)
@@ -715,168 +974,24 @@ function G.OnItemInfo(id)
     C_Timer.After(1, function() refreshAt = nil; kv = {}; fire() end)
 end
 
-function G.Tick()
-    local r = G:Run()
-    if not r then G.Check(); return end
-    G.Settle(); settleKills()
-    if not r.paused then
-        r.samples = r.samples + 1
-        local d = G.Dist(r.spot)
-        if d and d <= G.INSIDE then r.inside = r.inside + 1 end
-    end
-    if G.Remaining(r) <= 0 then G:Finish("time") end
-end
-
-----------------------------------------------------------------------
--- The end
-----------------------------------------------------------------------
-local function boardAdd(key, e)
-    local b = db().boards[key] or {}
-    db().boards[key] = b
-    for _, o in ipairs(b) do if o.id == e.id and o.g == e.g then return nil end end
-    b[#b + 1] = e
-    table.sort(b, function(p, q) if p.x ~= q.x then return p.x > q.x end return (p.d or "") < (q.d or "") end)
-    while #b > G.BOARD_KEEP do table.remove(b) end
-    for i, o in ipairs(b) do if o == e then return i end end
-    return nil
-end
-G.BoardAdd = boardAdd
-
-function G.Qualifies(secs, inside, samples)
-    return secs >= G.BOARD_MIN and samples > 0 and inside / samples >= G.BOARD_SHARE
-end
-
-function G:Finish(reason)
-    local r = G:Run()
-    if not r then return nil end
-    if r.paused then r.pauseSum = r.pauseSum + (clock() - r.paused); r.paused = nil end
-    G.Settle(true); settleKills(true)
-    local secs = G.Used(r)
-    local profit = G.Worth(r.items)
-    local cur, max, lvl = xpNow()
-    local res = { id = r.id, key = r.spot.key, name = r.spot.name, zone = r.spot.zone, mins = r.mins, secs = secs,
-                  kills = r.kills, xp = r.xp, pct = r.pct * 100, xph = r.xp / math.max(secs, 60) * 3600,
-                  profit = profit, gold = r.gold, gph = (profit + r.gold) / math.max(secs, 60) * 3600,
-                  kph = r.kills / math.max(secs, 60) * 3600,
-                  lvl0 = r.lvl0, lvl1 = lvl or r.lvl0, nowPct = cur and (cur / max * 100) or 0,
-                  early = reason ~= "time", day = date and date("%Y-%m-%d") or "", group = G.early[r.id] or {} }
-    G.early[r.id] = nil
-    res.ok = G.Qualifies(secs, r.inside, r.samples)
-    local hist = db().hist[guid()] or {}
-    db().hist[guid()] = hist
-    local best
-    for _, h in ipairs(hist) do if not best or h.xph > best then best = h.xph end end
-    res.best = best
-    if OMQ.DungeonXP and OMQ.DungeonXP.OutsideRate then res.out = (OMQ.DungeonXP.OutsideRate()) end
-    table.insert(hist, 1, { xph = res.xph, key = res.key, day = res.day, secs = secs, kph = res.kph })
-    while #hist > 20 do table.remove(hist) end
-    if res.ok then
-        local e = { id = r.id, g = guid(), n = myName(), l = r.lvl0, d = res.day, x = math.floor(res.xph), m = math.floor(res.gph),
-                    k = math.floor(res.kph) }
-        res.place = boardAdd(r.spot.key, e)
-        OMQ:Send("GB", r.spot.key, e.id, e.g, e.n, tostring(e.l), e.d, tostring(e.x), tostring(e.m), tostring(e.k))
-    end
-    if r.group then
-        OMQ:Send("GR", "e", r.id, guid(), myName(), tostring(math.floor(r.xp)), tostring(profit + r.gold), tostring(r.kills))
-    end
-    db().runs[guid()] = nil
-    G.last = res
-    OMQ:Fire("QTRACK_CHANGED")
-    fire()
-    OMQ:Fire("GRIND_DONE", res)
-    return res
-end
-
-function G:Cancel() return G:Finish("cancel") end
-
-----------------------------------------------------------------------
--- Messages in the group
-----------------------------------------------------------------------
-function G.SendSpot(s)
-    OMQ:SendBulk("GS", s.key, tostring(s.map), string.format("%.1f", s.x), string.format("%.1f", s.y), s.name or "",
-                 s.by or "", s.byGuid or "", tostring(s.zone or s.map), s.day or "")
-end
-local function sendBoard(key, e)
-    OMQ:SendBulk("GB", key, e.id or "", e.g or "", e.n or "", tostring(e.l or 0), e.d or "", tostring(e.x or 0),
-                 tostring(e.m or 0), tostring(e.k or 0))
-end
--- a dad joins: he gets my spots, what was deleted and the leaderboards
-function G.Sync()
-    local g = db()
-    local n = 0
-    for key in pairs(g.gone) do OMQ:SendBulk("GD", key, ""); n = n + 1 end
-    for _, s in pairs(g.spots) do G.SendSpot(s); n = n + 1 end
-    for key, b in pairs(g.boards) do
-        for i = 1, math.min(#b, G.BOARD_SHOW) do sendBoard(key, b[i]); n = n + 1 end
-    end
-    return n
-end
-
-OMQ:RegisterMessage("GS", function(f)
-    local key, map, x, y = f[1], tonumber(f[2]), tonumber(f[3]), tonumber(f[4])
-    if not (str(key) and map and x and y) or db().gone[key] or db().spots[key] then return end
-    db().spots[key] = { key = key, map = map, x = x, y = y, name = f[5] ~= "" and f[5] or "Spot", by = f[6], byGuid = f[7],
-                        zone = tonumber(f[8]) or map, day = f[9] }
-    fire()
-end)
-OMQ:RegisterMessage("GD", function(f)
-    local key = f[1]
-    if not str(key) then return end
-    local s = db().spots[key]
-    if s and f[2] ~= "" and s.byGuid ~= f[2] then return end      -- only the dad who made it deletes it
-    db().spots[key] = nil
-    db().gone[key] = true
-    fire()
-end)
-OMQ:RegisterMessage("GB", function(f)
-    local key = f[1]
-    local e = { id = f[2], g = f[3], n = f[4], l = tonumber(f[5]) or 0, d = f[6], x = tonumber(f[7]) or 0,
-                m = tonumber(f[8]) or 0, k = tonumber(f[9]) or 0 }
-    if not (str(key) and str(e.id) and str(e.g)) then return end
-    boardAdd(key, e)
-    fire()
-end)
-OMQ:RegisterMessage("GR", function(f, sender)
-    local op = f[1]
-    if op == "s" then
-        if G:Active() then return end
-        local spot = { key = f[3], map = tonumber(f[4]), x = tonumber(f[5]), y = tonumber(f[6]), name = f[8], zone = tonumber(f[11]) }
-        if not (str(spot.key) and spot.map and spot.x and spot.y) then return end
-        spot.zone = spot.zone or spot.map
-        local d = G.Dist(spot)
-        if not d or d > G.JOIN then return end          -- not there at the start: not in this run
-        G:Start(spot, tonumber(f[7]), { id = f[2], starter = f[9] })
-    elseif op == "e" then
-        if f[3] == myGuid() then return end
-        local res = G.last
-        local list
-        if res and res.id == f[2] then list = res.group
-        else                                    -- his run ended before mine: kept for my summary
-            G.early[f[2]] = G.early[f[2]] or {}
-            list = G.early[f[2]]
-        end
-        for _, m in ipairs(list) do if m.g == f[3] then return end end
-        list[#list + 1] = { g = f[3], n = f[4], xp = tonumber(f[5]) or 0, copper = tonumber(f[6]) or 0, kills = tonumber(f[7]) or 0 }
-        if list == (res and res.group) then OMQ:Fire("GRIND_GROUP", res) end
-    end
-end)
 
 ----------------------------------------------------------------------
 -- Events, restore, command
 ----------------------------------------------------------------------
 local frame = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_XP_UPDATE", "QUEST_TURNED_IN", "CHAT_MSG_COMBAT_XP_GAIN", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY",
-                     "PLAYER_MONEY", "LOOT_OPENED", "LOOT_CLOSED", "GET_ITEM_INFO_RECEIVED" }) do frame:RegisterEvent(e) end
+                     "PLAYER_MONEY", "LOOT_OPENED", "LOOT_CLOSED", "GET_ITEM_INFO_RECEIVED", "PARTY_KILL" }) do frame:RegisterEvent(e) end
 local HANDLERS = {
     PLAYER_XP_UPDATE = function() G.OnXP() end,
     QUEST_TURNED_IN = function(_, xp) G.OnQuest(nil, xp) end,
-    CHAT_MSG_COMBAT_XP_GAIN = function() G.OnKillXP() end,
+    CHAT_MSG_COMBAT_XP_GAIN = function(msg) G.OnKillXP(msg) end,
     CHAT_MSG_LOOT = function(msg) G.OnLoot(msg) end,
     CHAT_MSG_MONEY = function() G.OnMoneyMsg() end,
     PLAYER_MONEY = function() G.OnMoney() end,
-    LOOT_OPENED = function() G.SetLootOpen(true) end,
-    LOOT_CLOSED = function() G.SetLootOpen(false) end,
+    LOOT_OPENED = function() G.OnLootOpened() end,
+    LOOT_CLOSED = function() G.OnLootClosed() end,
     GET_ITEM_INFO_RECEIVED = function(id) G.OnItemInfo(id) end,
+    PARTY_KILL = function(killer, victim) G.OnKill(killer, victim) end,
 }
 frame:SetScript("OnEvent", function(_, event, ...)
     local fn = HANDLERS[event]
@@ -885,53 +1000,61 @@ frame:SetScript("OnEvent", function(_, event, ...)
     if not ok then OMQ:Error("grind " .. event, err) end
 end)
 
+-- runs of the old zone Grind Run (decision 518) have no phase: they are dropped
+local function migrate()
+    local g = db()
+    for k, r in pairs(g.runs) do
+        if type(r) ~= "table" or not r.phase or type(r.spot) ~= "table" then g.runs[k] = nil end
+    end
+    g.spots, g.gone, g.boards = nil, nil, nil
+end
+G.Migrate = migrate
+
 OMQ:On("READY", function()
+    migrate()
     local r = G:Run()
-    if r then
+    if r and r.phase == "run" then
         -- after a reload or a new login the clock went on; XP and money count from here
         r.xpLast, r.maxLast, r.lvlLast = xpNow()
         r.moneyLast = money()
-        OMQ:Fire("QTRACK_CHANGED")
     end
+    if r then OMQ:Fire("QTRACK_CHANGED"); fire() end
     C_Timer.NewTicker(1, function()
         local ok, err = pcall(G.Tick)
         if not ok then OMQ:Error("grind tick", err) end
     end)
 end)
-OMQ:On("USER_JOINED", function() G.Sync() end)
 
 OMQ:RegisterCommand("grind", function(arg)
     arg = (arg or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
-    if arg == "here" then
-        local s = G:Here()
-        if s and OMQ.GrindUI then OMQ.GrindUI:Arrive(s) end
-        return
-    end
     if arg == "off" or arg == "end" then
-        if G:Active() then G:Finish("cancel") else OMQ:Print("Grind Run: no run active") end
+        if G:Measuring() then G:Finish("end") elseif G:Active() then G:Close() else OMQ:Print("Grind Run: no run active") end
         return
     end
     if arg == "pause" then
-        if G:Active() then G:TogglePause() else OMQ:Print("Grind Run: no run active") end
+        if G:Measuring() then G:TogglePause() else OMQ:Print("Grind Run: not measuring") end
+        return
+    end
+    if arg == "start" then
+        if not G:Start() then OMQ:Print("Grind Run: pick a spot first and walk there") end
         return
     end
     if arg == "diag" then
         local out = { "Grind Run - diagnostics" }
-        local zone = G.MyZone()
-        out[#out + 1] = string.format("zone: %s, level for spots: %d", zone and (G.ZoneName(zone) .. " (" .. zone .. ")") or "none", G.Level())
-        for _, s in ipairs(zone and G.Spots(zone) or {}) do
-            local d = G.Dist(s)
-            out[#out + 1] = string.format("  %s  %s  %s yd%s", s.key, s.name or "?", d and tostring(math.floor(d)) or "?",
-                s.gold and string.format("  GOLD %d c/kill x %d kills/h = %d c/h", s.per or 0, s.kphUsed or 0, s.gph or 0) or "")
-        end
-        out[#out + 1] = string.format("my pace: %d kills per hour", G.Pace())
+        local p = G.PairOf()
+        out[#out + 1] = string.format("level %d, pair %s, %d records", myLevel(), p and (p.lo .. "+" .. p.hi) or "none", #db().records)
         local r = G:Run()
         if r then
-            out[#out + 1] = string.format("run %s: %d s used, %d s left, %d kills, %d XP, %d copper, %d/%d s on the spot%s",
-                r.spot.name or "?", G.Used(r), G.Remaining(r), r.kills, r.xp, r.gold, r.inside, r.samples, r.paused and ", paused" or "")
+            local s = G.Stats(r)
+            local d = G.Dist(r.spot)
+            out[#out + 1] = string.format("run %s (%s): phase %s, %s yd%s", r.spot.name or "?", tostring(r.spot.key), r.phase,
+                d and tostring(math.floor(d)) or "?", r.paused and ", paused" or "")
+            out[#out + 1] = string.format("  %d s, %d kills, %d XP, %d copper coins, %d copper vendor value", s.secs, s.kills, s.xp, s.coin, s.worth)
+            for _, e in ipairs(G.RouteQuests(r)) do out[#out + 1] = string.format("  quest %d %s: %s", e.id, e.title, e.state) end
+            for _, m in ipairs(G.MobList(r)) do out[#out + 1] = string.format("  mob %d %s: %d kills, %d copper", m.npc, m.name, m.n, m.coin + m.worth) end
         end
         if OMQ.ShowReport then OMQ:ShowReport(out) else for _, l in ipairs(out) do print(l) end end
         return
     end
     if OMQ.GrindUI then OMQ.GrindUI:Open() end
-end, "Grind Run: /omq grind [here|pause|off|diag]")
+end, "Grind Run: /omq grind [start|pause|end|diag]")
