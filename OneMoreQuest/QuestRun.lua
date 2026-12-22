@@ -978,8 +978,23 @@ local function sendState()
     end
     table.sort(done); table.sort(dropped)
     for _, s in ipairs(run.stops) do order[#order + 1] = s.i end
-    OMQ:Send("RN", "o", run.id, list36(done), list36(order), list36(dropped))
+    local a, b, c = list36(done), list36(order), list36(dropped)
+    -- fix 949: a big Area Run does not fit into one message (255 characters): then the state goes in parts
+    if #a + #b + #c + #run.id <= R.STATE_ONE then
+        OMQ:Send("RN", "o", run.id, a, b, c)
+        return
+    end
+    local text = a .. ";" .. b .. ";" .. c
+    R.stateSeq = (R.stateSeq or 0) + 1
+    local n = math.ceil(#text / R.STATE_PART)
+    for k = 1, n do
+        OMQ:Send("RN", "O", run.id, tostring(R.stateSeq), tostring(k), tostring(n),
+            text:sub((k - 1) * R.STATE_PART + 1, k * R.STATE_PART))
+    end
 end
+R.STATE_ONE = 220       -- fix 949: room for the "o" message's own fields
+R.STATE_PART = 200      -- characters of the state in one "O" part
+R._sendState = sendState
 
 -- starts the prepared plan (the window's Start button or the vote)
 function R:Start(plan)
@@ -1671,6 +1686,26 @@ end
 ----------------------------------------------------------------------
 -- Messages
 ----------------------------------------------------------------------
+-- the leader's state (done, order, dropped as base-36 lists) on a member's run ("o" and "O" messages)
+local function applyState(f3, f4, f5)
+    local done, order, dropped = parse36(f3), parse36(f4), parse36(f5)
+    for _, qid in ipairs(done) do if run.quests[qid] then run.quests[qid].done = true end end
+    for _, qid in ipairs(dropped) do if run.quests[qid] then run.quests[qid].dropped = true end end
+    local stops = {}
+    for _, i in ipairs(order) do if run.all[i] then stops[#stops + 1] = run.all[i] end end
+    run.stops = stops
+    for qid, q in pairs(run.quests) do
+        if q.new then
+            local open = false
+            for _, s in ipairs(stops) do if s.qid == qid and s.kind == "p" then open = true end end
+            if not open then q.picked = true end
+        end
+    end
+    local d, all = R:Counts()
+    if all > 0 and d >= all then finish() return end
+    fire()
+end
+
 OMQ:RegisterMessage("RN", function(f)
     local op = f[1]
     local mine = myGuid()
@@ -1698,24 +1733,25 @@ OMQ:RegisterMessage("RN", function(f)
         addStop(run, { i = i, qid = qid, kind = kind, after = after, goal = run.kind == "area" and "turnin" or nil, oi = oi,
                        place = { a = a, b = b, inst = tonumber(f[8]) or 0, map = tonumber(f[9]) } })
         fire()
+    elseif op == "O" then                                         -- the state in parts (fix 949)
+        if R:IsLeader() then return end
+        local seq, k, n = tonumber(f[3]), tonumber(f[4]), tonumber(f[5])
+        if not (seq and k and n) or k < 1 or k > n or n > 50 then return end
+        local buf = run.stateBuf
+        if not buf or buf.seq ~= seq then
+            if buf and buf.seq > seq then return end               -- an older state that came late
+            buf = { seq = seq, n = n, parts = {}, got = 0 }
+            run.stateBuf = buf
+        end
+        if not buf.parts[k] then buf.parts[k] = f[6] or ""; buf.got = buf.got + 1 end
+        if buf.got < buf.n then return end
+        local text = table.concat(buf.parts, "", 1, buf.n)
+        run.stateBuf = nil
+        local a, b, c = text:match("^([^;]*);([^;]*);([^;]*)$")
+        if a then applyState(a, b, c) end
     elseif op == "o" then
         if R:IsLeader() then return end
-        local done, order, dropped = parse36(f[3]), parse36(f[4]), parse36(f[5])
-        for _, qid in ipairs(done) do if run.quests[qid] then run.quests[qid].done = true end end
-        for _, qid in ipairs(dropped) do if run.quests[qid] then run.quests[qid].dropped = true end end
-        local stops = {}
-        for _, i in ipairs(order) do if run.all[i] then stops[#stops + 1] = run.all[i] end end
-        run.stops = stops
-        for qid, q in pairs(run.quests) do
-            if q.new then
-                local open = false
-                for _, s in ipairs(stops) do if s.qid == qid and s.kind == "p" then open = true end end
-                if not open then q.picked = true end
-            end
-        end
-        local d, all = R:Counts()
-        if all > 0 and d >= all then finish() return end
-        fire()
+        applyState(f[3], f[4], f[5])
     elseif op == "c" then
         if not R:IsLeader() then return end
         local guid, qid = f[3], tonumber(f[4], 36)

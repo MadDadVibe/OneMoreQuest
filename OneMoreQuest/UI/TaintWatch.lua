@@ -116,6 +116,10 @@ W.BUTTON_FIELDS = { "action", "spellID", "cooldown", "chargeCooldown", "lossOfCo
     "bar", "index", "flyoutID", "isFlyoutAction" }
 W.BAR_FIELDS = { "numButtonsShowable", "actionButtons", "shownButtonContainers", "noSpacers", "isShowingGrid",
     "showAllButtons" }
+-- fix 949: the bank and the combined bag (a bag right click at the bank was blocked once, BankPanel.bankType
+-- carried OMQ's taint); a finding here is reported as "bags tainted by", apart from the bars
+W.BAG_FIELDS = { { "BankPanel", "bankType" }, { "BankPanel", "selectedTabID" }, { "BankFrame", "TabIDToBankType" } }
+W.BAG_LISTS = { { "ContainerFrameCombinedBags", "Items" } }
 W.GLOBALS = { "ActionButton_UpdateCooldown", "ActionButton_ApplyCooldown", "ActionBarButtonEventsFrame" }
 W.GAMEPAD = "GamepadMainActionBarFrame"
 
@@ -193,6 +197,21 @@ function W.Scan()
         local a = taintOf(nil, g)
         if a then out[#out + 1] = { name = g, addon = a } end
     end
+    for _, e in ipairs(W.BAG_FIELDS) do
+        local f = _G[e[1]]
+        local a = type(f) == "table" and taintOf(f, e[2])
+        if a then out[#out + 1] = { name = e[1] .. "." .. e[2], addon = a, bags = true } end
+    end
+    for _, e in ipairs(W.BAG_LISTS) do
+        local f = _G[e[1]]
+        local list = type(f) == "table" and rawget(f, e[2])
+        if type(list) == "table" then
+            for i = 1, #list do
+                local a = taintOf(list, i)
+                if a then out[#out + 1] = { name = e[1] .. "." .. e[2] .. "[" .. i .. "]", addon = a, bags = true }; break end
+            end
+        end
+    end
     return out, #buttons
 end
 
@@ -212,16 +231,18 @@ end
 function W.Check(reason)
     local found = W.Scan()
     if #found == 0 then return nil end
-    local by, order = {}, {}
+    local by, order, who = {}, {}, {}
     for _, f in ipairs(found) do
-        if not by[f.addon] then by[f.addon] = {}; order[#order + 1] = f.addon end
-        table.insert(by[f.addon], f.name)
+        local key = f.bags and (f.addon .. "/bags") or f.addon        -- fix 949: bags apart from the bars
+        if not by[key] then by[key] = {}; order[#order + 1] = key; who[key] = f.addon end
+        table.insert(by[key], f.name)
     end
     local new = nil
-    for _, addon in ipairs(order) do
-        if not seen[addon] then
-            seen[addon] = true
-            local names = by[addon]
+    for _, key in ipairs(order) do
+        if not seen[key] then
+            seen[key] = true
+            local addon = who[key]
+            local names = by[key]
             local shown = {}
             for i = 1, math.min(#names, W.MAX_FIELDS) do shown[i] = names[i] end
             local f = {
@@ -232,7 +253,8 @@ function W.Check(reason)
             while #findings > W.MAX_FINDINGS do table.remove(findings, 1) end
             if OMQ.db then OMQ.db.taintWatch = findings end
             if OMQ.Errors and OMQ.Errors.Record then
-                local msg = string.format("bars tainted by %s (%d fields, %s): %s", addon, #names, f.reason,
+                local msg = string.format("%s tainted by %s (%d fields, %s): %s", key:find("/bags$") and "bags" or "bars",
+                    addon, #names, f.reason,
                     table.concat(shown, ", "))
                 pcall(OMQ.Errors.Record, "taint", msg, table.concat(f.trail, "\n"))
             end
@@ -306,7 +328,7 @@ W.HookAll()
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "ACTIONBAR_SHOWGRID", "ACTIONBAR_HIDEGRID", "ACTIONBAR_SLOT_CHANGED", "ADDON_ACTION_BLOCKED",
                      "ADDON_ACTION_FORBIDDEN", "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_DISABLED",
-                     "PLAYER_REGEN_ENABLED", "UPDATE_BINDINGS", "UPDATE_MACROS" }) do
+                     "PLAYER_REGEN_ENABLED", "UPDATE_BINDINGS", "UPDATE_MACROS", "BANKFRAME_OPENED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, arg1)
@@ -324,7 +346,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_REGEN_ENABLED" then W.Add("fight end"); return
     end
     if event == "ACTIONBAR_SLOT_CHANGED" then W.Add("ACTIONBAR_SLOT_CHANGED " .. tostring(arg1))
-    elseif event == "ACTIONBAR_SHOWGRID" or event == "ACTIONBAR_HIDEGRID" then W.Add(event)
+    elseif event == "ACTIONBAR_SHOWGRID" or event == "ACTIONBAR_HIDEGRID" or event == "BANKFRAME_OPENED" then W.Add(event)
     else W.Add(event .. " " .. tostring(arg1)) end
     soon(event)
 end)

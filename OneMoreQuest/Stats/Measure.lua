@@ -269,6 +269,7 @@ local function isNumber(x)
 end
 
 local function onPartyKill(killer)
+    if issecretvalue and issecretvalue(killer) then return end      -- fix 949: secret in dungeons, no compare
     local ok, mine = pcall(function() return killer == UnitGUID("player") end)
     if ok and mine then s.kills = s.kills + 1 end
 end

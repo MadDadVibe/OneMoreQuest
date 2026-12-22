@@ -894,6 +894,7 @@ local HANDLERS = {
         end
     end,
     PARTY_KILL = function(killer)
+        if issecretvalue and issecretvalue(killer) then return end      -- fix 949: secret in dungeons, no compare
         local ok, mine = pcall(function() return killer == UnitGUID("player") end)
         if not (ok and mine) then return end
         for _, b in pairs(bets) do if b.state == "active" and b.kind == "kb" then report(b, 1) end end

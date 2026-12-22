@@ -373,7 +373,10 @@ end
 
 local function togetherTick()
     local me = OMQ:GetSelf()
-    if not me or (UnitIsAFK and UnitIsAFK("player")) then return end
+    -- fix 949: in dungeons the game can hand out the AFK flag as a secret value; then the minute counts (not AFK)
+    local afk = UnitIsAFK and UnitIsAFK("player")
+    if issecretvalue and issecretvalue(afk) then afk = false end
+    if not me or afk then return end
     local guids = groupUsers()
     if #guids == 0 then return end
     OMQDB.together = OMQDB.together or {}
