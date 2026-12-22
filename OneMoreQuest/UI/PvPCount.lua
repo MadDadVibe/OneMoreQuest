@@ -489,15 +489,19 @@ end
 
 function K.OnDeath()
     local now, list = GetTime(), {}
+    local newest, newestAt
     for g, at in pairs(attackers) do
         if now - at <= K.ATTACKER_FOR then
             local e = entry(g, nameOf(g))
             e.d = e.d + 1
             list[g] = true
+            if not newestAt or at > newestAt then newest, newestAt = g, at end
             note(("death by %s -> %d"):format(tostring(e.n), e.d))
         end
     end
     attackers = {}
+    -- the battleground tracking (decision 951) counts the death with the newest attacker as the killer
+    OMQ:Fire("PVP_DEATH", newest, list)
     if next(list) then K.SendList(list); K.RefreshAll() end
     return list
 end
