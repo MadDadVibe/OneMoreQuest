@@ -239,7 +239,7 @@ ev:SetScript("OnEvent", function(_, event, ...)
 end)
 
 M:Register({ id = "buffback", name = "Buff back a player who buffed you", check = function()
-    if (IsMounted and IsMounted()) or (UnitOnTaxi and UnitOnTaxi("player")) then return nil end   -- not on a flight or a mount
+    if OMQ.Travelling() then return nil end   -- not on a flight, a mount or in a travel shape (decision 967)
     local r = B.Check()
     if type(r) == "table" and #r == 0 then return nil end
     return r

@@ -480,7 +480,7 @@ M.LOW_DRINKS, M.NEAR_INN = LOW_DRINKS, NEAR_INN
 -- mages never buy water (decision 280): they conjure it. Conjure Water, rank 1 to 7
 M.CONJURE_WATER = { 5504, 5505, 5506, 6127, 10138, 10139, 10140 }
 local function conjureCard(n)
-    if (IsMounted and IsMounted()) or (UnitOnTaxi and UnitOnTaxi("player")) then return nil end
+    if OMQ.Travelling() then return nil end
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
     local best
     for _, id in ipairs(M.CONJURE_WATER) do if knows(id) then best = id end end
@@ -551,7 +551,7 @@ M:Register({
     check = function()
         if InCombatLockdown() then return "keep" end
         if (GetTime() - leftCombatAt) < DRINK_DELAY then return nil end
-        if UnitIsDeadOrGhost("player") or (IsMounted and IsMounted()) then return nil end
+        if UnitIsDeadOrGhost("player") or OMQ.Travelling() then return nil end
         local mana = Enum and Enum.PowerType and Enum.PowerType.Mana or 0
         local cur, max = UnitPower("player", mana), UnitPowerMax("player", mana)
         if isSecret(cur) or isSecret(max) then
@@ -1217,7 +1217,7 @@ M:Register({
     id = "tracking", name = "Turn on the tracking of a profession (Find Minerals, Find Herbs)",
     check = function()
         if InCombatLockdown() then return "keep" end
-        if UnitIsDeadOrGhost("player") or (IsMounted and IsMounted()) then return nil end
+        if UnitIsDeadOrGhost("player") or OMQ.Travelling() then return nil end
         local wanted = {}
         for _, t in ipairs(M.TRACKING) do
             if knows(t.spell) then wanted[#wanted + 1] = t end
@@ -1443,7 +1443,7 @@ M:Register({
         if InCombatLockdown() then return "keep" end
         if UnitIsDeadOrGhost("player") then return nil end
         -- not on a flight or a mount: a cast is not possible there or would dismount (like the buff items)
-        if (IsMounted and IsMounted()) or (UnitOnTaxi and UnitOnTaxi("player")) then return nil end
+        if OMQ.Travelling() then return nil end
         local _, class = UnitClass("player")
         local groups = OMQ.buffGroups and OMQ.buffGroups[class]
         if not groups then return nil end
@@ -1794,7 +1794,7 @@ OMQ:RegisterCommand("diag", function(arg)
     local mana = Enum and Enum.PowerType and Enum.PowerType.Mana or 0
     local cur, max = UnitPower("player", mana), UnitPowerMax("player", mana)
     add("mana " .. show(cur) .. " / " .. show(max) .. ", power type " .. show((UnitPowerType("player"))) ..
-        ", combat " .. tostring(InCombatLockdown()) .. ", mounted " .. tostring(IsMounted and IsMounted()))
+        ", combat " .. tostring(InCombatLockdown()) .. ", mounted " .. tostring(IsMounted and IsMounted()) .. ", travelling " .. tostring(OMQ.Travelling()))
     add("mana card: " .. (OMQ.ManaCard and OMQ.ManaCard.Status() or "missing") ..
         ", UnitPowerPercent " .. tostring(UnitPowerPercent ~= nil) .. ", C_CurveUtil " .. tostring(C_CurveUtil ~= nil) ..
         ", LuaCurveType " .. tostring(Enum and Enum.LuaCurveType ~= nil))

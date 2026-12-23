@@ -228,7 +228,7 @@ end
 function P.Check()
     if InCombatLockdown and InCombatLockdown() then return "keep" end
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
-    if (IsMounted and IsMounted()) or (UnitOnTaxi and UnitOnTaxi("player")) then return nil end
+    if OMQ.Travelling() then return nil end
     local _, class = UnitClass("player")
     local exists = flag(UnitExists, "pet")
     if exists == nil then return nil end               -- not readable: say nothing

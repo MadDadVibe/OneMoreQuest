@@ -5,7 +5,7 @@ OMQ = OMQ or {}
 _G.OneMoreQuest = OMQ
 
 OMQ.name = "One More Quest"
-OMQ.version = "1.92.0"
+OMQ.version = "1.93.0"
 
 -- the last bag to look into for what I carry: the reagent bag too, if the client has one (decision 272)
 function OMQ.LastBag()
@@ -199,6 +199,41 @@ function OMQ.ReadAura(unit, index, filter)
     end
     if not ok then auraPauseUntil = GetTime() + AURA_PAUSE; return nil, true end
     return a, false
+end
+
+----------------------------------------------------------------------
+-- Travelling (decision 967): alert cards stay away on a mount AND in a travel shape: druid Travel
+-- Form, shaman Ghost Wolf, and a hunter with his own Aspect of the Cheetah or Aspect of the Pack.
+-- Only form IDs and spell IDs are compared (no names), so German and English clients behave the same.
+-- OMQ.Travelling() -> true while one of those is on (a flight master's bird counts as mounted too).
+----------------------------------------------------------------------
+OMQ.TRAVEL_FORMS = { [3] = true, [16] = true }          -- GetShapeshiftFormID(): Travel Form, Ghost Wolf
+OMQ.TRAVEL_AURAS = { 783, 2645 }                        -- Travel Form, Ghost Wolf (aura read as fallback)
+OMQ.HUNTER_SPEED_AURAS = { 5118, 13159 }                -- Aspect of the Cheetah, Aspect of the Pack
+local function plainCall(fn, ...)
+    if not fn then return nil end
+    local ok, v = pcall(fn, ...)
+    if not ok or (issecretvalue and issecretvalue(v)) then return nil end
+    return v
+end
+local function hasAura(id)
+    if OMQ.AurasHidden() or not (C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID) then return false end
+    local ok, a = pcall(C_UnitAuras.GetPlayerAuraBySpellID, id)
+    return ok and a ~= nil
+end
+function OMQ.Travelling()
+    if IsMounted and plainCall(IsMounted) then return true end
+    if UnitOnTaxi and plainCall(UnitOnTaxi, "player") then return true end
+    local form = GetShapeshiftFormID and plainCall(GetShapeshiftFormID)
+    if form and OMQ.TRAVEL_FORMS[form] then return true end
+    local _, class = UnitClass("player")
+    if class == "DRUID" or class == "SHAMAN" then
+        for _, id in ipairs(OMQ.TRAVEL_AURAS) do if hasAura(id) then return true end end
+    elseif class == "HUNTER" then
+        -- only the hunter himself: Aspect of the Pack on other group members does not count
+        for _, id in ipairs(OMQ.HUNTER_SPEED_AURAS) do if hasAura(id) then return true end end
+    end
+    return false
 end
 
 ----------------------------------------------------------------------

@@ -117,7 +117,7 @@ local function reset() G.runSince, G.lastMove = nil, nil end
 
 local function blocked()
     if UnitIsDeadOrGhost and call(UnitIsDeadOrGhost, "player") then return true end
-    if IsMounted and call(IsMounted) then return true end
+    if OMQ.Travelling() then return true end
     if UnitOnTaxi and call(UnitOnTaxi, "player") then return true end
     if IsSwimming and call(IsSwimming) then return true end
     if IsInInstance and call(IsInInstance) then return true end

@@ -72,7 +72,7 @@ function RC.Wanted()
     if class ~= "WARRIOR" then return nil end
     -- decision 586: its own switch in the class tab (before: the switch of the buff alerts)
     if M:IsSnoozed() or not OMQ:Master("alerts") or OMQ.db.options.rageCard == false then return nil end
-    if UnitIsDeadOrGhost("player") or (IsMounted and IsMounted()) or (UnitOnTaxi and UnitOnTaxi("player")) then return nil end
+    if UnitIsDeadOrGhost("player") or OMQ.Travelling() then return nil end
     local g = group()
     if not g then return nil end
     local castId

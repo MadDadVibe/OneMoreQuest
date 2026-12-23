@@ -378,7 +378,7 @@ function C.Check()
     if not dungeon and OMQ:InTown() then return nil end                     -- in a city, a town, an inn or a quest hub (decision 308)
     if InCombatLockdown and InCombatLockdown() then return "keep" end
     if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return nil end
-    if (IsMounted and IsMounted()) or (UnitOnTaxi and UnitOnTaxi("player")) then return nil end
+    if OMQ.Travelling() then return nil end
     local Ct = C_Container
     if not (Ct and Ct.GetContainerNumSlots and Ct.GetContainerItemInfo) then return nil end
     local auras = auraNames()

@@ -85,7 +85,7 @@ function SF.InForm() return (readBuffs()) end
 
 local function blocked()
     if UnitIsDeadOrGhost and call(UnitIsDeadOrGhost, "player") then return true end
-    if IsMounted and call(IsMounted) then return true end
+    if OMQ.Travelling() then return true end
     if UnitOnTaxi and call(UnitOnTaxi, "player") then return true end
     return false
 end
