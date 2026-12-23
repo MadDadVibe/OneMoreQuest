@@ -2924,11 +2924,10 @@ function F.WhereText(id, name, held)
     return table.concat(out, ", ")
 end
 -- decision 950 (MadDadVibe): the Blacklist tab always suggests one item to take off by hand, with my profit for
--- exactly that item. Per item + suffix (OMQDB.flip.names, from 1.81.0 on) once that name has SUGGEST_OWN finished
--- pieces, before that the whole item (all suffixes, OMQDB.flip.items). A good one: at least SUGGEST_PROFIT profit,
+-- exactly that item. decision 962 (MadDadVibe): only ever per item + suffix (OMQDB.flip.names, from 1.81.0 on) - the
+-- whole item over all suffixes says nothing, so an entry without its own record has no profit and no ROI. A good one: at least SUGGEST_PROFIT profit,
 -- SUGGEST_ROI return on what the finished pieces cost and SUGGEST_SOLD sales; the one with the most profit. Without
 -- a good one the entry with the most profit above 0. Right click on the suggestion skips it until the next login.
-F.SUGGEST_OWN = 3
 F.SUGGEST_PROFIT = 40000
 F.SUGGEST_ROI = 0.40
 F.SUGGEST_SOLD = 5
@@ -2936,10 +2935,7 @@ F.suggestSkip = {}
 function F.BlackProfit(id, name)
     if type(id) ~= "number" then return nil end
     local d = db()
-    local own = type(name) == "string" and d.names and d.names[F.NameKey(id, name)]
-    local r, suffix = nil, false
-    if own and (own.s or 0) + (own.v or 0) + (own.d or 0) >= F.SUGGEST_OWN then r, suffix = own, true
-    else r = items()[id] end
+    local r = type(name) == "string" and d.names and d.names[F.NameKey(id, name)]
     if not r then return nil end
     local sold = r.s or 0
     local done = sold + (r.v or 0) + (r.d or 0)
@@ -2947,7 +2943,7 @@ function F.BlackProfit(id, name)
     local cost = r.cost or 0
     local p = math.floor((r.got or 0) - cost - (r.fees or 0) + 0.5)
     return { p = p, roi = cost > 0 and p / cost or nil, sold = sold, out = (r.v or 0) + (r.d or 0), back = r.u or 0,
-             suffix = suffix }
+             suffix = true }
 end
 function F.BlackSuggest()
     local best, good
@@ -2965,6 +2961,41 @@ function F.BlackSuggest()
         end
     end
     return good or best
+end
+-- decision 962 (MadDadVibe): a ROI slider on the Blacklist tab. Its button takes every entry whose ROI is better than
+-- the slider off the blacklist - only on the click, moving the slider takes nothing off. The ROI is the one the row
+-- tooltip shows (F.BlackProfit, rounded to whole percent as shown), and every ROI counts, also one from a single sale.
+-- Entries without a ROI (nothing finished or nothing paid) and the temp lines stay. One slider for all characters.
+F.BLACK_ROI_MIN, F.BLACK_ROI_MAX, F.BLACK_ROI_STEP, F.BLACK_ROI_START = 0, 200, 10, 40
+local function roiClamp(v)
+    v = tonumber(v) or F.BLACK_ROI_START
+    v = math.floor(v / F.BLACK_ROI_STEP + 0.5) * F.BLACK_ROI_STEP
+    return math.max(F.BLACK_ROI_MIN, math.min(F.BLACK_ROI_MAX, v))
+end
+function F.BlackRoi() return roiClamp(db().blackRoi) end
+function F.SetBlackRoi(v)
+    db().blackRoi = roiClamp(v)
+    return db().blackRoi
+end
+function F.RoiPct(pr) return pr and pr.roi and math.floor(pr.roi * 100 + 0.5) or nil end
+function F.BlackAbove(pct)                                 -- the keys the button would take off, sorted
+    pct = tonumber(pct) or F.BlackRoi()
+    local out = {}
+    for ks, b in pairs(db().black) do
+        local r = F.RoiPct(F.BlackProfit(b.id, b.name))
+        if r and r > pct then out[#out + 1] = ks end
+    end
+    table.sort(out)
+    return out
+end
+function F.UnblockAbove(pct)
+    local keys = F.BlackAbove(pct)
+    if #keys == 0 then return 0 end
+    local d = db()
+    for _, k in ipairs(keys) do d.black[k] = nil; F.suggestSkip[k] = nil end
+    F.Build()
+    F.RepaintBlack()
+    return #keys
 end
 function F.ProfitText(pr)                                  -- "9 sold, 2 to vendor, ROI 87 %"
     local t = string.format("%d sold", pr.sold)
@@ -3430,6 +3461,7 @@ F.BLACK_ROWS = 10
 F.blackOffset = 0
 local black
 local blackRows = {}
+local roiQuiet = false                                   -- decision 962: the slider set from the code, not by the dad
 F._blackRows = function() return blackRows end
 local function blackBuild(panel)
     black = CreateFrame("Frame", "OneMoreQuestFlipBlack", panel or UIParent)
@@ -3437,6 +3469,51 @@ local function blackBuild(panel)
     black.head = black:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     black.head:SetPoint("TOPLEFT", 16, -4); black.head:SetWidth(348); black.head:SetJustifyH("LEFT")
     black.head:SetTextColor(0.79, 0.8, 0.84)
+    -- decision 962: ROI slider + button "Remove N" in one line under the head
+    black.roiText = black:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    black.roiText:SetWidth(104); black.roiText:SetJustifyH("LEFT")
+    local roi = CreateFrame("Slider", nil, black)
+    roi:SetSize(132, 16)
+    if roi.SetOrientation then roi:SetOrientation("HORIZONTAL") end
+    if roi.SetMinMaxValues then roi:SetMinMaxValues(F.BLACK_ROI_MIN, F.BLACK_ROI_MAX) end
+    if roi.SetValueStep then roi:SetValueStep(F.BLACK_ROI_STEP) end
+    if roi.SetObeyStepOnDrag then roi:SetObeyStepOnDrag(true) end
+    roi.track = roi:CreateTexture(nil, "BACKGROUND")
+    roi.track:SetPoint("LEFT", 0, 0); roi.track:SetPoint("RIGHT", 0, 0); roi.track:SetHeight(4)
+    roi.track:SetColorTexture(0.45, 0.37, 0.18, 1)
+    if roi.SetThumbTexture then roi:SetThumbTexture("Interface\\Buttons\\UI-SliderBar-Button-Horizontal") end
+    local thumb = roi.GetThumbTexture and roi:GetThumbTexture()
+    if thumb and thumb.SetSize then thumb:SetSize(28, 28) end
+    roi:SetScript("OnValueChanged", function(self, v)
+        if roiQuiet then return end
+        local ok, err = pcall(function() F.SetBlackRoi(v); F.PaintRoi() end)
+        if not ok then OMQ:Error("item flips", err) end
+    end)
+    if roi.EnableMouseWheel then roi:EnableMouseWheel(true) end
+    roi:SetScript("OnMouseWheel", function(_, d)               -- the wheel over the slider moves it a step
+        F.SetBlackRoi(F.BlackRoi() + (d > 0 and 1 or -1) * F.BLACK_ROI_STEP)
+        F.PaintRoi()
+    end)
+    roi:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine("ROI limit for the button on the right", 1, 1, 1)
+        GameTooltip:AddLine("Moving it takes nothing off the blacklist. Mouse wheel: one step.", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
+    roi:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    black.roi = roi
+    black.roiBtn = button(black, 108, 20, "", function()
+        local ok, err = pcall(function() F.UnblockAbove(F.BlackRoi()) end)
+        if not ok then OMQ:Error("item flips", err) end
+    end)
+    black.roiBtn:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:AddLine(string.format("Takes every entry with a ROI over %d %% off the blacklist", F.BlackRoi()), 1, 1, 1, true)
+        GameTooltip:AddLine("Entries without a ROI (nothing finished yet) and temp lines stay", 0.6, 0.6, 0.6, true)
+        GameTooltip:Show()
+    end)
     black:EnableMouseWheel(true)
     black:SetScript("OnMouseWheel", function(_, d)
         local n = #F.BlackRows()
@@ -3471,7 +3548,7 @@ local function blackBuild(panel)
                 if x.why then GameTooltip:AddLine("Done flip: " .. x.why, 1, 0.6, 0.2, true) end   -- decision 791
                 local pr = F.BlackProfit(x.id, x.name)             -- decision 950
                 if pr then GameTooltip:AddLine("Your profit: " .. signed(pr.p) .. " (" .. F.ProfitText(pr) .. ")"
-                    .. (pr.suffix and "" or " - all suffixes"), 1, 1, 1, true) end
+                    , 1, 1, 1, true) end
                 GameTooltip:AddLine("Right click: off the blacklist", 0.6, 0.6, 0.6)
             end
             GameTooltip:AddLine("Shift + left click: search it in the auction house window", 0.6, 0.6, 0.6)
@@ -3498,8 +3575,7 @@ local function blackBuild(panel)
         elseif GameTooltip.SetItemByID then GameTooltip:SetItemByID(x.id) end
         GameTooltip:AddLine(x.good and "Suggestion: this one earned you good money" or "Suggestion: the most profit on the list", 0.25, 0.95, 0.35)
         GameTooltip:AddLine("Your profit: " .. signed(x.pr.p) .. " (" .. F.ProfitText(x.pr) .. ", " .. x.pr.back .. "x back unsold)", 1, 1, 1, true)
-        GameTooltip:AddLine(x.pr.suffix and "Counted for exactly this item with this suffix"
-            or "Counted for the whole item (all suffixes) - this suffix on its own from 1.81.0 on", 0.6, 0.6, 0.6, true)
+        GameTooltip:AddLine("Counted for exactly this item with this suffix", 0.6, 0.6, 0.6, true)
         if x.why then GameTooltip:AddLine("Done flip: " .. x.why, 1, 0.6, 0.2, true) end
         GameTooltip:AddLine("Left click: off the blacklist - right click: next suggestion", 0.6, 0.6, 0.6)
         GameTooltip:AddLine("Shift + left click: search it in the auction house window", 0.6, 0.6, 0.6)
@@ -3521,6 +3597,14 @@ function F.PaintBlack()
     F.blackOffset = math.max(0, math.min(F.blackOffset, math.max(0, #all - F.BLACK_ROWS)))
     local qc = ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[2]
     local y = 26
+    if #all - temp > 0 then                                -- decision 962: the ROI line
+        black.roiText:ClearAllPoints(); black.roiText:SetPoint("TOPLEFT", 16, -(y + 4))
+        black.roi:ClearAllPoints(); black.roi:SetPoint("TOPLEFT", 122, -(y + 2))
+        black.roiBtn:ClearAllPoints(); black.roiBtn:SetPoint("TOPLEFT", 256, -y)
+        black.roiText:Show(); black.roi:Show(); black.roiBtn:Show()
+        F.PaintRoi()
+        y = y + 28
+    else black.roiText:Hide(); black.roi:Hide(); black.roiBtn:Hide() end
     local sg, s = black.sug, F.BlackSuggest()              -- decision 950
     sg.omq = s
     if s then
@@ -3533,7 +3617,7 @@ function F.PaintBlack()
         sg.name:SetText(s.name or ("item " .. tostring(s.id)))
         if qc then sg.name:SetTextColor(qc.r, qc.g, qc.b) else sg.name:SetTextColor(0.12, 1, 0) end
         sg.top:SetText("|cff40f259" .. signed(s.pr.p) .. "|r")
-        sg.sub:SetText("Suggestion: " .. F.ProfitText(s.pr) .. (s.pr.suffix and "" or " (all suffixes)"))
+        sg.sub:SetText("Suggestion: " .. F.ProfitText(s.pr))
         sg.bottom:SetText("click: remove")
         sg.bg:SetColorTexture(0.09, 0.2, 0.12, 1)
         sg:ClearAllPoints(); sg:SetPoint("TOPLEFT", 16, -y)
@@ -3577,6 +3661,17 @@ function F.PaintBlack()
     else black.more:Hide() end
     black.hint:ClearAllPoints(); black.hint:SetPoint("TOPLEFT", 16, -(y + 4))
     return y + 24
+end
+function F.PaintRoi()                                      -- decision 962: label, slider place, button count
+    if not (black and black.roi) then return end
+    local pct, n = F.BlackRoi(), #F.BlackAbove()
+    black.roiText:SetText(string.format("ROI over %d %%", pct))
+    roiQuiet = true
+    if black.roi.SetValue then pcall(black.roi.SetValue, black.roi, pct) end
+    roiQuiet = false
+    black.roiBtn:SetText(n > 0 and string.format("Remove %d", n) or "None over it")
+    black.roiBtn.text:SetTextColor(n > 0 and 0.93 or 0.5, n > 0 and 0.93 or 0.5, n > 0 and 0.95 or 0.5)
+    if black.roiBtn.SetEnabled then black.roiBtn:SetEnabled(n > 0) end
 end
 function F.RenderBlack(panel, top)
     if not black then blackBuild(panel) end
