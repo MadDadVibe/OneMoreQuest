@@ -56,6 +56,8 @@ local FIX = {
 [1107]={[10]={1104,1105},[11]=false},  -- Encrusted Tail Fins
 [1275]={[11]=false},  -- Researching the Corruption
 [1302]={[11]=false},  -- James Hyal
+[1361]={[7]={{1424,63.2,20.7,1},{1454,32.3,35.8,1},{1454,75.2,34.2,1}}},  -- Regthar Deathgate
+[1365]={[9]={{1443,73.3,41.6,1},{1443,72.9,46.7,1},{1443,74.7,48.8,1}}},  -- Khan Dez'hepah
 [1367]={[9]={{1443,38.4,92,80},{1443,37.1,83.4,65},{1443,38.3,97,3},{1443,34.8,88.8,2},{1443,37.8,78.4,2},{1443,41,87.5,1}}},  -- Magram Alliance
 [1368]={[9]={{1443,68.8,75.5,66},{1443,74.3,71,40},{1443,67.9,82,16},{1443,68.3,69.5,14},{1443,73.7,77.8,6},{1443,73,66.1,3}}},  -- Gelkis Alliance
 [1373]={[10]={1370},[11]=false},  -- Ongeku
@@ -72,17 +74,27 @@ local FIX = {
 [1515]={[12]={1472}},  -- Dogran's Captivity
 [1524]={[12]={97243}},  -- Call of Fire
 [1838]={[9]={{1413,45.7,83.2,5}}},  -- Brutal Armor
+[5386]={[9]={{1443,20.8,78,1}}},  -- Catch of the Day
+[5561]={[9]={{1443,51.5,59.2,5},{1443,53.5,61,5},{1443,52,56.1,1}}},  -- Kodo Roundup
+[5821]={[7]={{1443,66.5,37.5,1}}},  -- Bodyguard for Hire
+[5943]={[7]={{1443,45.2,75.3,1}}},  -- Gizelton Caravan
 [6123]={[9]={{1439,41.4,70.2,5},{1439,45.3,45.8,5}}},  -- Gathering the Cure
+[6142]={[9]={{1443,32.9,32,30},{1443,33.9,33.2,20},{1443,28.2,34.2,10},{1443,34.8,23.6,10}}},  -- Clam Bait
 [6382]={[11]={882}},  -- The Ashenvale Hunt
 [6383]={[11]=false},  -- The Ashenvale Hunt
 [6563]={[11]=false},  -- The Essence of Aku'Mai
+[7067]={[7]={{1443,45.5,86,1}},[8]={{1443,45.5,86,1}}},  -- The Pariah's Instructions
+[79950]={[7]=false},  -- Demons and You
 [91920]={[9]={{1421,60.6,16,33}},[11]=false},  -- Wild Eyes
 [91921]={[11]=false},  -- Return to Quinn (Again)
 [92458]={[11]=false},  -- Heart of Disruption
 [92743]={[11]=false},  -- A Conqueror's Crown
+[92755]={[7]={{1443,35.5,92.2,1}},[8]={{1443,35.5,92.2,1}}},  -- Mysterious Mysticism
 [92841]={[11]=false},  -- Valley of Bones
 [92846]={[9]={{1443,64.9,84.8,2}},[11]=false},  -- Outcast Necromancers
 [93034]={[11]=false},  -- Valley of Bones
+[93044]={[4]=false},  -- A Cleansing Cry
+[93225]={[9]={{1443,71.8,48,42},{1443,70.5,45,20}}},  -- Carved Centaur Totems
 [93465]={[11]=false},  -- Notes on Draenethyst
 [95508]={[11]=false},  -- Unwelcome Guests
 [95621]={[11]=false},  -- Trouble in the Valley
@@ -122,7 +134,7 @@ for id, f in pairs(FIX) do
     if d then for k, v in pairs(f) do d[k] = v or nil end end
 end
 -- quests that do not exist in Forever
-for _, id in ipairs({2358}) do Q[id] = nil end
+for _, id in ipairs({1374,2358}) do Q[id] = nil end
 -- the places of single objectives (Data/ObjectiveParts.lua) in the quest's own zone
 local PARTS = {
 [418]={[1]={{1432,63.7,37.8,19},{1432,29.8,19.4,14},{1432,34.3,32.3,13}},[2]={{1432,41,62.3,22},{1432,30.8,27.6,16},{1432,28.5,36.2,12}},[3]={{1432,31.3,52,26},{1432,30.8,40.8,8},{1432,31.4,32.2,8}}},
