@@ -1,10 +1,13 @@
 -- One More Quest: where a quest's follow-ups start, shown on the world map while hovering it in the quest log
--- (decision 968). The quest log of Forever sits beside the world map. Hovering a quest there puts a yellow "!" on
+-- (decision 968, objectives 969). The quest log of Forever sits beside the world map. Hovering a quest there puts a yellow "!" on
 -- the map at the giver of every follow-up that turning the quest in unlocks for me (the same quests as the
 -- tooltip line "Unlocks N quests", decision 965). The marks pulse for FM.PULSE seconds, then stay still. They go
 -- when another quest is hovered, the map shows another zone or closes, or FM.LINGER seconds after the mouse left
 -- the quest without being on a mark (so the mouse can go over to a mark: its hover names the quest(s)).
 -- Follow-ups that start in another zone get no mark; the tooltip line names those zones: "(1 in Ashenvale)".
+-- Decision 969: where the follow-ups' objectives are (A.ObjSpots: mobs, items, places) gets small orange dots, at
+-- most FM.OBJ_MAX per quest (most weight first, spots within FM.OBJ_GROUP map % merged); no turn-in mark (MadDadVibe
+-- chose "only objectives"). Objectives only in another zone: "objectives in <zone>" in the tooltip line.
 -- Follow-ups that start from an item have no giver: neither mark nor zone note.
 -- No taint: own plain frames on an own layer over the map canvas, like UI/QuestGiverMap.lua.
 local ADDON, OMQ = ...
@@ -18,6 +21,11 @@ FM.PULSE = 1.5        -- seconds the marks pulse after the hover starts
 FM.BEAT = 0.5         -- seconds of one pulse
 FM.GROW = 0.45        -- how much bigger a mark gets at the top of a pulse
 FM.LINGER = 4         -- seconds the marks stay after the mouse left the quest (not on a mark)
+FM.OBJ_SIZE = 13      -- an objective dot (decision 969)
+FM.OBJ_MAX = 5        -- objective dots per follow-up at most
+FM.OBJ_GROUP = 4      -- map %: objective spots this close become one dot
+FM.OBJ_COLOR = { 1, 0.55, 0.1 }
+FM.DOT = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 
 local isSecret = function(v) return issecretvalue and issecretvalue(v) end
 local function num(v) return type(v) == "number" and not isSecret(v) end
@@ -43,13 +51,14 @@ local cur = nil           -- { qid, button, map, marks, t0, left = time the mous
 -- marks = { { x, y, key, quests = { id } } }, others = { { zone = name, n } } (most first)
 function FM.Places(qid, map)
     local marks, others, byKey, byZone = {}, {}, {}, {}
+    local objs, objZones, objZone = {}, {}, {}
     local A = AR()
-    if not (A and A.FollowUps and num(qid)) then return marks, others end
+    if not (A and A.FollowUps and num(qid)) then return marks, others, objZones end
     local ok, list = pcall(function()
         local R = OMQ.QuestRun
         return A.FollowUps(qid, nil, R and R.MyLog and R.MyLog() or nil)
     end)
-    if not ok then return marks, others end
+    if not ok then return marks, others, objZones end
     local group = (QG() and QG().GROUP) or 0.6
     local myZone = map and A.ZoneOf(map)
     for _, f in ipairs(list or {}) do
@@ -78,21 +87,52 @@ function FM.Places(qid, map)
             if not o then o = { zone = name, n = 0 }; byZone[name] = o; others[#others + 1] = o end
             o.n = o.n + 1
         end
+        -- the objectives (decision 969)
+        local spots = A.ObjSpots and A.ObjSpots(f, d) or nil
+        local cl, ozone = {}, nil
+        for _, s in ipairs(spots or {}) do
+            if map and s[1] == map and num(s[2]) and num(s[3]) then
+                local w = num(s[4]) and s[4] or 1
+                local hit
+                for _, c in ipairs(cl) do
+                    if math.abs(c.sx / c.w - s[2]) <= FM.OBJ_GROUP and math.abs(c.sy / c.w - s[3]) <= FM.OBJ_GROUP then hit = c; break end
+                end
+                if hit then hit.sx, hit.sy, hit.w = hit.sx + s[2] * w, hit.sy + s[3] * w, hit.w + w
+                else cl[#cl + 1] = { sx = s[2] * w, sy = s[3] * w, w = w } end
+            elseif s[1] and not ozone then
+                ozone = s[1]
+            end
+        end
+        table.sort(cl, function(a, b) return a.w > b.w end)
+        for i = 1, math.min(#cl, FM.OBJ_MAX) do
+            local c = cl[i]
+            objs[#objs + 1] = { key = "o" .. f .. ":" .. i, x = c.sx / c.w / 100, y = c.sy / c.w / 100, quests = { f }, obj = true }
+        end
+        if #cl == 0 and ozone and A.ZoneOf(ozone) ~= myZone then
+            local name = A.ZoneName(A.ZoneOf(ozone))
+            if not byZone[name] and not objZone[name] then objZone[name] = true; objZones[#objZones + 1] = name end
+        end
     end
-    table.sort(marks, function(a, b) return a.key < b.key end)
+    table.sort(objZones)
+    for _, m in ipairs(objs) do marks[#marks + 1] = m end
+    table.sort(marks, function(a, b)
+        if (a.obj or false) ~= (b.obj or false) then return not a.obj end
+        return a.key < b.key
+    end)
     table.sort(others, function(a, b)
         if a.n ~= b.n then return a.n > b.n end
         return a.zone < b.zone
     end)
-    return marks, others
+    return marks, others, objZones
 end
 
 -- " (1 in Ashenvale, 2 in The Barrens)" for the tooltip line, or ""
 function FM.ZoneNote(qid)
-    local _, others = FM.Places(qid, shownMap())
-    if #others == 0 then return "" end
+    local _, others, objZones = FM.Places(qid, shownMap())
+    if #others == 0 and #(objZones or {}) == 0 then return "" end
     local parts = {}
     for _, o in ipairs(others) do parts[#parts + 1] = o.n .. " in " .. o.zone end
+    if objZones and #objZones > 0 then parts[#parts + 1] = "objectives in " .. table.concat(objZones, ", ") end
     return " (" .. table.concat(parts, ", ") .. ")"
 end
 
@@ -103,7 +143,8 @@ local function pinTip(self)
     if not (GameTooltip and self.m) then return end
     if cur then cur.onPin = true end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText("Follow-up quest" .. (#self.m.quests > 1 and "s" or ""), 1, 0.82, 0)
+    if self.m.obj then GameTooltip:SetText("Follow-up quest objective", 1, 0.55, 0.1)
+    else GameTooltip:SetText("Follow-up quest" .. (#self.m.quests > 1 and "s" or ""), 1, 0.82, 0) end
     for _, q in ipairs(self.m.quests) do
         local d = data(q)
         local title = (QG() and QG().Title and QG().Title(q)) or (d and d[1]) or ("Quest " .. q)
@@ -129,16 +170,33 @@ local function newPin()
     return b
 end
 
+-- a giver "!" or an orange objective dot (decision 969)
+function FM.Look(pin, obj)
+    if pin.isObj == (obj and true or false) then return end
+    pin.isObj = obj and true or false
+    local size = obj and FM.OBJ_SIZE or FM.SIZE
+    pin:SetSize(size, size)
+    pin.icon:SetSize(size, size)
+    if obj then
+        pin.icon:SetTexture(FM.DOT)
+        if pin.icon.SetVertexColor then pin.icon:SetVertexColor(FM.OBJ_COLOR[1], FM.OBJ_COLOR[2], FM.OBJ_COLOR[3], 0.9) end
+    else
+        if QG() and QG().SetIcon then QG().SetIcon(pin.icon) end
+        if pin.icon.SetVertexColor then pin.icon:SetVertexColor(1, 1, 1, 1) end
+    end
+end
+
 function FM.Hide()
     cur = nil
     for _, p in ipairs(pins) do p:Hide(); p.m = nil end
 end
 
 -- the size of a mark t seconds after the hover started
-function FM.Size(t)
-    if not num(t) or t < 0 or t >= FM.PULSE then return FM.SIZE end
+function FM.Size(t, base)
+    base = base or FM.SIZE
+    if not num(t) or t < 0 or t >= FM.PULSE then return base end
     local phase = (t % FM.BEAT) / FM.BEAT
-    return FM.SIZE * (1 + FM.GROW * math.sin(phase * math.pi))
+    return base * (1 + FM.GROW * math.sin(phase * math.pi))
 end
 
 function FM.Place()
@@ -156,7 +214,8 @@ function FM.Place()
             local pin = pins[shown] or newPin()
             pins[shown] = pin
             pin.m = m
-            pin:SetFrameLevel((layer:GetFrameLevel() or 1) + 1)
+            FM.Look(pin, m.obj)
+            pin:SetFrameLevel((layer:GetFrameLevel() or 1) + (m.obj and 1 or 2))
             pin:SetScale(scale)
             pin:ClearAllPoints()
             pin:SetPoint("CENTER", canvas, "TOPLEFT", w * m.x / scale, -h * m.y / scale)
@@ -177,9 +236,11 @@ local function onUpdate()
         cur.left = t
     end
     if cur.left and not cur.onPin and t - cur.left >= FM.LINGER then FM.Hide(); return end
-    local size = FM.Size(t - cur.t0)
     for _, p in ipairs(pins) do
-        if p.m then p.icon:SetSize(size, size) end
+        if p.m then
+            local size = FM.Size(t - cur.t0, p.m.obj and FM.OBJ_SIZE or FM.SIZE)
+            p.icon:SetSize(size, size)
+        end
     end
     local canvas = wm.GetCanvas and wm:GetCanvas()
     local cs = wm.GetCanvasScale and wm:GetCanvasScale()
