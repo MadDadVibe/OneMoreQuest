@@ -954,6 +954,7 @@ local function counted(e)
     e.roundCounted = true
     AH.round.n, AH.round.income = AH.round.n + 1, AH.round.income + (e.income or 0)
     AH.round.value = (AH.round.value or 0) + (e.value or 0)
+    AH.round.dep = (AH.round.dep or 0) + (e.postDep or 0)          -- decision 959: the deposit it cost
 end
 
 local function uncount(e)
@@ -961,6 +962,35 @@ local function uncount(e)
     e.roundCounted = nil
     AH.round.n, AH.round.income = math.max(0, AH.round.n - 1), math.max(0, AH.round.income - (e.income or 0))
     AH.round.value = math.max(0, (AH.round.value or 0) - (e.value or 0))
+    AH.round.dep = math.max(0, (AH.round.dep or 0) - (e.postDep or 0))
+end
+
+-- decision 959 (MadDadVibe): the deposit of one auction, for the duration it is posted with
+-- (a flip: the 2/8/24 h switch, anything else AH.DURATION). nil when the game does not tell.
+function AH.PostDuration(e)
+    if e and e.flip and OMQ.Flip and OMQ.Flip.PostDuration then return OMQ.Flip.PostDuration() end
+    return AH.DURATION
+end
+function AH.Deposit(e, dur)
+    local A = CA()
+    if not (A and e) then return nil end
+    dur = dur or AH.PostDuration(e)
+    local ok, d
+    if e.commodity then
+        if not A.CalculateCommodityDeposit then return nil end
+        ok, d = pcall(A.CalculateCommodityDeposit, e.itemID, dur, e.qty or 1)
+    else
+        if not (A.CalculateItemDeposit and e.loc) then return nil end
+        ok, d = pcall(A.CalculateItemDeposit, e.loc, dur, 1)
+    end
+    if ok and type(d) == "number" and not isSecret(d) then return d end
+    return nil
+end
+-- the posting cost of the whole fast round: still to post (at today's durations) plus what the posted ones cost
+function AH.RoundDeposit(fast)
+    local sum = AH.round.dep or 0
+    for _, e in ipairs(fast or {}) do sum = sum + (AH.Deposit(e) or 0) end
+    return sum
 end
 
 -- fast clicks (decision 281): the game wants one click per post and takes one post at a time. A click
@@ -1047,6 +1077,7 @@ function AH.Post(e, fromSelect)
         local okD, d = pcall(A.CalculateItemDeposit, e.loc, dur, 1)
         if okD and type(d) == "number" then e.deposit = d end
     end
+    e.postDep = AH.Deposit(e, dur)                               -- decision 959: for the round's posting cost
     if e.commodity then
         args = { e.loc, dur, e.qty, price }
         needs = AH.Own(A.PostCommodity, unpack(args))
@@ -1310,6 +1341,11 @@ local function build()
     fastUI.lead = fs(fastUI, "GameFontHighlight", 0.79, 0.8, 0.84); fastUI.lead:SetPoint("TOPLEFT", 16, -4)
     fastUI.profit = fs(fastUI, "GameFontNormalHuge", 0.95, 0.82, 0.48); fastUI.profit:SetPoint("TOPLEFT", 16, -22)
     fastUI.clicks = fs(fastUI, "GameFontHighlight"); fastUI.clicks:SetPoint("TOPLEFT", 16, -56)
+    -- decision 959 (MadDadVibe): next to the total value, what posting all of them costs (follows the 2/8/24 h switch)
+    fastUI.costLead = fs(fastUI, "GameFontHighlight", 0.79, 0.8, 0.84); fastUI.costLead:SetPoint("TOPRIGHT", -16, -4)
+    fastUI.costLead:SetJustifyH("RIGHT")
+    fastUI.cost = fs(fastUI, "GameFontNormalLarge", 1, 0.45, 0.4); fastUI.cost:SetPoint("TOPRIGHT", -16, -24)
+    fastUI.cost:SetJustifyH("RIGHT")
     fastUI.barBg = fastUI:CreateTexture(nil, "ARTWORK"); fastUI.barBg:SetPoint("TOPLEFT", 16, -78)
     fastUI.barBg:SetSize(348, 5); fastUI.barBg:SetColorTexture(0.23, 0.2, 0.14, 1)
     fastUI.bar = fastUI:CreateTexture(nil, "OVERLAY"); fastUI.bar:SetPoint("TOPLEFT", fastUI.barBg, "TOPLEFT")
@@ -1587,12 +1623,14 @@ function AH.Refresh()
         local f = fastUI
         local next_ = pendingConfirm and pendingConfirm.entry or L.fast[1]
         local working = next_ ~= nil
-        for _, w in ipairs({ f.lead, f.profit, f.clicks, f.barBg, f.bar, f.post, f.hint }) do w:SetShown(working) end
+        for _, w in ipairs({ f.lead, f.profit, f.clicks, f.barBg, f.bar, f.post, f.hint, f.costLead, f.cost }) do w:SetShown(working) end
         f.total:SetText("")                                  -- the total is on top now (decision 268)
         f.done:SetShown(not working)
         if working then
             f.lead:SetText(string.format("Total value for all %d auction%s", L.roundCount, L.roundCount == 1 and "" or "s"))
             f.profit:SetText(money(L.roundValue))
+            f.costLead:SetText("Total cost of posting")                -- decision 959
+            f.cost:SetText(money(AH.RoundDeposit(L.fast)))
             f.clicks:SetText(string.format("|cfff2d27a%d click%s|r and you are done", #L.fast, #L.fast == 1 and "" or "s"))
             f.posted = f.posted or 0
             local all = #L.fast + (f.posted or 0)
