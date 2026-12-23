@@ -207,6 +207,7 @@ function V.Reason(it, extra, ctx)
     if db().keep[id] then return nil end
     local link = it.hyperlink or extra.link                     -- decision 963: exactly this item + suffix
     if OMQ.Flip and OMQ.Flip.Owns(id, link) then return nil end       -- a bought flip goes to the auction house (decision 721)
+    if OMQ.FairFlip and OMQ.FairFlip.Holds(id) then return nil end    -- bought for the Darkmoon Faire (decision 966)
     if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(id, link) then        -- decision 745: a done flip, the vendor when that brings more
         if OMQ.Flip.ExitWay(id, link) == "vendor" then return "flip", "flip not sold in time - worth more at the vendor" end
         return nil

@@ -198,7 +198,10 @@ function AH.Scan()
                         -- a material a dad needs is sold like anything else (decision 301)
                         local deNotYet = deMode and DS.UpgradeNotYet and DS.UpgradeNotYet(link, equipLoc)
                         local flip = OMQ.Flip and OMQ.Flip.Owns(it.itemID, link)   -- a bought flip is for sale (decision 721; 963: this suffix)
+                        local FF = OMQ.FairFlip
                         if flip then e.flip = true
+                        elseif FF and FF.Holds(it.itemID) then             -- decision 966: bought for the Darkmoon Faire
+                            if FF.Selling() then e.fair = true else e.out = "fair" end
                         elseif OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(it.itemID, link) then
                             e.out = "flipdone"                           -- decision 745: done, vendor or disenchant
                         elseif upgradeForMe(link, equipLoc) and not deNotYet then e.out = "upgrade"
@@ -303,7 +306,10 @@ function AH.Evaluate()
             -- limit) - the margin over the vendor price does not hold it back; only when the vendor pays more it stays
             if e.flip then worth, e.lowGain = net > vend, nil end
             if not e.keep then db().worth[e.itemID] = worth end   -- kept until the next scan (decision 292)
-            if e.flipWait then e.state = "flipwait"           -- came back: waits for +20 % on its price (decision 728)
+            if e.fair then                                    -- decision 966: in the Faire week at its target, never the vendor rule
+                e.fairTarget = OMQ.FairFlip.Target(e.itemID)
+                e.state = e.price >= e.fairTarget and "ok" or "fairwait"
+            elseif e.flipWait then e.state = "flipwait"           -- came back: waits for +20 % on its price (decision 728)
             elseif worth then
                 e.state = "ok"
                 if not e.keep then db().low[e.itemID] = nil; db().lowDay[e.itemID] = nil end
@@ -372,7 +378,7 @@ function AH.Lists()
                 select[#select + 1] = e
                 if not e.skipped and not e.useful then fast[#fast + 1] = e; total = total + e.gain; income = income + (e.income or 0); value = value + (e.value or 0) end
             elseif e.keep then                                -- the second way of a consumable: counted once
-            elseif e.state == "flipwait" then select[#select + 1] = e   -- fix 738: in the select list with its reason, never fast
+            elseif e.state == "flipwait" or e.state == "fairwait" then select[#select + 1] = e   -- fix 738 / decision 966: in the select list with its reason, never fast
             elseif e.state == "price" then pending = pending + 1
             else out[#out + 1] = e end
         end
@@ -382,7 +388,7 @@ function AH.Lists()
     local function g(e) return (e.keep and e.twin) and e.twin.gain or e.gain end
     table.sort(select, function(a, b)
         if a.skipped ~= b.skipped then return not a.skipped end
-        local fa, fb = a.state == "flipwait", b.state == "flipwait"
+        local fa, fb = a.state == "flipwait" or a.state == "fairwait", b.state == "flipwait" or b.state == "fairwait"
         if fa ~= fb then return fb end                         -- fix 738: held flips at the end
         if g(a) ~= g(b) then return g(a) > g(b) end
         if a.itemID ~= b.itemID then return a.itemID < b.itemID end
@@ -486,6 +492,7 @@ function AH.VendorIt(itemID, link)
     if OMQ.BuyKind and OMQ.BuyKind(itemID) then return false end
     if AH.Crafted(itemID) then return false end
     if OMQ.Flip and OMQ.Flip.Owns(itemID, link) then return false end    -- a bought flip (decision 721; 963: this suffix)
+    if OMQ.FairFlip and OMQ.FairFlip.Holds(itemID) then return false end   -- bought for the Darkmoon Faire (decision 966)
     if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(itemID, link) then return OMQ.Flip.ExitWay(itemID, link) == "vendor" end   -- decision 745
     if OMQ.Vendor and OMQ.Vendor.BoughtBack and OMQ.Vendor.BoughtBack(itemID) then return false end   -- fix 559
     if OMQ.Vendor and OMQ.Vendor.Kept and OMQ.Vendor.Kept(itemID) then return false end   -- fix 934: "never offer again"
@@ -916,6 +923,7 @@ function AH._pump()
     local q = AH.view == "buy" and OMQ.AuctionBuy and OMQ.AuctionBuy.NextQuery()      -- only once the buy tab is looked at (decision 290)
     if not q and AH.view == "shop" and OMQ.Shopping then q = OMQ.Shopping.NextQuery() end   -- the Shopping tab (decision 551)
     if not q and AH.view == "upg" and OMQ.AuctionBuy then q = OMQ.AuctionBuy.NextUpgQuery() end   -- the Upgrades tab (decision 637)
+    if not q and AH.view == "ffair" and OMQ.FairFlip then q = OMQ.FairFlip.NextQuery() end   -- the Faire tab (decision 966)
     if q then
         asking, askedAt = q, now()
         if q.browse then
@@ -968,7 +976,7 @@ end
 -- decision 959 (MadDadVibe): the deposit of one auction, for the duration it is posted with
 -- (a flip: the 2/8/24 h switch, anything else AH.DURATION). nil when the game does not tell.
 function AH.PostDuration(e)
-    if e and e.flip and OMQ.Flip and OMQ.Flip.PostDuration then return OMQ.Flip.PostDuration() end
+    if e and (e.flip or e.fair) and OMQ.Flip and OMQ.Flip.PostDuration then return OMQ.Flip.PostDuration() end   -- 966: Faire items too
     return AH.DURATION
 end
 function AH.Deposit(e, dur)
@@ -1038,6 +1046,7 @@ AH._PostCheck = postCheck
 local function startPosting(e)
     e.posted = true
     if e.flip and OMQ.Flip and OMQ.Flip.Posted then OMQ.Flip.Posted(e.itemID, e.deposit, e.price, e.link) end   -- decision 728, 732: with its deposit (780: its price)
+    if e.fair and OMQ.FairFlip then OMQ.FairFlip.Posted(e.itemID, e.qty, e.price) end   -- decision 966: the price for the sale mail
     counted(e)
     posting = { entry = e, key = e.key, itemID = e.itemID, before = itemCount(e.itemID), at = now() }
     if C_Timer and C_Timer.After then
@@ -1053,7 +1062,7 @@ end
 
 function AH.Post(e, fromSelect)
     local A = CA()
-    if not (A and e and (e.state == "ok" or (fromSelect and e.state == "flipwait")) and AH.open) then return false end   -- fix 738: by hand anyway
+    if not (A and e and (e.state == "ok" or (fromSelect and (e.state == "flipwait" or e.state == "fairwait"))) and AH.open) then return false end   -- fix 738: by hand anyway
     AH.Quiet()
     postCheck()
     if AH.Busy() then AH.Refresh(); return false end         -- still on its way: this click is ignored (decision 281)
@@ -1071,7 +1080,7 @@ function AH.Post(e, fromSelect)
     if A.SupportsCopperValues and not A.SupportsCopperValues() then price = math.max(100, math.floor(price / 100) * 100) end
     local args, needs
     local dur = AH.DURATION
-    if e.flip and OMQ.Flip and OMQ.Flip.PostDuration then dur = OMQ.Flip.PostDuration() end   -- decision 726
+    if (e.flip or e.fair) and OMQ.Flip and OMQ.Flip.PostDuration then dur = OMQ.Flip.PostDuration() end   -- decision 726 (966: Faire items)
     e.deposit = nil
     if e.flip and not e.commodity and A.CalculateItemDeposit then   -- decision 732: what an unsold flip costs
         local okD, d = pcall(A.CalculateItemDeposit, e.loc, dur, 1)
@@ -1295,6 +1304,9 @@ local function build()
     panel.fstatsBtn = tab("Stats", "fstats", 10 + 3 * AH.TAB_W)     -- fix 754
     panel.fbuyBtn.mode, panel.fblackBtn.mode, panel.fstatsBtn.mode = "fbuy", "fblack", "fstats"
     panel.fbuyBtn:Hide(); panel.fblackBtn:Hide(); panel.fstatsBtn:Hide()
+    panel.ffairBtn = tab(OMQ.FairFlip and OMQ.FairFlip.Label() or "Faire", "ffair", 10 + 4 * AH.TAB_W)   -- decision 966
+    panel.ffairBtn.mode = "ffair"
+    panel.ffairBtn:Hide()
     panel.BOX = BOX
     local function segment(label, mode, x, onClick)
         local b = CreateFrame("Button", nil, panel)
@@ -1433,7 +1445,7 @@ local function outText(L)
     for i = 1, math.min(3, #L.out) do
         local e = L.out[i]
         local low = e.lowGain and "under 3s more" or string.format("under +%d%%", math.floor(((e.margin or AH.MARGIN) - 1) * 100 + 0.5))
-        local why = ({ low = low, noprice = "no price yet", upgrade = "upgrade for you", disenchant = "worth more disenchanted", needed = "a dad needs it", flipwait = "flip waits for +20%", flipdone = "flip done: vendor or disenchant" })[e.state] or e.state
+        local why = ({ low = low, noprice = "no price yet", upgrade = "upgrade for you", disenchant = "worth more disenchanted", needed = "a dad needs it", flipwait = "flip waits for +20%", fair = AH.FairWaitText(), fairwait = "Faire: under its target", flipdone = "flip done: vendor or disenchant" })[e.state] or e.state
         if e.flip and (e.state == "low" or e.state == "noprice") then   -- decision 780: a flip's own reason with its numbers
             local _, t = AH.FlipVerdictText(e)
             if t then why = (t:gsub("^not posted: ", "flip: ")) end
@@ -1463,15 +1475,15 @@ AH.MODE_HINT = { fast = "one button, item after item", select = "pick item by it
 function AH.LayoutTabs(repOn)
     if not panel then return end
     local flip = AH.helper == "flip"
-    local tabs = flip and { panel.sellBtn, panel.fbuyBtn, panel.fblackBtn, panel.fstatsBtn } or { panel.sellBtn, panel.buyBtn, panel.upgBtn, panel.shopBtn }
+    local tabs = flip and { panel.sellBtn, panel.fbuyBtn, panel.fblackBtn, panel.fstatsBtn, panel.ffairBtn } or { panel.sellBtn, panel.buyBtn, panel.upgBtn, panel.shopBtn }
     if repOn and not flip then tabs[5] = panel.repBtn end
     local function shown(t, on) if on then t:Show() else t:Hide() end end
     for _, t in ipairs({ panel.buyBtn, panel.upgBtn, panel.shopBtn }) do shown(t, not flip) end
-    shown(panel.fbuyBtn, flip); shown(panel.fblackBtn, flip); shown(panel.fstatsBtn, flip)
+    shown(panel.fbuyBtn, flip); shown(panel.fblackBtn, flip); shown(panel.fstatsBtn, flip); shown(panel.ffairBtn, flip)
     local w = math.floor(AH.TAB_W * 4 / #tabs)
     for i, t in ipairs(tabs) do
         t:SetWidth(w); t:ClearAllPoints(); t:SetPoint("TOPLEFT", 10 + (i - 1) * w, -30)
-        t.text:SetFontObject(repOn and "GameFontNormalSmall" or "GameFontNormal")
+        t.text:SetFontObject((repOn or #tabs > 4) and "GameFontNormalSmall" or "GameFontNormal")
     end
     if repOn and not flip then panel.repBtn:Show() else panel.repBtn:Hide() end
 end
@@ -1479,7 +1491,7 @@ end
 -- fix 753 (MadDadVibe): the auction helper or the flip helper; the auction house opens with the one it was closed
 -- with (per character). The flip helper only when it is switched on for this character (options, Interface).
 AH.helper = "ah"
-AH.FLIP_VIEWS = { sell = true, fbuy = true, fblack = true, fstats = true }
+AH.FLIP_VIEWS = { sell = true, fbuy = true, fblack = true, fstats = true, ffair = true }
 local function flipOn() return OMQ.Flip and OMQ.Flip.Enabled and OMQ.Flip.Enabled() or false end
 function AH.SwitchHelper(which, keepView)
     which = (which == "flip" and flipOn()) and "flip" or "ah"
@@ -1509,10 +1521,11 @@ end
 
 function AH.SetView(v, auto)
     local rep = v == "rep" and OMQ.TradeRep and OMQ.TradeRep.Enabled()
-    if (v == "fbuy" or v == "fblack" or v == "fstats") and flipOn() then          -- fix 753: a tab of the flip helper
+    if (v == "fbuy" or v == "fblack" or v == "fstats" or v == "ffair") and flipOn() then          -- fix 753: a tab of the flip helper
         if AH.helper ~= "flip" then AH.helper = "flip"; if OMQ.Flip.SaveHelper then OMQ.Flip.SaveHelper("flip") end end
         AH.view = v
         if not auto then AH.manualView = true end
+        if v == "ffair" and OMQ.FairFlip then OMQ.FairFlip.Open() end   -- decision 966: fresh prices
         AH.Refresh()
         AH.Pump()
         return
@@ -1545,20 +1558,23 @@ function AH.Refresh()
     if AH.view == "rep" and not repOn then AH.view = "sell" end
     if AH.helper == "flip" and not flipOn() then AH.helper = "ah" end   -- fix 753
     if AH.helper == "flip" and not AH.FLIP_VIEWS[AH.view] then AH.view = "sell" end
-    if AH.helper ~= "flip" and (AH.view == "fbuy" or AH.view == "fblack" or AH.view == "fstats") then AH.view = "sell" end
+    if AH.helper ~= "flip" and (AH.view == "fbuy" or AH.view == "fblack" or AH.view == "fstats" or AH.view == "ffair") then AH.view = "sell" end
     paintFlipButton()
     AH.LayoutTabs(repOn)
     local buy, shop, upg, rep = AH.view == "buy", AH.view == "shop", AH.view == "upg", AH.view == "rep"
     local fbuy, fblack, fstats = AH.view == "fbuy", AH.view == "fblack", AH.view == "fstats"
+    local ffair = AH.view == "ffair"
+    local FF = OMQ.FairFlip
     local S, U = OMQ.Shopping, OMQ.AuctionUpgrades
     local FL = OMQ.Flip
-    paintTab(panel.sellBtn, not buy and not shop and not upg and not rep and not fbuy and not fblack and not fstats); paintTab(panel.buyBtn, buy)
+    paintTab(panel.sellBtn, not buy and not shop and not upg and not rep and not fbuy and not fblack and not fstats and not ffair); paintTab(panel.buyBtn, buy)
     paintTab(panel.upgBtn, upg); paintTab(panel.shopBtn, shop); paintTab(panel.repBtn, rep)
-    paintTab(panel.fbuyBtn, fbuy); paintTab(panel.fblackBtn, fblack); paintTab(panel.fstatsBtn, fstats)
+    paintTab(panel.fbuyBtn, fbuy); paintTab(panel.fblackBtn, fblack); paintTab(panel.fstatsBtn, fstats); paintTab(panel.ffairBtn, ffair)
     if not fbuy and FL and FL.Hide then FL.Hide() end
     if not fblack and FL and FL.HideBlack then FL.HideBlack() end
     if not fstats and FL and FL.HideStats then FL.HideStats() end
-    if fbuy or fblack or fstats then                             -- the flip helper's Buy and Blacklist tabs (fix 753)
+    if not ffair and FF then FF.Hide() end
+    if fbuy or fblack or fstats or ffair then                             -- the flip helper's Buy and Blacklist tabs (fix 753)
         for _, b in ipairs({ panel.fastBtn, panel.selBtn, panel.fillBtn, panel.oneBtn }) do b:Hide() end
         for _, b in ipairs(panel.durBtns) do b:Hide() end
         panel.modeHint:Hide()
@@ -1567,7 +1583,7 @@ function AH.Refresh()
         if T then T.Hide() end
         if OMQ.AuctionBuy then OMQ.AuctionBuy.Hide() end
         fastUI:Hide(); selUI:Hide(); panel.out:SetText("")
-        local h = (fbuy and FL.Render(panel, AH.HEAD)) or (fblack and FL.RenderBlack(panel, AH.HEAD)) or FL.RenderStats(panel, AH.HEAD)
+        local h = (ffair and FF.Render(panel, AH.HEAD)) or (fbuy and FL.Render(panel, AH.HEAD)) or (fblack and FL.RenderBlack(panel, AH.HEAD)) or FL.RenderStats(panel, AH.HEAD)
         panel:SetHeight(AH.HEAD + h + 16)
         return
     end
@@ -1696,12 +1712,14 @@ function AH.Refresh()
                 if e.keep then each = "|cff7fc8ffyour consumable|r - |cff9fdc8akeep " .. e.keep .. "|r" .. (each ~= "" and (" - " .. each) or "")
                 elseif e.useful then each = "|cff7fc8ffyour consumable|r - |cffff9a6asell all|r" .. (each ~= "" and (" - " .. each) or "") end
                 if e.state == "flipwait" then each = AH.FlipWhy(e) end   -- fix 738: why the flip rules hold it back
+                if e.state == "fairwait" then each = "|cff9d9d9dFaire: " .. money(e.price or 0) .. " is under the target " .. money(e.fairTarget or 0) .. " - click posts anyway|r" end   -- decision 966
                 if e.flip and e.skipped then each = "|cff9d9d9d" .. (select(2, AH.FlipVerdictText(e)) or "skipped") .. "|r" end   -- decision 780
                 if e.mark then each = "|cff9fdc8ano flip yet - left click: make it a flip|r" end   -- decision 781
                 r.prices:SetText(each)
                 if e.mark then r.right:SetText("To flip"); r.right:SetTextColor(0.62, 0.86, 0.54)
                 elseif pendingConfirm and pendingConfirm.entry == e then r.right:SetText("Click: confirm"); r.right:SetTextColor(0.95, 0.82, 0.48)
                 elseif e.state == "flipwait" then r.right:SetText("Flip waits"); r.right:SetTextColor(0.54, 0.56, 0.61)
+                elseif e.state == "fairwait" then r.right:SetText("Faire waits"); r.right:SetTextColor(0.54, 0.56, 0.61)
                 elseif e.skipped then r.right:SetText(db().skip[e.itemID] == "unsold" and "Unsold" or "Skipped"); r.right:SetTextColor(0.54, 0.56, 0.61)
                 else r.right:SetText(money((e.price or 0) * (e.commodity and (e.qty or 1) or 1))); r.right:SetTextColor(0.95, 0.82, 0.48) end
             end
@@ -1761,9 +1779,15 @@ function AH.MigrateUnsold()
         if n >= AH.UNSOLD_LIMIT and not d.skip[id] then d.skip[id] = "unsold" end
     end
 end
-function AH.Result(itemID, sold, got, name, at)
+-- decision 966: why a Faire item stays in the bags outside the Faire week
+function AH.FairWaitText()
+    local FF = OMQ.FairFlip
+    return FF and ("Faire: waits for " .. FF.DayText((FF.Window()))) or "Faire"
+end
+function AH.Result(itemID, sold, got, name, at, qty)
     if not itemID then return end
     local d = db()
+    if OMQ.FairFlip and OMQ.FairFlip.Result(itemID, sold, got, name, at, qty) then return end   -- decision 966: its own data
     -- a flip (decision 728): counted in its history; one that came back fewer than 5 times is posted again
     if OMQ.Flip and OMQ.Flip.Result and OMQ.Flip.Result(itemID, sold, got, name, at) then return end
     if sold then d.fails[itemID] = nil; return end
@@ -1790,10 +1814,14 @@ function AH.ScanMail()
                 if not seen then
                     d.mails[key] = t
                     local id = d.names[name]
+                    -- decision 966: a commodity's subject carries the pieces, "Evil Bat Eye (20)"
+                    local base, pieces = name:match("^(.-) %((%d+)%)$")
+                    if not id and base then id = d.names[base] end
+                    pieces = tonumber(pieces)
                     if not id and not sold and GetInboxItem then id = select(2, GetInboxItem(i, 1)) end
                     -- decision 762: when the mail came (it lives 30 days): the time of the sale / the return
                     local at = (type(daysLeft) == "number" and not isSecret(daysLeft)) and math.max(t - 30 * 86400, math.min(t, t + daysLeft * 86400 - 30 * 86400)) or t
-                    if type(id) == "number" then AH.Result(id, sold, (type(money_) == "number" and not isSecret(money_)) and money_ or 0, name, at) end
+                    if type(id) == "number" then AH.Result(id, sold, (type(money_) == "number" and not isSecret(money_)) and money_ or 0, name, at, pieces) end
                     -- what the helper's auctions brought in, per character (decision 262)
                     if sold and id and type(money_) == "number" and not isSecret(money_) and money_ > 0 then
                         local e = AH.Earned()

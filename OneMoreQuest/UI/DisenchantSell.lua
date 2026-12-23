@@ -210,6 +210,7 @@ function DS.Takes(it, extra, ctx, mode)
     if V and V.BoughtBack and V.BoughtBack(id) then return nil end
     local link = it.hyperlink or extra.link                      -- decision 963: exactly this item + suffix
     if OMQ.Flip and OMQ.Flip.Owns(id, link) then return nil end        -- a bought flip is sold again (decision 721)
+    if OMQ.FairFlip and OMQ.FairFlip.Holds(id) then return nil end    -- bought for the Darkmoon Faire (decision 966)
     if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(id, link) then         -- decision 745: a done flip worth more disenchanted
         if OMQ.Flip.ExitWay(id, link) ~= "disenchant" then return nil end
         local v = D.Value(id)
