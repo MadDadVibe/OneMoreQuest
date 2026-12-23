@@ -1798,6 +1798,20 @@ function A.UnlocksText(id)
     if n == 0 then return "Unlocks no quests", 0.6, 0.6, 0.6 end
     return ("Unlocks %d quest%s"):format(n, n == 1 and "" or "s"), 0.49, 0.78, 0.44
 end
+-- a quest of my log that is ready to turn in (its map pin is the "?")
+function A.PinFinished(questID)
+    if not number(questID) then return false end
+    local CQ = C_QuestLog
+    if CQ and CQ.ReadyForTurnIn then
+        local ok, r = pcall(CQ.ReadyForTurnIn, questID)
+        if ok and r ~= nil and not isSecret(r) then return r == true end
+    end
+    if CQ and CQ.IsComplete then
+        local ok, r = pcall(CQ.IsComplete, questID)
+        if ok and not isSecret(r) then return r == true end
+    end
+    return false
+end
 function A.QuestLogTip(button, questID)
     local tip = GameTooltip
     if not tip or (tip.GetOwner and tip:GetOwner() ~= button) then return false end
@@ -1818,6 +1832,10 @@ OMQ:On("READY", function()
     if EventRegistry and EventRegistry.RegisterCallback then
         EventRegistry:RegisterCallback("QuestMapLogTitleButton.OnEnter", function(_, button, questID)
             pcall(A.QuestLogTip, button, questID)
+        end, A)
+        -- decision 970: the same on the world map's "?" of a finished quest (Blizzard's quest pin, QuestDataProvider)
+        EventRegistry:RegisterCallback("MapCanvas.QuestPin.OnEnter", function(_, pin, questID)
+            if A.PinFinished(questID) then pcall(A.QuestLogTip, pin, questID) end
         end, A)
     end
 end)
