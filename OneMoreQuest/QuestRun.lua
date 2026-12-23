@@ -1401,7 +1401,17 @@ function R:Tick()
             local inLog = log[qid] and true or false
             local ever = everDone(qid)
             local grp = run.group                       -- Area Run in a group (491): every dad of the run
-            if q.goal == "pick" then
+            if q.goal == "obj" then
+                -- Area Run (958): the turn-in lies on another continent - the quest counts once its objectives are done
+                if complete(qid) or ever then
+                    q.done, q.objDone = true, true
+                    removeStops(qid)
+                    changed = true
+                    if OMQ.Sound then OMQ.Sound:Play("update") end
+                elseif q.new and not q.picked and inLog then
+                    q.picked = true; removeStops(qid, { p = true }); changed = true
+                end
+            elseif q.goal == "pick" then
                 if inLog or complete(qid) or ever then
                     q.done, q.picked = true, true
                     removeStops(qid)
@@ -1540,12 +1550,21 @@ function R:Target()
         view.what = "pick up the quest"
         local q = run.quests[s.qid]
         if q and q.follow then view.what = "pick up the follow-up of " .. R.Title(q.follow) end
+        if q and run.kind == "area" and (q.goal == "pick" or q.goal == "obj") then     -- 958: turn-in on another continent
+            local d = OMQ.QuestPlaces and OMQ.QuestPlaces[s.qid]
+            local m = d and d[8] and d[8][1] and d[8][1][1]
+            if m and OMQ.AreaRun and OMQ.AreaRun.ZoneName then view.what = view.what .. " - hand it in later in " .. OMQ.AreaRun.ZoneName(m) end
+        end
         if hunt then view.what, view.hunt = hunt, true end
     elseif view.kind == "t" then
         local nxt = R.FollowUpIn(run, s.qid)
         view.what = "turn in" .. (nxt and (", then pick up " .. R.Title(nxt)) or "")
         if not nxt and run.kind == "dungeon" then view.what = "turn in the pre-quest" end
-    else view.what = R.StopWhat(s) or "objectives"; view.oi = s.oi end
+    else
+        view.what = R.StopWhat(s) or "objectives"; view.oi = s.oi
+        local tip = run.kind == "area" and OMQ.AreaRun and OMQ.AreaRun.DropTip and OMQ.AreaRun.DropTip(s.qid)  -- 958
+        if tip then view.what = view.what .. " - " .. tip end
+    end
     local step = OMQ.DungeonRun and OMQ.DungeonRun.ItemStep and OMQ.DungeonRun.ItemStep(s.qid)
     if step then view.what, view.open, view.item = (s.kind == "o") and step.kill or step.use, nil, true end   -- 628
     if view.open and OMQ.AreaRun and OMQ.AreaRun.IsBuy(s.qid) then          -- bought or crafted items (622)
@@ -1654,11 +1673,11 @@ function R:List()
                 local h = OMQ.DungeonRun and OMQ.DungeonRun.Hint and OMQ.DungeonRun.Hint(s.qid, s.kind)
                 if h then what = what .. " - " .. h end                          -- decision 714
                 out[#out + 1] = { qid = s.qid, title = R.Title(s.qid), what = what, kind = s.kind,
-                                  dungeonQuest = q.goal == "pick", current = #out == 0 }
+                                  dungeonQuest = q.goal == "pick" and run.kind ~= "area", current = #out == 0 }
             end
         end
         for qid, q in pairs(run.quests) do
-            if not seen[qid] and q.done then out[#out + 1] = { qid = qid, done = true, title = R.Title(qid), dungeonQuest = q.goal == "pick" } end
+            if not seen[qid] and q.done then out[#out + 1] = { qid = qid, done = true, title = R.Title(qid), dungeonQuest = q.goal == "pick" and run.kind ~= "area" } end
         end
         return out
     end

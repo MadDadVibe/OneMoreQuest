@@ -241,6 +241,21 @@ function UI:Render()
         if (info.later or 0) > 0 then lines[#lines + 1] = string.format("Higher level: %d quest%s, they join when you level up", info.later, info.later == 1 and "" or "s") end
         if (info.grey or 0) > 0 then lines[#lines + 1] = string.format("Grey, left out: %d", info.grey) end
         if (info.far or 0) > 0 then lines[#lines + 1] = string.format("Objectives on another continent, left out: %d", info.far) end
+        local AR = OMQ.AreaRun
+        if AR and AR.ClanWaiting and plan.zone then          -- decision 958: clan quests that want a higher standing
+            local n, f, need = AR.ClanWaiting(plan.zone)
+            if n > 0 then
+                lines[#lines + 1] = string.format("Wait for %s with the %s: %d quest%s", (need or 0) >= 9000 and "Honored" or "more standing",
+                    f == 93 and "Magram" or "Gelkis", n, n == 1 and "" or "s")
+            end
+        end
+        if AR and AR.DropTip then                             -- 958: a drop that starts more quests
+            local tips = {}
+            for _, e in ipairs(plan.quests or {}) do
+                local t = AR.DropTip(e.id)
+                if t and not tips[t] then tips[t] = true; lines[#lines + 1] = R().Title(e.id) .. ": " .. t end
+            end
+        end
         local hints = plan.hints or {}
         local hn = math.min(#hints, HROWS)
         if #hints > HROWS then

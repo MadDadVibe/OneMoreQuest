@@ -334,6 +334,39 @@ function A.OtherClan(id)
     return A.Clan(f) ~= f
 end
 function A.ForgetClan() clanCache = nil end
+-- a clan quest that wants more standing than I have (decision 958: the Valley of Bones wants Honored = 9000); the run's
+-- own quests reach Friendly, so only a higher need waits
+function A.ClanShort(id)
+    local need = OMQ.ClanNeed and OMQ.ClanNeed[id]
+    local f = OMQ.ClanQuests and OMQ.ClanQuests[id]
+    if not (need and f) then return false end
+    return (standValue(f) or 0) < need
+end
+-- the way to Friendly (958): Carved Centaur Totems from the Kolkar, then Buying Friendship of my clan (+3000 standing)
+-- before the kills of "Magram Alliance"/"Gelkis Alliance"; these three go into the run at any level
+A.NO_CAP = { [93225] = true, [94872] = true, [94873] = true }
+A.CLAN_FIRST = { [1367] = 94872, [1368] = 94873 }       -- its kill stops wait for this turn-in
+-- a quest drop to look out for while a run quest is worked on (958): The Burning of Spirits kills the Burning Blade
+-- that drop the Flayed Demon Skin, which starts The Corrupter
+A.DROP_TIPS = { [1435] = { quest = 1480, item = "Flayed Demon Skin" } }
+function A.DropTip(qid)
+    local t = A.DROP_TIPS[qid]
+    if not t or ever(t.quest) then return nil end
+    local log = R() and R().MyLog and R().MyLog() or {}
+    if log[t.quest] then return nil end
+    return string.format("may drop: %s (starts %s)", t.item, R().Title(t.quest))
+end
+-- the clan quests of a zone that wait for a higher standing: { n, faction, need }
+function A.ClanWaiting(zone)
+    local n, fac, need = 0, nil, nil
+    for id, f in pairs(OMQ.ClanQuests or {}) do
+        local d = data(id)
+        if d and inZone(starts(id, d), zone) and not ever(id) and A.ClanShort(id) and not A.OtherClan(id) then
+            n, fac, need = n + 1, f, math.max(need or 0, OMQ.ClanNeed[id])
+        end
+    end
+    return n, fac, need
+end
 
 ----------------------------------------------------------------------
 -- Quests
@@ -349,7 +382,10 @@ function A.ForMe(id, who, log)
     return true
 end
 local function excluded(d, id)
-    if has(d[13], 1) or has(d[13], 2) then return true end
+    local clan = id and OMQ.ClanQuests and OMQ.ClanQuests[id]
+    if has(d[13], 1) then return true end
+    if has(d[13], 2) and not clan then return true end          -- a clan's standing is checked below (958)
+    if clan and A.ClanShort(id) then return true end
     if id and OMQ.QuestHidden and OMQ.QuestHidden(id) then return true end    -- removed, or its event is not on (decision 708)
     if id and A.Unfriendly(id) then return true end    -- giver or turn-in NPC will not talk to me (649)
     if id and A.OtherClan(id) then return true end     -- the rival clan's side (955)
@@ -446,6 +482,13 @@ function resolve(ctx, id, visiting, depth)
         else return fail(ctx, id) end
     end
     if e.turnin and e.turnin.map ~= ctx.zone then e.late = true end
+    -- decision 958: a turn-in on another continent is no stop of the run - the quest counts once it is picked up and
+    -- its objectives are done; the row says where to hand it in
+    if e.turnin and ctx.inst ~= nil and e.turnin.inst ~= nil and e.turnin.inst ~= ctx.inst then
+        e.farTurnin = e.turnin.map
+        e.turnin = nil
+        e.goal = (e.obj or e.parts) and "obj" or "pick"
+    end
     ctx.quests[id] = e
     ctx.order[#ctx.order + 1] = id
     return true
@@ -456,7 +499,7 @@ A._resolve = resolve
 local function addStops(ctx, e)
     local function stop(kind, place)
         if not place then return end
-        local s = { qid = e.id, kind = kind, place = place, goal = "turnin" }
+        local s = { qid = e.id, kind = kind, place = place, goal = e.goal or "turnin" }
         if kind == "p" and e.needs and #e.needs > 0 then s.needs = e.needs end
         if kind == "t" and (e.late or e.away or A.IsBuy(e.id)) then s.late = true end      -- bought items: at the end (622)
         if kind == "o" and e.away then s.late = true end                          -- objectives outside the zone (709)
@@ -477,7 +520,7 @@ local function addStops(ctx, e)
     end
     if e.parts then                                    -- one stop per open objective (663)
         for _, p in ipairs(e.parts) do
-            local s = { qid = e.id, kind = "o", place = p.place, goal = "turnin", oi = p.oi, late = e.away or nil }
+            local s = { qid = e.id, kind = "o", place = p.place, goal = e.goal or "turnin", oi = p.oi, late = e.away or nil }
             if p.alts and #p.alts > 1 then
                 s.alts = {}
                 for _, x in ipairs(p.alts) do s.alts[#s.alts + 1] = x end
@@ -485,6 +528,11 @@ local function addStops(ctx, e)
             ctx.stops[#ctx.stops + 1] = s
         end
     else stop("o", e.obj) end
+    -- decision 958: the kills for Friendly wait for Buying Friendship when that is in the run
+    local first = A.CLAN_FIRST[e.id]
+    if first and ctx.quests[first] then
+        for _, x in ipairs(ctx.stops) do if x.qid == e.id and x.kind == "o" then x.wait = { first } end end
+    end
     stop("t", e.turnin)
 end
 
@@ -1043,6 +1091,8 @@ function A.Hints(opens, ctx, pos)
                     local dx = data(x)
                     for _, g in ipairs(dx and dx[7] or {}) do
                         local p = placeOf(g)
+                        -- decision 958: only givers on the run's continent (My Little Friends in the Swamp of Sorrows)
+                        if p and ctx.inst ~= nil and p.inst ~= nil and p.inst ~= ctx.inst then p = nil end
                         if p then
                             local dd = pos and R().Dist(pos, p) or 0
                             if not bd or dd < bd then best, bd, bmap = { id = x, place = p }, dd, g[1] end
@@ -1117,7 +1167,7 @@ function A.Build(zone, pos, log, who, skip, allow, members, noOrder, quick)
         if not ever(id) and not excluded(d, id) and not has(d[13], 8) and A.ForMe(id, who, log) then
             local ql = d[3] or 0
             if ql > 0 and ql < grey then info.grey = info.grey + 1
-            elseif ql > A.MaxLevel(d, who.level) or (d[2] or 0) > who.level then info.later = info.later + 1
+            elseif (ql > A.MaxLevel(d, who.level) and not A.NO_CAP[id]) or (d[2] or 0) > who.level then info.later = info.later + 1
             else want(id) end
         end
     end
@@ -1287,7 +1337,8 @@ function A.Rows(plan)
         elseif e.pick then what = "pick it up"
         elseif e.obj then what = "in your log"
         else what = "in your log - turn it in" end
-        if e.late then what = what .. ", turn-in outside the zone" end
+        if e.farTurnin then what = what .. ", hand it in later in " .. A.ZoneName(e.farTurnin) .. " (other continent)"
+        elseif e.late then what = what .. ", turn-in outside the zone" end
         if e.away then what = what .. ", objectives outside the zone" end
         rows[#rows + 1] = { qid = e.id, what = what, elite = R().IsElite(e.id), new = e.pick ~= nil, first = first[e.id] or 1e9 }
     end
@@ -1363,13 +1414,13 @@ function A.Refresh()
     for _, s in ipairs(plan.stops) do
         local q = r.quests[s.qid]
         if s.kind == "o" and q and not q.done and not q.dropped and not q.objDone and not hasObj[s.qid] and not r.group then
-            stops[#stops + 1] = { qid = s.qid, kind = "o", place = s.place, goal = "turnin", oi = s.oi }
+            stops[#stops + 1] = { qid = s.qid, kind = "o", place = s.place, goal = s.goal or "turnin", oi = s.oi, wait = s.wait }
         end
     end
     for _, s in ipairs(plan.stops) do
         if add[s.qid] then
-            stops[#stops + 1] = { qid = s.qid, kind = s.kind, place = s.place, goal = "turnin", needs = s.needs, late = s.late,
-                                  clear = s.clear, glue = s.glue, oi = s.oi }
+            stops[#stops + 1] = { qid = s.qid, kind = s.kind, place = s.place, goal = s.goal or "turnin", needs = s.needs, late = s.late,
+                                  clear = s.clear, glue = s.glue, oi = s.oi, wait = s.wait }
         end
     end
     if #stops == 0 and not repaired then return 0 end
