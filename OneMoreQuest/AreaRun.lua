@@ -548,6 +548,47 @@ A.ESCORT_YD = 250
 -- until the items are there
 function A.IsBuy(id) return (OMQ.BuyQuests and OMQ.BuyQuests[id]) and true or false end
 function A.BuyOpen(id) return A.IsBuy(id) and not NQ().IsComplete(id) end
+-- the shopping list of a plan (decision 960): every item of the plan's quests that no mob or object gives
+-- (Data/BuyQuests.lua OMQ.BuyItems) with how many the quests want, the same item summed; quests whose objectives are
+-- done stay out. Returns { { itemID, n, plan, vendor } } (most expensive first) - plan = price per piece now.
+function A.ShopItems(plan)
+    local BI = OMQ.BuyItems or {}
+    local sum, order, seen = {}, {}, {}
+    for _, e in ipairs(plan and plan.quests or {}) do
+        local id = e.id
+        local lst = id and BI[id]
+        if lst and not seen[id] and not NQ().IsComplete(id) then
+            seen[id] = true
+            for i = 1, #lst - 1, 2 do
+                local item, n = lst[i], lst[i + 1] or 1
+                if not sum[item] then sum[item] = 0; order[#order + 1] = item end
+                sum[item] = sum[item] + n
+            end
+        end
+    end
+    local PC = OMQ.ProfCheck
+    local out = {}
+    for _, item in ipairs(order) do
+        local p, from
+        if PC and PC.Price then p, from = PC.Price(item) end
+        out[#out + 1] = { itemID = item, n = sum[item], plan = p, vendor = (from == "vendor") or nil }
+    end
+    table.sort(out, function(a, b)
+        local va, vb = (a.plan or 0) * a.n, (b.plan or 0) * b.n
+        if va ~= vb then return va > vb end
+        return a.itemID < b.itemID
+    end)
+    return out
+end
+function A.ShopKey(zone) return "arun:" .. tostring(zone) end
+-- puts the items on the list "Area Run: <zone>" (the same zone's list is replaced); returns the list or nil
+function A.MakeShopList(plan, zone)
+    local S = OMQ.Shopping
+    zone = zone or (plan and plan.zone)
+    local items = A.ShopItems(plan)
+    if not (S and S.Add) or #items == 0 then return nil end
+    return S.Add({ key = A.ShopKey(zone), title = "Area Run: " .. A.ZoneName(zone), source = "arun", items = items })
+end
 -- moves the turn-ins of open buy quests, with every stop that waits for them, to the end (if the order stays valid)
 function A.BuyLast(stops, free)
     local held, dep = {}, {}

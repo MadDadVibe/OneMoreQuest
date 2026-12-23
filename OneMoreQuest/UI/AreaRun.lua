@@ -3,6 +3,7 @@
 --   many quests they have for me ("All zones" shows the rest). A click on a zone plans it: the preview lists the
 --   quests in the order of the way with Skip, the way in minutes, what is left out (grey, higher level, quests
 --   that start outside the zone) and whether the quest log is too small; Start and Back.
+--   "Shopping list" (decision 960) puts the items the plan's quests want bought or crafted on the list "Area Run: <zone>".
 --   "Pick up first" (decision 510): up to 4 quests outside the zone that open quests of the zone (most first, the same
 --   quest at several givers once, at the nearest), with the place and how many they open; the mouse shows which.
 --   "Add" puts it into the plan, its pick up comes first.
@@ -22,7 +23,7 @@ local GREY = { 0.6, 0.63, 0.68 }
 local W, ROWS, ROW_H = 380, 10, 30
 local HROWS = 4
 
-local win, title, sub, foot, rows, startBtn, backBtn, allBtn, hintHead, hintRows, moreBtn
+local win, title, sub, foot, rows, startBtn, backBtn, allBtn, hintHead, hintRows, moreBtn, shopBtn
 local hintCard
 local mode = "zones"                  -- zones | preview
 local showAll = false
@@ -164,6 +165,10 @@ local function buildWindow()
     startBtn:SetScript("OnClick", function(self) if self.omqEnabled then UI:Primary() end end)
     backBtn = button(win, "Back", 96, 24)
     backBtn:SetScript("OnClick", function() UI:Secondary() end)
+    shopBtn = button(win, "Shopping list", 110, 24)
+    shopBtn:SetScript("OnClick", function(self) if self.omqEnabled then UI:Shop() end end)
+    shopBtn:SetScript("OnEnter", function(self) UI:ShopTip(self) end)
+    shopBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     allBtn = button(win, "All zones", 110, 24)
     allBtn:SetScript("OnClick", function() showAll = not showAll; UI:Render() end)
     win:Hide()
@@ -181,7 +186,7 @@ function UI:Render()
     for _, r in ipairs(hintRows) do r:Hide(); r.hint = nil end
     moreBtn:Hide(); moreBtn.rest = nil
     hintHead:Hide()
-    startBtn:Hide(); backBtn:Hide(); allBtn:Hide(); foot:Hide()
+    startBtn:Hide(); backBtn:Hide(); allBtn:Hide(); shopBtn:Hide(); foot:Hide()
     local height
     if mode == "zones" then
         title:SetText("Area Run")
@@ -263,6 +268,9 @@ function UI:Render()
             lines[#lines + 1] = string.format("%d more quest%s outside the zone - a card tells you when you are there", more, more == 1 and "" or "s")
         end
         if #(info.skipped or {}) > 0 then lines[#lines + 1] = string.format("Skipped: %d", #info.skipped) end
+        if UI._made and UI._made.zone == prep.zone and GetTime() < UI._made.till then
+            lines[#lines + 1] = "|cff7fc76fShopping list created: " .. UI._made.title .. " (Auction Helper, Shopping tab)|r"
+        end
         view.lines = lines
         view.hints = {}
         local y = -66 - n * ROW_H
@@ -307,9 +315,51 @@ function UI:Render()
         backBtn:SetText("Back")
         startBtn:ClearAllPoints(); startBtn:SetPoint("BOTTOMRIGHT", -14, 12); startBtn:Show()
         backBtn:ClearAllPoints(); backBtn:SetPoint("RIGHT", startBtn, "LEFT", -8, 0); backBtn:Show()
+        local shop = A().ShopItems(plan)
+        view.shop = #shop
+        enable(shopBtn, #shop > 0)
+        shopBtn:ClearAllPoints(); shopBtn:SetPoint("BOTTOMLEFT", 14, 12); shopBtn:Show()
         height = 60 + n * ROW_H + (view.more and 18 or 0) + (hn > 0 and (18 + hn * ROW_H + 6) or 0) + 18 + #lines * 14 + 44
     end
     win:SetSize(W, height)
+end
+
+-- the Shopping list button (decision 960): the items to buy of the plan's quests on the list "Area Run: <zone>"
+UI.NOTE_TIME = 6
+function UI:Shop()
+    local prep = A():Prep()
+    if not prep then return nil end
+    local l = A().MakeShopList(prep.plan, prep.zone)
+    if not l then return nil end
+    UI._made = { zone = prep.zone, title = l.title, till = GetTime() + UI.NOTE_TIME }
+    self:Render()
+    C_Timer.After(UI.NOTE_TIME + 0.1, function() if win and win:IsShown() and mode == "preview" then UI:Render() end end)
+    return l
+end
+local function itemName(id)
+    local name
+    if C_Item and C_Item.GetItemInfo then name = C_Item.GetItemInfo(id) elseif GetItemInfo then name = GetItemInfo(id) end
+    if not name and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+    return name or ("item " .. id)
+end
+function UI:ShopTip(b)
+    if not GameTooltip then return end
+    local prep = A():Prep()
+    local items = prep and A().ShopItems(prep.plan) or {}
+    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Shopping list")
+    if #items == 0 then
+        GameTooltip:AddLine("No quest of this plan wants items to buy or craft.", 0.8, 0.8, 0.8, true)
+    else
+        local name = prep and A().ZoneName(prep.zone) or "?"
+        GameTooltip:AddLine("Puts these items on the list \"Area Run: " .. name .. "\":", 0.8, 0.8, 0.8, true)
+        for i, it in ipairs(items) do
+            if i > 20 then GameTooltip:AddLine(string.format("... and %d more", #items - 20), 0.6, 0.6, 0.6); break end
+            GameTooltip:AddLine(string.format("%dx %s", it.n, itemName(it.itemID)), 1, 1, 1)
+        end
+        GameTooltip:AddLine("A new click makes the list again. Your bags are not counted.", 0.6, 0.6, 0.6, true)
+    end
+    GameTooltip:Show()
 end
 
 function UI:RowClick(r)
