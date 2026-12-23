@@ -551,11 +551,19 @@ function A.MarkEscorts(stops)
         if p and A.IsEscort(qid) then
             local t = k.t
             local stop = t and not t.late and t.place or nil
-            local clear, later = {}, {}
-            for _, s in ipairs(stops) do                   -- a follow-up of the escort cannot come before it
-                for _, n in ipairs(s.needs or {}) do if n == qid then later[s.qid] = true end end
-                if s.after == qid then later[s.qid] = true end
+            local clear, later = {}, { [qid] = true }
+            local grew = true                              -- a follow-up of the escort cannot come before it, nor
+            while grew do                                  -- the follow-ups of its follow-ups (fix 957, Bloodmaster's Ring)
+                grew = false
+                for _, s in ipairs(stops) do
+                    if not later[s.qid] then
+                        local w = s.after and later[s.after]
+                        for _, n in ipairs(s.needs or {}) do if later[n] then w = true end end
+                        if w then later[s.qid] = true; grew = true end
+                    end
+                end
             end
+            later[qid] = nil
             for _, s in ipairs(stops) do
                 if s.qid ~= qid and not later[s.qid] and (s.kind == "o" or s.kind == "w") and s.place then
                     local near = A.SegDist(s.place, p.place, stop or (t and t.place)) <= A.ESCORT_YD
