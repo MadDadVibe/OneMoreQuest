@@ -231,6 +231,7 @@ end
 -- is closed for this character until I see him yellow or green again (OMQ.db.unfriendly[player GUID][npc id]).
 A.NEUTRAL = 4
 local standCache = {}
+local clanCache, clanAt          -- the clan of the rival pairs (decision 955)
 function A.Standing(fid)
     if standCache[fid] then return standCache[fid] end
     local st
@@ -247,7 +248,7 @@ function A.Standing(fid)
     if OMQ.RepLow and OMQ.RepLow[fid] then return A.NEUTRAL - 1 end       -- every race starts below Neutral there
     return nil
 end
-function A.ForgetStandings() standCache = {} end
+function A.ForgetStandings() standCache = {}; clanCache = nil end
 
 function A.ClosedNpcs()
     if not OMQ.db then return {} end
@@ -279,6 +280,62 @@ function A.Unfriendly(id)
 end
 
 ----------------------------------------------------------------------
+-- Rival clans (decision 955)
+----------------------------------------------------------------------
+-- Desolace's Magram (93) and Gelkis (92): every kill for one costs standing with the other, so a run takes the quests
+-- of one clan only (OMQ.ClanQuests from Data/QuestFixes.lua). The clan is the one I already work for (a quest of it in
+-- my log or done), else the one I stand higher with, else the Magram (the Gelkis chain sends to Ongeku in the Swamp of
+-- Sorrows).
+A.CLAN_DEFAULT = 93
+local function standValue(fid)
+    local CR = C_Reputation
+    if CR and CR.GetFactionDataByID then
+        local ok, f = pcall(CR.GetFactionDataByID, fid)
+        if ok and type(f) == "table" and number(f.currentStanding) then return f.currentStanding end
+    end
+    if GetFactionInfoByID then
+        local ok, _, _, _, _, _, _, v = pcall(GetFactionInfoByID, fid)   -- name, text, standing, min, max, value
+        if ok and number(v) then return v end
+    end
+    return nil
+end
+A.StandValue = standValue
+-- the clan of a rival pair this character goes with, and why ("quest", "standing", "default")
+function A.Clan(fid)
+    local rivals = OMQ.ClanRivals or {}
+    local other = rivals[fid]
+    if not other then return fid, "none" end
+    local key = math.min(fid, other)
+    local t = GetTime and GetTime() or 0
+    if clanCache and clanAt and t - clanAt < 1 and clanCache[key] then return clanCache[key][1], clanCache[key][2] end
+    if not clanCache or not clanAt or t - clanAt >= 1 then clanCache, clanAt = {}, t end
+    local log = R() and R().MyLog and R().MyLog() or {}
+    local work = {}
+    for q, f in pairs(OMQ.ClanQuests or {}) do
+        if (f == fid or f == other) and (log[q] or ever(q)) then work[f] = (work[f] or 0) + 1 end
+    end
+    local pick, why
+    if (work[fid] or 0) ~= (work[other] or 0) then
+        pick, why = ((work[fid] or 0) > (work[other] or 0)) and fid or other, "quest"
+    else
+        local a, b = standValue(fid), standValue(other)
+        if a and b and a ~= b then pick, why = (a > b) and fid or other, "standing"
+        else
+            pick, why = (fid == A.CLAN_DEFAULT or other == A.CLAN_DEFAULT) and A.CLAN_DEFAULT or key, "default"
+        end
+    end
+    clanCache[key] = { pick, why }
+    return pick, why
+end
+-- a quest of the rival clan I do not go with
+function A.OtherClan(id)
+    local f = OMQ.ClanQuests and OMQ.ClanQuests[id]
+    if not f then return false end
+    return A.Clan(f) ~= f
+end
+function A.ForgetClan() clanCache = nil end
+
+----------------------------------------------------------------------
 -- Quests
 ----------------------------------------------------------------------
 -- may I take this quest some day? faction, race, class, no excluding quest done (not the level)
@@ -295,6 +352,7 @@ local function excluded(d, id)
     if has(d[13], 1) or has(d[13], 2) then return true end
     if id and OMQ.QuestHidden and OMQ.QuestHidden(id) then return true end    -- removed, or its event is not on (decision 708)
     if id and A.Unfriendly(id) then return true end    -- giver or turn-in NPC will not talk to me (649)
+    if id and A.OtherClan(id) then return true end     -- the rival clan's side (955)
     if d[7] then return has(d[13], 4) end
     return not (id and NQ().Drop(id))              -- from an item: only a named mob's drop (508)
 end
@@ -1523,6 +1581,9 @@ OMQ:RegisterCommand("arun", function(arg)
             end
         end
         A.ClosedReport(r and r.kind == "area" and r.zone or zone, out)
+        local c, why = A.Clan(93)
+        out[#out + 1] = string.format("clans: %s (%s; standing Magram %s, Gelkis %s)", c == 93 and "Magram" or "Gelkis", why,
+            tostring(standValue(93)), tostring(standValue(92)))
         if OMQ.ShowReport then OMQ:ShowReport(out) else for _, l in ipairs(out) do print(l) end end
         return
     end
