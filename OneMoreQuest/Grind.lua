@@ -2,8 +2,8 @@
 --   The picker (UI/Grind.lua) lists one grind spot per level pair from 20+21 to 58+59 and an alternative
 --   (Data/GrindLevels.lua, from the grind spot research): my own pair first. A pick starts the run:
 --     go     - a short route over the spot's quests (Horde and neutral, takeable now: NextQuest.CanTake) - the
---              arrow leads to the nearest giver of a quest not yet in my log, then to the spot. On the spot
---              (G.ARRIVE yards) quests not picked up are left out.
+--              arrow leads to the nearest giver of a quest not yet in my log, then to the spot. Near the spot
+--              (G.START_RANGE yards) quests not picked up are left out; the arrow stays until G.ARRIVE.
 --     ready  - on the spot the grind window opens (UI/GrindWin.lua) with its Start button; nothing counts yet.
 --     run    - Start begins the measuring: kills (PARTY_KILL of me, my pet or a dad whose kill gave me XP, outside
 --              dungeons the victim's npc id), kill XP (quest turn-ins are taken off), coins looted (my money rising
@@ -21,7 +21,8 @@ local G = {}
 OMQ.Grind = G
 
 G.FIRST = 20                  -- the lowest level pair
-G.ARRIVE = 60                 -- yards from the spot's middle: on the spot (Start can be pressed)
+G.ARRIVE = 60                 -- yards from the spot's middle: on the spot, the arrow goes
+G.START_RANGE = 260           -- yards: near the spot, the window with Start opens (fix 961: 200 yards more)
 G.SETTLE = 2                  -- seconds: an XP change and a quest turn-in or a kill belong together
 G.LOOT_TTL = 60               -- seconds a loot window's sources are kept for the loot lines
 G.RECORD_MIN = 300            -- seconds a run needs to be saved in the records (decision 953: under 5 minutes not)
@@ -310,7 +311,9 @@ function G:Start()
     r.kills, r.xp, r.pct, r.coin, r.items, r.mobs = 0, 0, 0, 0, {}, {}
     r.lvl0, r.xpLast, r.maxLast, r.lvlLast, r.moneyLast = lvl or myLevel(), cur, max, lvl, money()
     G.pending, G.quests, G.kills, G.moneyPend = {}, {}, {}, nil
-    if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
+    -- not on the spot yet: the arrow goes on to the spot (fix 961, the next tick points there)
+    G.lastStop = nil
+    if r.reached and OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
     OMQ:Fire("QTRACK_CHANGED")
     fire()
     return true
@@ -757,21 +760,37 @@ function G:Close()
     fire()
 end
 
+-- near the spot (G.START_RANGE) the window offers Start, but the arrow keeps leading to the spot until it is
+-- reached (G.ARRIVE, fix 961)
+local function toSpot(r)
+    if r.reached then return end
+    local d = G.Dist(r.spot)
+    if d and d <= G.ARRIVE then
+        r.reached = true
+        G.lastStop = nil
+        if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
+        return
+    end
+    point({ kind = "spot", place = r.spot, title = r.spot.name })
+end
+
 function G.Tick()
     local r = G:Run()
     if not r then return end
     if r.phase == "run" then
         G.Settle(); G.SettleKills()
+        toSpot(r)
         return
     end
+    if r.phase == "ready" then toSpot(r); return end
     if r.phase == "go" then
         local d = G.Dist(r.spot)
-        if d and d <= G.ARRIVE then
-            -- on the spot: quests not picked up are left out, the window offers Start
+        if d and d <= G.START_RANGE then
+            -- near the spot: quests not picked up are left out, the window offers Start
             for _, e in ipairs(G.RouteQuests(r)) do if e.state == "pick" then r.skipped[e.id] = true end end
             r.phase = "ready"
             G.lastStop = nil
-            if OMQ.Guide and OMQ.Guide.Kind and OMQ.Guide:Kind() == "grind" then OMQ.Guide:Clear() end
+            toSpot(r)
             OMQ:Fire("QTRACK_CHANGED")
             fire()
             return
