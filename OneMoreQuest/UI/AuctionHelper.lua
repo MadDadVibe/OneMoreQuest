@@ -197,9 +197,9 @@ function AH.Scan()
                         if comm then byId[it.itemID] = e end
                         -- a material a dad needs is sold like anything else (decision 301)
                         local deNotYet = deMode and DS.UpgradeNotYet and DS.UpgradeNotYet(link, equipLoc)
-                        local flip = OMQ.Flip and OMQ.Flip.Owns(it.itemID)   -- a bought flip is for sale (decision 721)
+                        local flip = OMQ.Flip and OMQ.Flip.Owns(it.itemID, link)   -- a bought flip is for sale (decision 721; 963: this suffix)
                         if flip then e.flip = true
-                        elseif OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(it.itemID) then
+                        elseif OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(it.itemID, link) then
                             e.out = "flipdone"                           -- decision 745: done, vendor or disenchant
                         elseif upgradeForMe(link, equipLoc) and not deNotYet then e.out = "upgrade"
                         -- worth more disenchanted (decision 675): stays in the bags for the enchanter
@@ -285,10 +285,10 @@ function AH.Evaluate()
         else
             e.price = p.price
             -- a bought flip is never posted under what it cost plus the cut (decision 721)
-            local floor = OMQ.Flip and OMQ.Flip.Floor(e.itemID)
+            local floor = OMQ.Flip and OMQ.Flip.Floor(e.itemID, e.link)
             e.flipFloor = nil
             if floor and e.price < floor then e.price, e.flipFloor = floor, true end
-            e.flipWait = e.flip and OMQ.Flip.Waits and OMQ.Flip.Waits(e.itemID, e.price) or nil   -- decision 728
+            e.flipWait = e.flip and OMQ.Flip.Waits and OMQ.Flip.Waits(e.itemID, e.price, e.link) or nil   -- decision 728
             local gross = e.commodity and e.price * e.qty or e.price
             local net = gross * (1 - AH.CUT)                      -- no deposit: it comes back with the sale (decision 273)
             local vend = (e.vendor or 0) * e.qty
@@ -326,8 +326,8 @@ end
 -- fix 738 (MadDadVibe): a flip held back by the flip rules shows why in the select list
 function AH.FlipWhy(e)
     local F = OMQ.Flip
-    local paid = F and F.PaidAny and F.PaidAny(e.itemID)
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[e.itemID]
+    local paid = F and F.PaidAny and F.PaidAny(e.itemID, e.link)
+    local x = F and F.Rec and F.Rec(e.itemID, e.link)       -- decision 963: exactly this item + suffix
     local need = paid and math.ceil(paid * (F.REPOST_GAIN or 1.2) / (1 - (F.CUT or 0.05))) or nil
     local back = x and x.unsold or 0
     -- fix 783 (MadDadVibe): "Return 5x | 1g10 von 1g20 (+10%)" - the price now, the price the +20 % rule needs, and what
@@ -345,9 +345,9 @@ function AH.FlipVerdictText(e)
         return "ready", "ready to post at " .. money(e.price or 0) .. (e.flipFloor and " (raised to its cost)" or "")
     elseif st == "flipwait" then
         local F = OMQ.Flip
-        local paid = F and F.PaidAny and F.PaidAny(e.itemID)
+        local paid = F and F.PaidAny and F.PaidAny(e.itemID, e.link)
         local need = paid and math.ceil(paid * (F.REPOST_GAIN or 1.2) / (1 - (F.CUT or 0.05))) or nil
-        return "wait", string.format("not posted: came back %dx, %s is under +%d%% (needs %s)", (OMQDB.flip.owned[e.itemID] or {}).unsold or 0,
+        return "wait", string.format("not posted: came back %dx, %s is under +%d%% (needs %s)", ((F.Rec and F.Rec(e.itemID, e.link)) or {}).unsold or 0,
             money(e.price or 0), math.floor(((F.REPOST_GAIN or 1.2) - 1) * 100 + 0.5), need and money(need) or "?")
     elseif st == "low" then
         return "low", string.format("not posted: %s after the cut, the vendor pays %s", money(math.floor((e.price or 0) * (1 - AH.CUT))), money(e.vendor or 0))
@@ -478,15 +478,15 @@ function AH.EnchantedGear(link)
 end
 AH.EnchantedWeapon = AH.EnchantedGear
 
-function AH.VendorIt(itemID)
+function AH.VendorIt(itemID, link)
     local ah = OMQDB and OMQDB.ah
     if not ah then return false end
     if select(6, instant(itemID)) == 0 then return false end
     if AH.Material(itemID) then return false end                  -- fix 589
     if OMQ.BuyKind and OMQ.BuyKind(itemID) then return false end
     if AH.Crafted(itemID) then return false end
-    if OMQ.Flip and OMQ.Flip.Owns(itemID) then return false end    -- a bought flip (decision 721)
-    if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(itemID) then return OMQ.Flip.ExitWay(itemID) == "vendor" end   -- decision 745
+    if OMQ.Flip and OMQ.Flip.Owns(itemID, link) then return false end    -- a bought flip (decision 721; 963: this suffix)
+    if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(itemID, link) then return OMQ.Flip.ExitWay(itemID, link) == "vendor" end   -- decision 745
     if OMQ.Vendor and OMQ.Vendor.BoughtBack and OMQ.Vendor.BoughtBack(itemID) then return false end   -- fix 559
     if OMQ.Vendor and OMQ.Vendor.Kept and OMQ.Vendor.Kept(itemID) then return false end   -- fix 934: "never offer again"
     if ah.lowDay and ah.lowDay[itemID] and ah.lowDay[itemID] == AH.Today() then return true end
@@ -1037,7 +1037,7 @@ end
 AH._PostCheck = postCheck
 local function startPosting(e)
     e.posted = true
-    if e.flip and OMQ.Flip and OMQ.Flip.Posted then OMQ.Flip.Posted(e.itemID, e.deposit, e.price) end   -- decision 728, 732: with its deposit (780: its price)
+    if e.flip and OMQ.Flip and OMQ.Flip.Posted then OMQ.Flip.Posted(e.itemID, e.deposit, e.price, e.link) end   -- decision 728, 732: with its deposit (780: its price)
     counted(e)
     posting = { entry = e, key = e.key, itemID = e.itemID, before = itemCount(e.itemID), at = now() }
     if C_Timer and C_Timer.After then

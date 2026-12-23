@@ -117,7 +117,7 @@ function Q:SellJunk()
     for bag = 0, OMQ.LastBag() do
         for slot = 1, C.GetContainerNumSlots(bag) or 0 do
             local info = C.GetContainerItemInfo(bag, slot)
-            local ahLow = info and info.itemID and OMQ.AuctionHelper and OMQ.AuctionHelper.VendorIt(info.itemID)   -- decision 259
+            local ahLow = info and info.itemID and OMQ.AuctionHelper and OMQ.AuctionHelper.VendorIt(info.itemID, info.hyperlink)   -- decision 259
             local back = info and OMQ.Vendor and OMQ.Vendor.BoughtBack and OMQ.Vendor.BoughtBack(info.itemID)   -- fix 559
             -- fix 934: an item marked "never offer again" at the vendor helper is never sold by itself either
             if not back and info and OMQ.Vendor and OMQ.Vendor.Kept and OMQ.Vendor.Kept(info.itemID) then back = true end
@@ -128,7 +128,7 @@ function Q:SellJunk()
                and OMQ.AuctionHelper.EnchantedGear(info.hyperlink) then mat = true end
             if info and not back and not mat and not isSecret(info.quality) and (info.quality == 0 or ahLow) and not info.hasNoValue then
                 local per = info.hyperlink and sellPrice(info.hyperlink) or 0
-                local flip = OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(info.itemID)   -- fix 800: a done flip
+                local flip = OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(info.itemID, info.hyperlink)   -- fix 800: a done flip (963: this suffix)
                 C.UseContainerItem(bag, slot)
                 if flip and OMQ.Flip.Vendored then         -- history, stats and the blacklist (decision 791) like the vendor helper
                     for _ = 1, math.max(1, info.stackCount or 1) do pcall(OMQ.Flip.Vendored, info.itemID, per or 0, info.hyperlink) end

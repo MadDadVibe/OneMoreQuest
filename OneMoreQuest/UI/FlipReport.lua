@@ -131,10 +131,12 @@ function R.Data(nowT)
     for _, s in ipairs(f.SaleHours and f.SaleHours() or {}) do if s.h then hs[#hs + 1] = s.h end end
     out.medianHours = median(hs)
     -- the hall of fame
-    for id, it in pairs(d.items or {}) do
-        local p = f.ItemProfit(id)
+    for k, it in pairs(d.names or {}) do                  -- decision 963: per item + suffix
+        local id, nm = tostring(k):match("^name:(%d+):(.+)$")
+        id = tonumber(id)
+        local p = id and f.ItemProfit(id, nm)
         if p then
-            local name = it.name or ("item " .. id)
+            local name = nm
             if not out.best or p > out.best.p then out.best = { id = id, p = p, name = name } end
             if not out.worst or p < out.worst.p then out.worst = { id = id, p = p, name = name } end
         end

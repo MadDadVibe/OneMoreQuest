@@ -205,9 +205,10 @@ function V.Reason(it, extra, ctx)
     local vendor = extra.vendor or 0
     if vendor <= 0 or it.hasNoValue then return nil end
     if db().keep[id] then return nil end
-    if OMQ.Flip and OMQ.Flip.Owns(id) then return nil end       -- a bought flip goes to the auction house (decision 721)
-    if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(id) then        -- decision 745: a done flip, the vendor when that brings more
-        if OMQ.Flip.ExitWay(id) == "vendor" then return "flip", "flip not sold in time - worth more at the vendor" end
+    local link = it.hyperlink or extra.link                     -- decision 963: exactly this item + suffix
+    if OMQ.Flip and OMQ.Flip.Owns(id, link) then return nil end       -- a bought flip goes to the auction house (decision 721)
+    if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(id, link) then        -- decision 745: a done flip, the vendor when that brings more
+        if OMQ.Flip.ExitWay(id, link) == "vendor" then return "flip", "flip not sold in time - worth more at the vendor" end
         return nil
     end
     local classID, equipLoc, link = extra.classID, extra.equipLoc, extra.link

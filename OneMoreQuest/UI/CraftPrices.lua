@@ -985,7 +985,7 @@ local function stackText(each, count)
     if count > 1 then return money(each * count) .. "  (" .. money(each) .. " each)" end
     return money(each)
 end
-function P.TooltipLines(id, count, shift)
+function P.TooltipLines(id, count, shift, link)
     count = math.max(1, math.floor(tonumber(count) or 1))
     local a, q, at = P.Auction(id)
     local sell = P.SellPrice(id)
@@ -999,11 +999,13 @@ function P.TooltipLines(id, count, shift)
         if vendor then buy = P.BuyPrice(id) end
     end
     local F = OMQ.Flip                                      -- fix 742: what a flip of mine cost ("buy in")
-    local paidIn = F and F.Owns and F.Owns(id) and F.PaidAny and F.PaidAny(id) or nil
-    local flipNow = F and F.StatusText and F.StatusText(id) or nil   -- decision 775: where the flip stands
-    local flipLast = F and F.Owns and F.Owns(id) and F.VerdictText and F.VerdictText(id) or nil   -- decision 780: its last decision
+    -- decision 963 (MadDadVibe): the flip rows go by exactly this item + suffix (the tooltip's link); without one, none
+    local fl = F and F.PlainName and F.PlainName(link) and link or nil
+    local paidIn = fl and F.Owns and F.Owns(id, fl) and F.PaidAny and F.PaidAny(id, fl) or nil
+    local flipNow = fl and F.StatusText and F.StatusText(id, fl) or nil   -- decision 775: where the flip stands
+    local flipLast = fl and F.Owns and F.Owns(id, fl) and F.VerdictText and F.VerdictText(id, fl) or nil   -- decision 780: its last decision
     local histSold, histVend                                -- decision 846: the flip history, only while the flipper is on
-    if F and F.HistoryText then histSold, histVend = F.HistoryText(id, sell) end
+    if fl and F.HistoryText then histSold, histVend = F.HistoryText(id, sell, fl) end
     if not a and not sell and not deText and not vendor and not paidIn and not flipNow and not flipLast
         and not histSold and not histVend then return nil end
     local head = "OMQ"
@@ -1051,7 +1053,12 @@ local function onTip(tt, data)
         id = link and tonumber(tostring(link):match("item:(%d+)"))
     end
     if not id or isSecret(id) then return end
-    local lines = P.TooltipLines(id, stackCount(tt, data), IsShiftKeyDown and IsShiftKeyDown() or false)
+    local link                                              -- decision 963: the item + suffix for the flip rows
+    if tt.GetItem then
+        local ok, _, l = pcall(tt.GetItem, tt)
+        if ok and type(l) == "string" and not isSecret(l) then link = l end
+    end
+    local lines = P.TooltipLines(id, stackCount(tt, data), IsShiftKeyDown and IsShiftKeyDown() or false, link)
     if not lines then return end
     for _, l in ipairs(lines) do tt:AddLine(l[1], l[2], l[3], l[4]) end
     if tt.Show then tt:Show() end

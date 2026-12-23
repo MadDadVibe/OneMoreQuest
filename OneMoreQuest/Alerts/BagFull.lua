@@ -77,7 +77,7 @@ function B.Protected(it, ex, ctx)
     if V and V.Kept and V.Kept(id) then return "kept" end
     if V and V.BoughtBack and V.BoughtBack(id) then return "bought back" end
     if ctx.sets[id] then return "equipment set" end
-    if OMQ.Flip and OMQ.Flip.Owns and OMQ.Flip.Owns(id) then return "flip" end
+    if OMQ.Flip and OMQ.Flip.Owns and OMQ.Flip.Owns(id, it.hyperlink or (ex and ex.link)) then return "flip" end
     if ctx.shop[id] then return "shopping list" end
     local AB = OMQ.AuctionBuy
     if AB and AB.TargetFor and AB.TargetFor(id) then return "buy list" end

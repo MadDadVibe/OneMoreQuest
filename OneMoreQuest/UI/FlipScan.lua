@@ -240,6 +240,137 @@ function F.SuffixOf(name)
     return nil
 end
 
+----------------------------------------------------------------------
+-- decision 963 (MadDadVibe): "Alles was wir machen soll immer base item + suffix spezifisch sein" - every flip of mine
+-- is its own record per item + suffix, OMQDB.flip.owned["<id>:<suffix>"] (the suffix key of F.SUFFIXES, the same in
+-- English and German, else the full name). It holds the pieces, what they cost, the posts, the unsold hours, the last
+-- verdict and the done state of exactly that item with that suffix. The records of before (one per item id, all
+-- suffixes together) are split once by the names held; with more than one name each starts with 0 unsold hours and
+-- its 48 h from the split (F.SPLIT_KEEP_HOURS: they keep the item's hours instead).
+----------------------------------------------------------------------
+F.SPLIT_KEEP_HOURS = false
+local function plainName(v)
+    if type(v) ~= "string" or isSecret(v) or v == "" then return nil end
+    if v:find("|H", 1, true) or v:find("item:", 1, true) then
+        local n = v:match("|h%[(.-)%]|h") or v:match("%[(.-)%]")
+        return (n and n ~= "") and n or nil
+    end
+    return v
+end
+F.PlainName = plainName
+function F.PieceKey(id, name)
+    name = plainName(name)
+    return tostring(id) .. ":" .. (F.SuffixOf(name) or name or "?")
+end
+local function splitOld(o, id)
+    local x = o[id]
+    o[id] = nil
+    if type(x) ~= "table" then return end
+    local d = db()                                         -- decision 963: the old record is kept, so the split can be made again
+    d.ownedPre = d.ownedPre or {}
+    if d.ownedPre[id] == nil then d.ownedPre[id] = x end
+    local pre = tostring(id) .. ":"                        -- a record of the old kind stands for the whole item
+    for k in pairs(o) do if type(k) == "string" and k:sub(1, #pre) == pre then o[k] = nil end end
+    local names = {}
+    for nm, c in pairs(x.held or {}) do
+        if type(nm) == "string" and (tonumber(c) or 0) > 0 then names[#names + 1] = { nm, tonumber(c) } end
+    end
+    if #names == 0 then
+        local it = db().items and db().items[id]
+        names[1] = { it and it.name or nil, x.n or 1 }
+    end
+    table.sort(names, function(a, b) return tostring(a[1]) < tostring(b[1]) end)
+    local single = #names == 1
+    for _, p in ipairs(names) do
+        local nm, c = p[1], p[2]
+        local r = {}
+        for k, v in pairs(x) do r[k] = v end
+        r.held, r.keys, r.sfx, r.profs = nil, nil, nil, nil
+        r.id, r.name = id, nm
+        r.n = single and (x.n or c) or c
+        r.key = nm and x.keys and x.keys[nm] or nil
+        r.prof = (nm and x.profs and x.profs[nm]) or x.prof
+        if not single and not F.SPLIT_KEEP_HOURS then
+            r.ahHours, r.unsold, r.durs, r.posts, r.released, r.exit, r.why = 0, 0, nil, 0, nil, nil, nil
+            r.t = stamp()
+        end
+        local k = F.PieceKey(id, nm)
+        r.pk = k
+        if o[k] then o[k].n = (o[k].n or 0) + r.n else o[k] = r end
+    end
+end
+function F.SplitOwned()                                    -- once at login: every record of before, split by name
+    local o = db().owned
+    local ids = {}
+    for k in pairs(o) do if type(k) == "number" then ids[#ids + 1] = k end end
+    table.sort(ids)
+    for _, id in ipairs(ids) do splitOld(o, id) end
+    return #ids
+end
+-- decision 963 (MadDadVibe chose "422 automatische leeren"): the automatic "done" entries of the blacklist came from one
+-- record for all suffixes of an item; once they are cleared, the hand-made ones (right click) stay
+function F.ClearAutoBlack()
+    local d = db()
+    if d.black963 then return 0 end
+    d.black963 = true
+    local n = 0
+    for k, b in pairs(d.black or {}) do
+        if type(b) == "table" and b.done then d.black[k] = nil; n = n + 1 end
+    end
+    return n
+end
+function F.RecsOf(id)                                      -- all records of an item (one per suffix), by key
+    local o = db().owned
+    if o[id] then splitOld(o, id) end
+    local out, pre = {}, tostring(id) .. ":"
+    for k, x in pairs(o) do
+        if type(k) == "string" and k:sub(1, #pre) == pre and type(x) == "table" then x.pk = k; out[#out + 1] = x end
+    end
+    table.sort(out, function(a, b) return a.pk < b.pk end)
+    return out
+end
+-- the record of exactly this item + suffix (a name or a link); without a name the item's only record, if it has one
+function F.Rec(id, nameOrLink)
+    if type(id) ~= "number" or isSecret(id) then return nil end
+    local o = db().owned
+    if o[id] then splitOld(o, id) end
+    local name = plainName(nameOrLink)
+    if name then
+        local k = F.PieceKey(id, name)
+        local x = o[k]
+        if x then x.pk = k; return x end
+        local u = o[tostring(id) .. ":?"]                  -- a record of before without any name takes the first one asked for
+        if type(u) == "table" then
+            o[tostring(id) .. ":?"] = nil
+            u.name, u.pk, u.id = name, k, id
+            o[k] = u
+            return u
+        end
+        return nil
+    end
+    local l = F.RecsOf(id)
+    return #l == 1 and l[1] or nil
+end
+function F.Forget(id)                                     -- every record of an item (all suffixes)
+    for _, x in ipairs(F.RecsOf(id)) do db().owned[x.pk] = nil end
+end
+local function dropRec(x)
+    if x and x.pk then db().owned[x.pk] = nil end
+end
+F._DropRec = dropRec
+local function ownsRec(x)
+    if not x then return false end
+    if stamp() - (x.t or 0) > F.KEEP_DAYS * 86400 then dropRec(x); return false end
+    if x.released then return false end                     -- came back unsold too long: to the vendor (728)
+    if F.Expired(x) then return false end                   -- decision 745: not posted for 48 hours
+    return true
+end
+local function goneRec(x)
+    if not x then return false end
+    if stamp() - (x.t or 0) > F.KEEP_DAYS * 86400 then return false end
+    return (x.released or F.Expired(x)) and true or false
+end
+
 -- the name and quality of a browse line: the item key's own name carries the suffix; nil while the game loads it
 local function nameOf(e)
     local api = A()
@@ -892,29 +1023,23 @@ end
 function F.Remember(id, paid, sell, sfx)
     if not id then return end
     local o = db().owned
+    local name = plainName(F.lastName)
+    local k = F.PieceKey(id, name)                         -- decision 963: per item + suffix
+    if o[id] then splitOld(o, id) end
     -- fix 879 (MadDadVibe): a new piece of an item whose old flip record is done (unsold too long or not posted in
     -- time) or forgotten starts a fresh record - it never takes over the old unsold hours ("96 h unsold" at once)
-    if o[id] and (F.Gone(id) or stamp() - (o[id].t or 0) > F.KEEP_DAYS * 86400) then o[id] = nil end
-    local x = o[id] or { n = 0, paid = 0 }
+    local old = o[k]
+    if old and (old.released or F.Expired(old) or stamp() - (old.t or 0) > F.KEEP_DAYS * 86400) then o[k] = nil end
+    local x = o[k] or { n = 0, paid = 0, id = id }
+    x.pk, x.id = k, id
+    x.name = name or x.name
     x.n, x.paid, x.sell, x.t = x.n + 1, math.max(x.paid or 0, paid or 0), sell or x.sell, stamp()
-    if sfx then                                            -- per suffix (decision 725)
-        x.sfx = x.sfx or {}
-        x.sfx[sfx] = math.max(x.sfx[sfx] or 0, paid or 0)
-    end
-    o[id] = x
+    o[k] = x
     F.Note(id, "b", paid, F.lastName)
     x.sk = F.SuffixOf(F.lastName) or x.sk                  -- decision 743: the suffix of what I bought
-    if F.lastProf and F.METHODS[F.lastProf] then           -- decision 933: the profile that bought it (per name)
-        x.prof = F.lastProf
-        if type(F.lastName) == "string" then x.profs = x.profs or {}; x.profs[F.lastName] = F.lastProf end
-    end
-    if type(F.lastName) == "string" then                   -- fix 750: pieces held per name (item + suffix)
-        x.held = x.held or {}
-        x.held[F.lastName] = (x.held[F.lastName] or 0) + 1
-        if type(F.lastKey) == "table" then                 -- fix 753: for the search from the blacklist
-            x.keys = x.keys or {}
-            x.keys[F.lastName] = { itemID = F.lastKey.itemID, itemLevel = F.lastKey.itemLevel, itemSuffix = F.lastKey.itemSuffix }
-        end
+    if F.lastProf and F.METHODS[F.lastProf] then x.prof = F.lastProf end   -- decision 933: the profile that bought it
+    if type(F.lastKey) == "table" then                     -- fix 753: for the search from the blacklist
+        x.key = { itemID = F.lastKey.itemID, itemLevel = F.lastKey.itemLevel, itemSuffix = F.lastKey.itemSuffix }
     end
     F.Stat(id, "b", paid, F.lastName)
     F.NameStat(id, "b", paid, F.lastName)                  -- decision 950
@@ -928,18 +1053,19 @@ function F.LootGreen(it, classID, equipLoc, comm)
     return type(equipLoc) == "string" and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE" and equipLoc ~= "INVTYPE_BAG"
 end
 function F.AdoptLoot(id, vendor, link, name)
-    if type(id) ~= "number" or F.Owns(id) then return false end
-    F.lastName = name
+    if type(id) ~= "number" or F.Owns(id, name or link) then return false end
+    F.lastName = name or plainName(link)
     F.Remember(id, vendor or 0, nil, F.LinkSuffix(link))
+    local x = F.Rec(id, F.lastName)
     F.lastName = nil
-    local x = db().owned[id]
-    x.loot = true
+    if x then x.loot = true end
     local it = db().items and db().items[id]               -- F.Note (below) made it
     if it then it.loot = (it.loot or 0) + 1 end
     return true
 end
-function F.IsLoot(id)
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
+function F.IsLoot(id, link)
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return false end
+    local x = F.Rec(id, link)
     return x and x.loot and true or false
 end
 
@@ -982,22 +1108,25 @@ end
 -- (before 1.15.0) as a count, and how often it came back unsold. Vendor: how often a flip of it went to the vendor or
 -- the enchanter, the vendor price, and "blacklisted" when it is on the blacklist as a done flip.
 F.HIST_PRICES = 4
-function F.HistoryText(id, vendorEach)
+function F.HistoryText(id, vendorEach, link)
     if type(id) ~= "number" or isSecret(id) or not F.Enabled() then return nil end
+    local name = plainName(link)
+    if not name then return nil end                        -- decision 963: only ever exactly this item + suffix
     local d = db()
-    local prices, old, back = {}, 0, 0
+    local want = F.PieceKey(id, name)
+    local prices, back = {}, 0
     for i = #(d.times or {}), 1, -1 do
         local e = d.times[i]
-        if e.id == id then
+        if e.id == id and e.n and F.PieceKey(id, e.n) == want then
             if e.s == 1 then
-                if e.m then prices[#prices + 1] = e.m else old = old + 1 end
+                if e.m then prices[#prices + 1] = e.m end
             else back = back + 1 end
         end
     end
-    local it = items()[id]
-    local sold = #prices + old
-    if it and (it.s or 0) > sold then old = old + it.s - sold; sold = it.s end   -- sales from before the time log
-    if it and (it.u or 0) > back then back = it.u end
+    local r = d.names and d.names[F.NameKey(id, name)]     -- from 1.81.0 on; the time log names it from 1.90.0 on
+    local sold = #prices
+    if r and (r.s or 0) > sold then sold = r.s end
+    if r and (r.u or 0) > back then back = r.u end
     local soldText
     if sold > 0 or back > 0 then
         local parts, sum = {}, 0
@@ -1013,17 +1142,20 @@ function F.HistoryText(id, vendorEach)
         if back > 0 then t = t .. string.format(", %dx back unsold", back) end
         soldText = t
     end
-    local v, de = it and it.v or 0, it and it.d or 0
-    local black
-    for _, b in pairs(d.black or {}) do
-        if b.id == id and b.done then black = b; break end
+    local v, de = r and r.v or 0, r and r.d or 0
+    local black = d.black and d.black[F.NameKey(id, name)]
+    if not black then
+        for _, b in pairs(d.black or {}) do
+            if b.id == id and b.done and b.name and F.PieceKey(id, b.name) == want then black = b; break end
+        end
     end
+    if black and not black.done then black = nil end
     if black and v + de == 0 then
-        if type(black.why) == "string" and black.why:find("disenchanted") then de = 1 else v = 1 end   -- before 846 not counted
+        if type(black.why) == "string" and black.why:find("disenchanted") then de = 1 else v = 1 end
     end
     local vendText
     if v + de > 0 then
-        local each = it and it.vg and v > 0 and math.floor(it.vg / v + 0.5) or tonumber(vendorEach)
+        local each = tonumber(vendorEach)
         local parts = {}
         if v > 0 then parts[#parts + 1] = string.format("%dx vendor", v) .. (each and each > 0 and (" " .. money(each)) or "") end
         if de > 0 then parts[#parts + 1] = string.format("%dx disenchanted", de) end
@@ -1037,22 +1169,26 @@ end
 -- Green arrow up = made a profit, red arrow down = made a loss; the TOP_N items with the highest profit get a gold frame.
 -- Purely visual: no buy rule reads it.
 F.TOP_N = 20
-function F.ItemProfit(id)
-    local it = type(id) == "number" and items()[id]
+function F.ItemProfit(id, name)                            -- decision 963: per item + suffix (OMQDB.flip.names)
+    name = plainName(name)
+    if type(id) ~= "number" or not name then return nil end
+    local d = db()
+    local it = d.names and d.names[F.NameKey(id, name)]
     if not it then return nil end
     local done = (it.s or 0) + (it.v or 0) + (it.d or 0)
     if done <= 0 then return nil end
     return math.floor((it.got or 0) - (it.cost or 0) - (it.fees or 0) + 0.5), done
 end
-function F.ProfitRanks()                                   -- item id -> place 1..TOP_N among the items with a profit
+function F.ProfitRanks()                                   -- name key (item + suffix) -> place 1..TOP_N among those with a profit
     local l = {}
-    for id in pairs(items()) do
-        local p = F.ItemProfit(id)
-        if p and p > 0 then l[#l + 1] = { id = id, p = p } end
+    for k, it in pairs(db().names or {}) do
+        local done = (it.s or 0) + (it.v or 0) + (it.d or 0)
+        local p = done > 0 and math.floor((it.got or 0) - (it.cost or 0) - (it.fees or 0) + 0.5) or nil
+        if p and p > 0 then l[#l + 1] = { k = k, p = p } end
     end
-    table.sort(l, function(a, b) if a.p ~= b.p then return a.p > b.p end return a.id < b.id end)
+    table.sort(l, function(a, b) if a.p ~= b.p then return a.p > b.p end return a.k < b.k end)
     local r = {}
-    for i = 1, math.min(F.TOP_N, #l) do r[l[i].id] = i end
+    for i = 1, math.min(F.TOP_N, #l) do r[l[i].k] = i end
     return r
 end
 F.TREND_UP = { 0.25, 0.95, 0.35 }                          -- the green of the upgrade arrows (decision 531)
@@ -1060,43 +1196,43 @@ F.TREND_DOWN = { 1.0, 0.25, 0.2 }
 -- the result mail of a flip auction (AH.ScanMail via AH.Result); true when the helper's own unsold rule must not count it
 -- decision 762 (MadDadVibe): every sale and every unsold return with its exact time (the mail's arrival), for the Time view
 F.TIMES_KEEP = 5000
-function F.NoteTime(id, sold, gain, at, got)
+function F.NoteTime(id, sold, gain, at, got, name)
     local d = db()
     d.times = d.times or {}
     local l = d.times
     -- decision 802: m = the gold of the sale mail (the sales volume of the 24 h report)
     l[#l + 1] = { t = math.floor(tonumber(at) or stamp()), s = sold and 1 or 0, g = math.floor(tonumber(gain) or 0), id = id,
-                  m = sold and math.floor(tonumber(got) or 0) or nil }
+                  m = sold and math.floor(tonumber(got) or 0) or nil, n = plainName(name) }   -- decision 963: the item + suffix
     local e = l[#l]
     while #l > F.TIMES_KEEP do table.remove(l, 1) end
     if OMQ.FlipReport then OMQ.FlipReport.NoteDay(e) end   -- decision 939: the profit per day, kept for good
     if F.PaintReport then pcall(F.PaintReport) end
 end
 function F.Result(id, sold, got, name, at)
-    local x = db().owned[id]
+    local x = F.Rec(id, name)                              -- decision 963: exactly this item + suffix
     if not x then return false end
+    name = plainName(name) or x.name
     if sold then
-        local paid = F.Paid(id) or 0
+        local paid = x.paid or 0
         got = tonumber(got) or 0
         if x.dep and got > x.dep then got = got - x.dep end   -- decision 732: the mail gives the deposit back, not earned
         x.dep = nil
         local ahH = F.SaleAHHours(id, x, at)              -- decision 823: before the sale enters the time log
-        F.NoteTime(id, true, got - paid, at, got)          -- decision 762; 802: the volume
+        F.NoteTime(id, true, got - paid, at, got, name)    -- decision 762; 802: the volume
         local tl = db().times
         if ahH and tl and tl[#tl] and tl[#tl].id == id then tl[#tl].ah = ahH end
         F.Note(id, "s", got, name)
         F.Stat(id, "s", got, name, paid)                   -- decision 743
         F.NameStat(id, "s", got, name, paid)               -- decision 950
-        F.Release(id, name)                                -- fix 750
         local it = items()[id]
         it.cost = (it.cost or 0) + paid                    -- what the sold pieces cost
         if x.durs then table.remove(x.durs, 1) end         -- decision 761
         x.n = (x.n or 1) - 1
-        if x.n <= 0 then db().owned[id] = nil end
+        if x.n <= 0 then dropRec(x) end
         return false
     end
     F.Note(id, "u", 0, name)
-    F.NoteTime(id, false, -(x.dep or 0), at)               -- decision 762: the lost deposit
+    F.NoteTime(id, false, -(x.dep or 0), at, nil, name)    -- decision 762: the lost deposit
     F.Stat(id, "u", 0, name, nil, x.dep)                   -- decision 743
     F.NameStat(id, "u", 0, name, nil, x.dep)               -- decision 950
     local it = items()[id]
@@ -1120,60 +1256,58 @@ function F.BlockedName(id, name)
 end
 -- the name (item + suffix) of the piece that leaves: from its link, else one of the held names, else the item's name
 function F.HeldName(id, link)
-    local x = db().owned[id]
-    if not x then return nil end
-    local name = type(link) == "string" and not isSecret(link) and F.LinkName(link) or nil
-    if not (name and x.held and (x.held[name] or 0) > 0) then
-        local any
-        for n, c in pairs(x.held or {}) do if c > 0 then any = n; break end end
-        name = name or any or (items()[id] and items()[id].name)
-    end
-    return type(name) == "string" and not isSecret(name) and name or nil
+    local name = plainName(link)
+    if name then return name end
+    local x = F.Rec(id)
+    return x and plainName(x.name) or nil
 end
 function F.BlackDone(id, way, value, link)
-    if not F.Gone(id) then return false end
-    local x = db().owned[id]
-    local name = F.HeldName(id, link)
+    if not F.Gone(id, link) then return false end
+    local x = F.Rec(id, link)
+    if not x then return false end
+    local name = plainName(link) or plainName(x.name)
     if type(name) ~= "string" then return false end
-    local _, short = F.DoneReason(id)
-    local paid = F.PaidAny(id) or x.paid or 0
+    local _, short = F.DoneReason(id, link)
+    local paid = x.paid or 0
     local why = string.format("%s - %s %s (bought %s)", (short or "done"):gsub("^flip ", ""),
         way == "disenchant" and "disenchanted" or "vendor", money(tonumber(value) or 0), money(paid))
-    local k = x.keys and x.keys[name]
+    local k = x.key
     local ks = k and keyString(k) or F.NameKey(id, name)
     local icon
     local inst = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
     if inst then local ok, _, _, _, _, ic = pcall(inst, id); if ok then icon = ic end end
-    db().black[ks] = { id = id, name = name, icon = icon, link = (type(link) == "string" and not isSecret(link)) and link or nil,
-                       t = stamp(), why = why, done = true,
+    local fullLink = type(link) == "string" and not isSecret(link) and link:find("|H", 1, true) and link or nil
+    db().black[ks] = { id = id, name = name, icon = icon, link = fullLink, t = stamp(), why = why, done = true,
                        key = k and { itemID = k.itemID, itemLevel = k.itemLevel, itemSuffix = k.itemSuffix } or nil }
     if F.RepaintBlack then pcall(F.RepaintBlack) end
     return true
 end
 function F.Vendored(id, price, link)
-    local x = db().owned[id]
+    local x = F.Rec(id, link)                              -- decision 963: exactly this item + suffix
     if not x then return end
-    F.BlackDone(id, "vendor", price, link)                 -- decision 791
+    local name = plainName(link) or x.name
+    local paid = x.paid or 0
+    F.BlackDone(id, "vendor", price, link or x.name)       -- decision 791
     local it = items()[id]
     F.Note(id, "v", price)
-    F.Stat(id, "v", price, nil, F.PaidAny(id) or 0)        -- decision 743
-    F.NameStat(id, "v", price, F.HeldName(id, link), F.PaidAny(id) or 0)   -- decision 950
-    F.Lost((F.PaidAny(id) or 0) - (tonumber(price) or 0))  -- fix 754
-    F.Release(id)                                          -- fix 750
-    if x.released or F.Expired(x) then F.NoteVendored(id, price, x, link) end   -- 5x unsold or 48 hours (decision 745); 933: the link
+    F.Stat(id, "v", price, name, paid)                     -- decision 743
+    F.NameStat(id, "v", price, name, paid)                 -- decision 950
+    F.Lost(paid - (tonumber(price) or 0))                  -- fix 754
+    if x.released or F.Expired(x) then F.NoteVendored(id, price, x, link or x.name) end   -- 5x unsold or 48 hours (decision 745); 933: the link
     it = items()[id]
-    it.cost = (it.cost or 0) + (F.PaidAny(id) or 0)
+    it.cost = (it.cost or 0) + paid
     if x.ahHours and (x.n or 1) > 1 then x.ahHours = x.ahHours - x.ahHours / x.n end   -- fix 881: its share of the hours goes with it
     x.n = (x.n or 1) - 1
-    if x.n <= 0 then db().owned[id] = nil end
+    if x.n <= 0 then dropRec(x) end
 end
 -- decision 802: every flip auction posted (time, item, price, hours) for the "on the AH" curve of the 24 h report
 F.POSTLOG_DAYS = 4
-function F.LogPost(id, price, hours)
+function F.LogPost(id, price, hours, name)
     local d = db()
     d.postLog = d.postLog or {}
     local l, t = d.postLog, stamp()
-    l[#l + 1] = { t = t, id = id, p = math.floor(tonumber(price) or 0), h = tonumber(hours) or 2, c = F.CharKey and F.CharKey() or nil }
+    l[#l + 1] = { t = t, id = id, p = math.floor(tonumber(price) or 0), h = tonumber(hours) or 2, c = F.CharKey and F.CharKey() or nil,
+                  n = plainName(name) }                    -- decision 963: the item + suffix
     while l[1] and (#l > 3000 or t - (l[1].t or 0) > F.POSTLOG_DAYS * 86400) do table.remove(l, 1) end
     if F.PaintReport then pcall(F.PaintReport) end
 end
@@ -1184,27 +1318,29 @@ function F.Unposted(id)                                     -- the post did not 
     end
     return false
 end
-function F.Posted(id, deposit, price)
-    local x = db().owned[id]
+function F.Posted(id, deposit, price, link)
+    local x = F.Rec(id, link)
     if x then
         x.posts, x.t, x.dep = (x.posts or 0) + 1, stamp(), tonumber(deposit) or 0
         x.durs = x.durs or {}                               -- decision 761: how long each auction runs, oldest first
         x.durs[#x.durs + 1] = F.PostHours()
-        F.LogPost(id, price, x.durs[#x.durs])               -- decision 802: what stands in the AH, per hour
-        F.Verdict(id, "posted", string.format("posted%s for %d h", type(price) == "number" and (" at " .. money(price)) or "", x.durs[#x.durs]))
+        F.LogPost(id, price, x.durs[#x.durs], x.name)       -- decision 802: what stands in the AH, per hour
+        F.Verdict(id, "posted", string.format("posted%s for %d h", type(price) == "number" and (" at " .. money(price)) or "", x.durs[#x.durs]), link)
     end
 end
 -- decision 780 (MadDadVibe): every flip keeps its last decision of the auction helper - posted, or why it stays in the
 -- bags (with the numbers) - and its time; shown in the item tooltip ("Flip last:") and in the sell list
-function F.Verdict(id, code, text)
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
+function F.Verdict(id, code, text, link)
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return end
+    local x = F.Rec(id, link)
     if not x or type(text) ~= "string" then return end
     local w = x.why
     if w and w.c == code and w.s == text then return end   -- the same decision again: its first time stays
     x.why = { c = code, s = text, t = stamp() }
 end
-function F.VerdictText(id)
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
+function F.VerdictText(id, link)
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return nil end
+    local x = F.Rec(id, link)
     local w = x and x.why
     if not (w and w.s) then return nil end
     local h, m = F.BerlinClock(w.t)
@@ -1240,9 +1376,9 @@ function F.FixRebought()
         if e.id and (e.t or 0) > (last[e.id] or 0) then last[e.id] = e.t end
     end
     local n, nowT = 0, stamp()
-    for id, x in pairs(d.owned) do
+    for k, x in pairs(d.owned) do
         if type(x) == "table" and x.released and nowT - (x.t or 0) <= (F.POSTLOG_DAYS or 4) * 86400
-           and (x.t or 0) > (last[id] or 0) + 60 then
+           and (x.t or 0) > (last[x.id or k] or 0) + 60 then
             x.released, x.exit, x.ahHours, x.unsold, x.durs, x.posts, x.why, x.dep = nil, nil, 0, 0, nil, 0, nil, nil
             n = n + 1
         end
@@ -1254,6 +1390,7 @@ end
 -- a post have passed meanwhile, those start again now. Returns how many came back.
 function F.RecheckUnsold()
     if not (F.UNSOLD_HOURS and OMQDB and OMQDB.flip and type(OMQDB.flip.owned) == "table") then return 0 end
+    F.SplitOwned()
     local n = 0
     for _, x in pairs(OMQDB.flip.owned) do
         local h = type(x) == "table" and F.PieceHours(x) or nil   -- fix 881: per piece (also brings back the ones done too early)
@@ -1269,16 +1406,22 @@ function F.RecheckUnsold()
     return n
 end
 -- a flip that came back: posted again only when it brings at least REPOST_GAIN times its price after the cut
-function F.Waits(id, price)
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
+function F.Waits(id, price, link)
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return false end
+    local x = F.Rec(id, link)
     if not (x and (x.unsold or 0) >= 1 and x.paid and x.paid > 0) or type(price) ~= "number" then return false end
     -- decision 780: at the sell limit (4.20g, + the ring / amulet surcharge) it is posted, it can never get more
     if F.SELL_MAX_CAP and price >= F.SELL_MAX_CAP + F.JewelBonus(id) then return false end
     return price * (1 - F.CUT) < x.paid * F.REPOST_GAIN
 end
-function F.PaidAny(id)
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
-    return x and x.paid
+function F.PaidAny(id, link)                               -- also for a done flip; without a name the highest of the item
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return nil end
+    local x = F.Rec(id, link)
+    if x then return x.paid end
+    if plainName(link) then return nil end
+    local m
+    for _, r in ipairs(F.RecsOf(id)) do m = math.max(m or 0, r.paid or 0) end
+    return m
 end
 ----------------------------------------------------------------------
 -- decision 743 (MadDadVibe): which suffixes sell - per suffix (and armor kind): bought, sold, came back, to the vendor,
@@ -1305,7 +1448,7 @@ function F.Stat(id, kind, c, name, cost, fee)
     F.MigrateStats()                                       -- the old history first, so nothing counts twice
     local d = db()
     d.sfx = d.sfx or {}
-    local x = d.owned and d.owned[id]
+    local x = d.owned and F.Rec(id, name)
     local key = F.SuffixOf(name) or (x and x.sk) or "other"
     local e = d.sfx[key] or { all = newRec() }
     d.sfx[key] = e
@@ -1320,7 +1463,7 @@ function F.Stat(id, kind, c, name, cost, fee)
         addRec(d.brk[b], kind, c, cost, fee)
     end
     -- decision 933: per profile that really bought it (from 1.71.0 on; older pieces carry no profile)
-    local p = (kind == "b" and F.lastProf) or (x and ((type(name) == "string" and x.profs and x.profs[name]) or x.prof))
+    local p = (kind == "b" and F.lastProf) or (x and x.prof)
     if p and F.METHODS[p] then
         d.prof = d.prof or {}
         d.prof[p] = d.prof[p] or newRec()
@@ -1399,8 +1542,8 @@ function F.NoteVendored(id, price, x, link)
     local d = db()
     d.vlog = d.vlog or {}
     local it = items()[id] or {}
-    local paid = F.PaidAny(id) or 0
-    local name = type(link) == "string" and not isSecret(link) and F.LinkName(link) or nil
+    local paid = x.paid or 0
+    local name = plainName(link)
     if not name or name == "" then name = it.name or ("item " .. id) end
     table.insert(d.vlog, 1, { id = id, name = name, sk = F.SuffixOf(name) or x.sk or "other",
         back = x.unsold or 0, loss = (tonumber(price) or 0) - paid, t = stamp() })
@@ -1464,7 +1607,7 @@ function F.CleanLoot()
         local c = math.min(it.spent or 0, n * t.per)
         sub(it, n, c)
         it.loot = nil
-        local key = F.SuffixOf(it.name) or (d.owned[t.id] and d.owned[t.id].sk) or "other"
+        local key = F.SuffixOf(it.name) or "other"
         local e = d.sfx and d.sfx[key]
         if e then sub(e.all, n, c); sub(e[F.KindOf(t.id)], n, c) end
         for _, b in ipairs(F.BracketsOf(t.id)) do sub(d.brk and d.brk[b], n, c) end
@@ -1496,12 +1639,13 @@ function F.FixOwned()
     local d = db()
     if d.ownedFixed or not d.lootClean then return end
     d.ownedFixed = true
+    F.SplitOwned()
     local its = items()
-    for id, x in pairs(d.owned) do
-        local it = its[id]
+    for k, x in pairs(d.owned) do
+        local it = type(x) == "table" and its[x.id or k]
         if it and (x.n or 1) > 2 * (F.MAX_HELD or 2) then   -- only the impossible ones (old loot flips stay, decision 742)
             local left = (it.b or 0) - (it.s or 0) - (it.v or 0) - (it.d or 0)
-            if left <= 0 then d.owned[id] = nil
+            if left <= 0 then d.owned[k] = nil
             elseif (x.n or 1) > left then x.n = left end
         end
     end
@@ -1509,13 +1653,14 @@ end
 -- what is still out (bags and auction house): the price paid and the vendor price of every open piece
 function F.OpenPieces()
     F.FixOwned()
+    F.SplitOwned()
     local spent, vend, n = 0, 0, 0
-    for id, x in pairs(db().owned) do
-        if stamp() - (x.t or 0) <= F.KEEP_DAYS * 86400 then
+    for key, x in pairs(db().owned) do
+        if type(x) == "table" and stamp() - (x.t or 0) <= F.KEEP_DAYS * 86400 then
             local k = x.n or 1
             n = n + k
             spent = spent + k * (x.paid or 0)
-            vend = vend + k * (vendorOf(id) or 0)
+            vend = vend + k * (vendorOf(x.id or key) or 0)
         end
     end
     return spent, vend, n
@@ -2009,14 +2154,16 @@ function F.Unmarked()
         for slot = 1, C.GetContainerNumSlots(bag) or 0 do
             local it = C.GetContainerItemInfo(bag, slot)
             local id = it and it.itemID
-            if id and not isSecret(id) and not isSecret(it.quality) and not F.Owns(id) and not F.Gone(id) then
+            local link = it and it.hyperlink
+            if id and not isSecret(id) and not isSecret(it.quality) and not F.Owns(id, link) and not F.Gone(id, link) then
                 local classID, equipLoc
                 if instant then
                     local ok, _, _, _, el, _, cid = pcall(instant, id)
                     if ok then classID, equipLoc = cid, el end
                 end
                 if F.LootGreen(it, classID, equipLoc, false) then
-                    local e = byId[id]
+                    local pk = F.PieceKey(id, link)           -- decision 963: one row per item + suffix
+                    local e = byId[pk]
                     if e then e.n = e.n + 1
                     else
                         local f = (C_Item and C_Item.GetItemInfo) or GetItemInfo
@@ -2025,9 +2172,10 @@ function F.Unmarked()
                             local ok, n, _, _, _, l = pcall(f, it.hyperlink or id)
                             if ok then name, lvl = n, l end
                         end
+                        name = plainName(it.hyperlink) or name
                         e = { id = id, bag = bag, slot = slot, link = it.hyperlink, icon = it.iconFileID, n = 1,
                               name = name or it.itemName or ("item " .. id), level = lvl, vendor = vendorOf(id) or 0 }
-                        byId[id] = e
+                        byId[pk] = e
                         out[#out + 1] = e
                     end
                 end
@@ -2041,15 +2189,19 @@ function F.Unmarked()
     return out
 end
 function F.Mark(e)
-    if not (e and type(e.id) == "number") or F.Owns(e.id) then return 0 end
+    if not (e and type(e.id) == "number") then return 0 end
+    local who = e.name or e.link
+    if F.Owns(e.id, who) then return 0 end
     local o = db().owned
-    if o[e.id] and F.Gone(e.id) then o[e.id] = nil end      -- a done flip of before starts again
+    local old = F.Rec(e.id, who)
+    if old and F.Gone(e.id, who) then dropRec(old) end     -- a done flip of before starts again
     for _ = 1, e.n or 1 do
-        F.lastName = e.name
+        F.lastName = plainName(e.link) or e.name
         F.Remember(e.id, e.vendor or 0, nil, F.LinkSuffix(e.link))
         F.lastName = nil
     end
-    if o[e.id] then o[e.id].manual = true end
+    local x = F.Rec(e.id, plainName(e.link) or e.name)
+    if x then x.manual = true end
     return e.n or 1
 end
 
@@ -2216,7 +2368,7 @@ function F.ReportData(nowT)
             if e.s == 1 then
                 h.s = h.s + 1
                 if e.m then h.m = h.m + e.m else h.nom = h.nom + 1 end
-                if e.id then h.items[e.id] = (h.items[e.id] or 0) + 1 end
+                if e.id then local k = e.n or e.id; h.items[k] = (h.items[k] or 0) + 1 end   -- 963: by name when known
             else h.u = h.u + 1; h.dep = h.dep + math.max(0, -(tonumber(e.g) or 0)) end   -- fix 805: the lost deposits
         end
     end
@@ -2437,9 +2589,10 @@ end
 function F.ReportItems(h)
     local out = {}
     for id, n in pairs(h.items or {}) do
-        local it = items()[id]
-        local name = it and it.name
-        if not name and C_Item and C_Item.GetItemInfo then name = C_Item.GetItemInfo(id) end
+        local name = type(id) == "string" and id or nil      -- decision 963: the item + suffix of the sale
+        local it = not name and items()[id]
+        name = name or (it and it.name)
+        if not name and type(id) == "number" and C_Item and C_Item.GetItemInfo then name = C_Item.GetItemInfo(id) end
         out[#out + 1] = { n = n, name = (type(name) == "string" and not isSecret(name)) and name or ("item " .. id) }
     end
     table.sort(out, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.name < b.name end)
@@ -2696,10 +2849,13 @@ function F.LinkName(link)
     return (n and n ~= "") and n or nil
 end
 -- what I paid for a bought flip with this suffix (the highest of that item when the suffix is unknown)
-function F.Paid(id, sfx)
-    if not F.Owns(id) then return nil end
-    local x = OMQDB.flip.owned[id]
-    return (sfx and x.sfx and x.sfx[sfx]) or x.paid
+function F.Paid(id, link)                                   -- decision 963: what exactly this item + suffix cost
+    if not F.Owns(id, link) then return nil end
+    local x = F.Rec(id, link)
+    if x then return x.paid end
+    local m
+    for _, r in ipairs(F.RecsOf(id)) do if ownsRec(r) then m = math.max(m or 0, r.paid or 0) end end
+    return m
 end
 -- decision 725 (MadDadVibe): a bought flip is posted at F.SELL_FACTOR times what it cost (3, fix 730; was 2), but at most at the next auction of
 -- exactly its suffix (minus 1 copper; the game's sell search also shows the other suffixes of the item, they do not
@@ -2716,7 +2872,7 @@ function F.JewelBonus(id)
 end
 function F.SellPrice(e, offers)
     local sfx = F.LinkSuffix(e.link)
-    local paid = F.Paid(e.itemID, sfx)
+    local paid = F.Paid(e.itemID, plainName(e.link) or e.name)   -- decision 963: exactly this item + suffix
     local name = e.name
     local myName = F.LinkName(e.link) or (type(name) == "string" and not isSecret(name) and name) or nil   -- fix 784
     local nextP
@@ -2739,7 +2895,7 @@ function F.SellPrice(e, offers)
         if same and o.unit and (not nextP or o.unit < nextP) then nextP = o.unit end
     end
     local price
-    if F.IsLoot(e.itemID) then                             -- decision 735: looted greens at the market price
+    if F.IsLoot(e.itemID, plainName(e.link) or e.name) then   -- decision 735: looted greens at the market price
         if not nextP then return nil end                   -- nothing of its suffix on sale: the helper's normal price
         price = nextP - 1
     elseif paid and paid > 0 then
@@ -2757,26 +2913,53 @@ end
 -- fix 750 (MadDadVibe): at most F.MAX_HELD pieces of one item with its suffix, in the bags or on the auction house;
 -- one more only after one is sold (or gone to the vendor / the enchanter)
 F.MAX_HELD = 2
-function F.Held(id, name)
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
-    if not (x and x.held and type(name) == "string") then return 0 end
-    return x.held[name] or 0
+-- what really is in the bags and on the auction house (my auctions at the last visit), per item + suffix key;
+-- made again at most once a second (the flip search asks for every line)
+local heldMap, heldAt
+function F.HeldCounts()
+    local nowT = GetTime and GetTime() or stamp()
+    if heldMap and heldAt and math.abs(nowT - heldAt) < 1 then return heldMap end
+    local m = {}
+    local C = C_Container
+    if C and C.GetContainerNumSlots and C.GetContainerItemInfo then
+        for bag = 0, (OMQ.LastBag and OMQ.LastBag()) or 4 do
+            for slot = 1, C.GetContainerNumSlots(bag) or 0 do
+                local it = C.GetContainerItemInfo(bag, slot)
+                if it and type(it.itemID) == "number" and not isSecret(it.itemID) and plainName(it.hyperlink) then
+                    local k = F.PieceKey(it.itemID, it.hyperlink)
+                    m[k] = (m[k] or 0) + (tonumber(it.stackCount) or 1)
+                end
+            end
+        end
+    end
+    local snap = F.Char and F.Char().ahSnap
+    if snap and type(snap.list) == "table" then
+        for _, a in ipairs(snap.list) do
+            if type(a.id) == "number" and a.n then
+                local k = F.PieceKey(a.id, a.n)
+                m[k] = (m[k] or 0) + (tonumber(a.q) or 1)
+            end
+        end
+    end
+    heldMap, heldAt = m, nowT
+    return m
 end
-function F.Release(id, name)                               -- one piece less: by its name, else any of the item
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
-    if not (x and x.held) then return end
-    local k = (type(name) == "string" and (x.held[name] or 0) > 0) and name or nil
-    if not k then for n, c in pairs(x.held) do if c > 0 then k = n; break end end end
-    if k then x.held[k] = x.held[k] - 1; if x.held[k] <= 0 then x.held[k] = nil end end
+function F.HeldReset() heldMap = nil end
+function F.Held(id, name)                                   -- decision 963: the pieces of exactly that item + suffix
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) or type(name) ~= "string" then return 0 end
+    local x = F.Rec(id, name)
+    local n = 0
+    if x and (not x.t or stamp() - x.t <= F.KEEP_DAYS * 86400) then n = tonumber(x.n) or 0 end
+    return math.max(n, F.HeldCounts()[F.PieceKey(id, name)] or 0)
 end
-function F.Owns(id)
+function F.Release(id, name)                               -- decision 963: the pieces are the record's own count now
+end
+-- decision 963: with a name or link exactly that item + suffix; with the item id alone: any suffix of it still a flip
+function F.Owns(id, link)
     if type(id) ~= "number" or isSecret(id) or not OMQDB or not OMQDB.flip or not OMQDB.flip.owned then return false end
-    local x = OMQDB.flip.owned[id]
-    if not x then return false end
-    if stamp() - (x.t or 0) > F.KEEP_DAYS * 86400 then OMQDB.flip.owned[id] = nil; return false end
-    if x.released then return false end                     -- came back unsold REPOSTS times: to the vendor (728)
-    if F.Expired(x) then return false end                   -- decision 745: not posted for 48 hours
-    return true
+    if plainName(link) then return ownsRec(F.Rec(id, link)) end
+    for _, x in ipairs(F.RecsOf(id)) do if ownsRec(x) then return true end end
+    return false
 end
 ----------------------------------------------------------------------
 -- decision 745 (MadDadVibe): a flip not posted for 48 hours (real time, from the purchase or the last post) is done,
@@ -2787,21 +2970,27 @@ F.EXPIRE_HOURS = 48
 function F.Expired(x)
     return x and not x.released and (stamp() - (x.t or 0)) > F.EXPIRE_HOURS * 3600 or false
 end
-function F.Left(id)                                         -- seconds until it expires, nil when it is no flip of mine
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
+function F.Left(id, link)                                   -- seconds until it expires, nil when it is no flip of mine
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return nil end
+    local x = F.Rec(id, link)
     if not x or x.released then return nil end
     return math.max(0, F.EXPIRE_HOURS * 3600 - (stamp() - (x.t or 0)))
 end
 -- a flip that is done: still in the records, no protection any more
-function F.Gone(id)
+-- decision 963: with a name or link exactly that item + suffix; with the item id alone: done, and no suffix of it a flip
+function F.Gone(id, link)
     if type(id) ~= "number" or isSecret(id) then return false end
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
-    if not x then return false end
-    if stamp() - (x.t or 0) > F.KEEP_DAYS * 86400 then return false end
-    return (x.released or F.Expired(x)) and true or false
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return false end
+    if plainName(link) then return goneRec(F.Rec(id, link)) end
+    local any = false
+    for _, x in ipairs(F.RecsOf(id)) do
+        if ownsRec(x) then return false end
+        if goneRec(x) then any = true end
+    end
+    return any
 end
 -- "vendor" or "disenchant": what brings more, and disenchanting only when the disenchant category is on
-function F.ExitWay(id)
+function F.ExitWay(id, link)
     local vendor = vendorOf(id) or 0
     local D, DS = OMQ.Disenchant, OMQ.DESell
     local way = "vendor"
@@ -2809,49 +2998,69 @@ function F.ExitWay(id)
         local ok, v, _, _, priced = pcall(D.Value, id)
         if ok and type(v) == "number" and priced and priced > 0 and v > vendor then way = "disenchant" end
     end
-    local x = OMQDB and OMQDB.flip and OMQDB.flip.owned and OMQDB.flip.owned[id]
-    if x then x.exit = way end
+    if OMQDB and OMQDB.flip and OMQDB.flip.owned then
+        if plainName(link) then
+            local x = F.Rec(id, link)
+            if x then x.exit = way end
+        else for _, x in ipairs(F.RecsOf(id)) do x.exit = way end end
+    end
     return way
 end
 -- a done flip that left the bags another way than the vendor (disenchanted, or mailed to the enchanter): counted once
-function F.CheckGone()
-    local d = OMQDB and OMQDB.flip
-    local count = C_Item and C_Item.GetItemCount
-    if not (d and d.owned and count) then return end
-    for id, x in pairs(d.owned) do
-        if x.exit == "disenchant" and F.Gone(id) then
-            local ok, n = pcall(count, id)
-            n = ok and tonumber(n) or nil
-            if n and n < (x.n or 1) then
-                local D = OMQ.Disenchant
-                local okV, v = pcall(function() return D and D.Value and D.Value(id) end)
-                v = okV and tonumber(v) or 0
-                for _ = 1, (x.n or 1) - n do F.Disenchanted(id, v) end
+function F.BagCount(id, name)                              -- decision 963: pieces in the bags of exactly that name
+    local C = C_Container
+    if not (C and C.GetContainerNumSlots and C.GetContainerItemInfo) then return nil end
+    local want = F.PieceKey(id, name)
+    local n = 0
+    for bag = 0, (OMQ.LastBag and OMQ.LastBag()) or 4 do
+        for slot = 1, C.GetContainerNumSlots(bag) or 0 do
+            local it = C.GetContainerItemInfo(bag, slot)
+            if it and it.itemID == id and not isSecret(it.itemID) and F.PieceKey(id, it.hyperlink) == want then
+                n = n + (tonumber(it.stackCount) or 1)
             end
         end
     end
+    return n
 end
-function F.Disenchanted(id, value)
-    local x = db().owned[id]
+function F.CheckGone()
+    local d = OMQDB and OMQDB.flip
+    if not (d and d.owned) then return end
+    F.SplitOwned()
+    local list = {}
+    for k, x in pairs(d.owned) do
+        if type(k) == "string" and type(x) == "table" and x.exit == "disenchant" and x.id and goneRec(x) then list[#list + 1] = x end
+    end
+    for _, x in ipairs(list) do
+        local n = F.BagCount(x.id, x.name)
+        if n and n < (x.n or 1) then
+            local D = OMQ.Disenchant
+            local okV, v = pcall(function() return D and D.Value and D.Value(x.id) end)
+            v = okV and tonumber(v) or 0
+            for _ = 1, (x.n or 1) - n do F.Disenchanted(x.id, v, x.name) end
+        end
+    end
+end
+function F.Disenchanted(id, value, link)
+    local x = F.Rec(id, link)
     if not x then return end
-    F.BlackDone(id, "disenchant", value)                   -- decision 791
-    local paid = F.PaidAny(id) or 0
+    local name = plainName(link) or x.name
+    F.BlackDone(id, "disenchant", value, link or x.name)   -- decision 791
+    local paid = x.paid or 0
     F.Note(id, "d", value)
-    F.Stat(id, "d", value, nil, paid)
-    F.NameStat(id, "d", value, F.HeldName(id), paid)       -- decision 950
+    F.Stat(id, "d", value, name, paid)
+    F.NameStat(id, "d", value, name, paid)                 -- decision 950
     F.Lost(paid - (tonumber(value) or 0))                  -- fix 754
-    F.Release(id)                                          -- fix 750
     local it = items()[id]
     it.cost = (it.cost or 0) + paid
     if x.ahHours and (x.n or 1) > 1 then x.ahHours = x.ahHours - x.ahHours / x.n end   -- fix 881: its share of the hours goes with it
     x.n = (x.n or 1) - 1
-    if x.n <= 0 then db().owned[id] = nil end
+    if x.n <= 0 then dropRec(x) end
 end
 -- the lowest price a bought flip is posted at: what it cost plus the house's cut
-function F.Floor(id)
-    if not F.Owns(id) then return nil end
-    local x = OMQDB.flip.owned[id]
-    if not x.paid or x.paid <= 0 then return nil end
+function F.Floor(id, link)
+    if not F.Owns(id, link) then return nil end
+    local x = F.Rec(id, link)
+    if not (x and x.paid) or x.paid <= 0 then return nil end
     return math.ceil(x.paid / (1 - F.CUT)) + 1
 end
 
@@ -3011,14 +3220,14 @@ function F.BlackRows()
     local out = {}
     local d = db()
     if F.MAX_HELD then
-        for id, x in pairs(d.owned) do
-            if x.held and F.Owns(id) then
-                for name, c in pairs(x.held) do
-                    if c >= F.MAX_HELD then
-                        local key = x.keys and x.keys[name]
-                        out[#out + 1] = { temp = true, id = id, name = name, n = c, ks = "temp:" .. id .. ":" .. name,
-                                          itemKey = key or { itemID = id, itemLevel = 0, itemSuffix = 0 } }
-                    end
+        F.SplitOwned()
+        for k, x in pairs(d.owned) do                      -- decision 963: one record per item + suffix
+            local id, name = type(x) == "table" and x.id, type(x) == "table" and x.name
+            if id and type(name) == "string" and ownsRec(x) then
+                local c = F.Held(id, name)
+                if c >= F.MAX_HELD then
+                    out[#out + 1] = { temp = true, id = id, name = name, n = c, ks = "temp:" .. id .. ":" .. name,
+                                      itemKey = x.key or { itemID = id, itemLevel = 0, itemSuffix = 0 } }
                 end
             end
         end
@@ -3145,11 +3354,11 @@ local function makeRow(i)
         else
             GameTooltip:AddLine(string.format("only %d offers, %d of them under 1 gold", x.n or 0, #(x.offers or {})), 1, 0.82, 0)
         end
-        local p, done = F.ItemProfit(x.itemID)               -- decision 904
+        local p, done = F.ItemProfit(x.itemID, x.name)       -- decision 904; 963: this suffix
         if p then
             local c = p > 0 and F.TREND_UP or (p < 0 and F.TREND_DOWN) or { 0.8, 0.8, 0.8 }
             GameTooltip:AddLine(string.format("Past flips: %s profit (%d done)", signed(p), done), c[1], c[2], c[3])
-            local place = F.ProfitRanks()[x.itemID]
+            local place = F.ProfitRanks()[F.NameKey(x.itemID, x.name)]
             if place then GameTooltip:AddLine(string.format("Top %d: #%d by profit", F.TOP_N, place), GOLD[1], GOLD[2], GOLD[3]) end
         end
         GameTooltip:AddLine("Left click: buy the next cheap one (the first click looks for the auctions)", 0.6, 0.6, 0.6)
@@ -3319,8 +3528,8 @@ local function build(parent)
 end
 
 -- decision 904: arrow and gold frame of one Buy row
-function F.PaintTrend(r, id, ranks)
-    local p = F.ItemProfit(id)
+function F.PaintTrend(r, id, ranks, name)
+    local p = F.ItemProfit(id, name)
     if r.trend then
         if p and p ~= 0 then
             local tex = p > 0 and "Interface\\Buttons\\Arrow-Up-Up" or "Interface\\Buttons\\Arrow-Down-Up"
@@ -3334,7 +3543,7 @@ function F.PaintTrend(r, id, ranks)
             r.trendKind = false
         end
     end
-    local top = (ranks or F.ProfitRanks())[id] ~= nil
+    local top = type(name) == "string" and (ranks or F.ProfitRanks())[F.NameKey(id, name)] ~= nil
     for _, e in ipairs(r.goldEdges or {}) do if top then e:Show() else e:Hide() end end
     r.topFrame = top
 end
@@ -3398,7 +3607,7 @@ function F.Paint()
             r.icon:SetTexture(x.icon)
             if st == "ready - click to buy" then r.bg:SetColorTexture(0.1, 0.3, 0.12, 1) else r.bg:SetColorTexture(0.11, 0.122, 0.153, 1) end
             r:Show()
-            F.PaintTrend(r, x.itemID, ranks)
+            F.PaintTrend(r, x.itemID, ranks, x.name)
         else
             r:Hide()
         end
@@ -3760,10 +3969,14 @@ local function hoursOf(x)
     return math.floor(F.PieceHours(x) + 0.5)               -- fix 881: per piece
 end
 -- long: for a done flip "Flip done: 18 h unsold in the AH (limit 16 h), bought for 12s"; short: "flip done: 18 h unsold"
-function F.DoneReason(id)
-    if not F.Gone(id) then return nil end
-    local x = db().owned[id]
-    local paid = F.PaidAny and F.PaidAny(id) or x.paid or 0
+function F.DoneReason(id, link)
+    if not F.Gone(id, link) then return nil end
+    local x = F.Rec(id, link)
+    if not x then                                          -- the item id alone with several suffixes: the first done one
+        for _, r in ipairs(F.RecsOf(id)) do if goneRec(r) then x = r; break end end
+    end
+    if not x then return nil end
+    local paid = x.paid or 0
     if x.released then
         local h = hoursOf(x)
         if F.UNSOLD_HOURS then
@@ -3776,13 +3989,14 @@ function F.DoneReason(id)
            string.format("flip done: %d h not posted", F.EXPIRE_HOURS)
 end
 -- the item tooltip: "6 of 16 h unsold, 30 h left to relist" while it is a flip; the done reason after
-function F.StatusText(id)
+function F.StatusText(id, link)                            -- decision 963: exactly this item + suffix
     if type(id) ~= "number" or isSecret(id) then return nil end
-    local _, short = F.DoneReason(id)
+    local _, short = F.DoneReason(id, link)
     if short then return (short:gsub("^flip done", "done")) end
-    if not F.Owns(id) then return nil end
-    local x = db().owned[id]
-    local left = math.floor((F.Left(id) or 0) / 3600)
+    if not F.Owns(id, link) then return nil end
+    local x = F.Rec(id, link)
+    if not x then return nil end
+    local left = math.floor((F.Left(id, link) or 0) / 3600)
     if F.UNSOLD_HOURS then
         return string.format("%d of %d h unsold, %d h left to relist", hoursOf(x), F.UNSOLD_HOURS, left)
     end
@@ -3800,7 +4014,7 @@ function F.VendorDue()
         for slot = 1, C.GetContainerNumSlots(bag) or 0 do
             local it = C.GetContainerItemInfo(bag, slot)
             local id = it and it.itemID
-            if id and not isSecret(id) and F.Gone(id) and F.ExitWay(id) == "vendor" then
+            if id and not isSecret(id) and F.Gone(id, it.hyperlink) and F.ExitWay(id, it.hyperlink) == "vendor" then
                 local v = (vendorOf(id) or 0) * (tonumber(it.stackCount) or 1)
                 out[#out + 1] = { id = id, link = it.hyperlink, name = it.itemName, value = v }
                 total = total + v
@@ -3816,7 +4030,7 @@ function F.VendorCard()
     local lines = {}
     for i, e in ipairs(list) do
         if i > 10 then lines[#lines + 1] = string.format("... and %d more", #list - 10); break end
-        local _, why = F.DoneReason(e.id)              -- decision 775
+        local _, why = F.DoneReason(e.id, e.link)      -- decision 775
         lines[#lines + 1] = (e.link or e.name or ("item " .. e.id)) .. "  " .. money(e.value) .. (why and ("  (" .. why .. ")") or "")
     end
     lines[#lines + 1] = "Done flips (unsold too long or not posted again in time) - worth more at the vendor."
@@ -3862,7 +4076,7 @@ function F.SnapOwned()
             local id, b, q = a.itemKey.itemID, tonumber(a.buyoutAmount) or 0, tonumber(a.quantity) or 1
             if not isSecret(id) and not isSecret(b) and not isSecret(q) then
                 if a.status == 1 then sold = sold + math.floor(b * q * (1 - F.CUT))   -- sold: the money comes by mail
-                elseif owned[id] then
+                elseif #F.RecsOf(id) > 0 then                -- decision 963: any suffix of it is a flip of mine
                     local nm = type(a.itemLink) == "string" and not isSecret(a.itemLink) and F.LinkName(a.itemLink) or nil
                     list[#list + 1] = { id = id, q = q, p = b * q, n = nm,   -- decision 789: the name, for the blacklist
                                         l = (not isSecret(a.timeLeftSeconds)) and tonumber(a.timeLeftSeconds) or nil }   -- fix 806
@@ -3871,6 +4085,7 @@ function F.SnapOwned()
         end
     end
     F.Char().ahSnap = { t = stamp(), sold = sold, list = list }
+    F.HeldReset()
     pcall(F.SyncPosts, list)                                -- fix 806: the 24 h report's AH curve follows the AH
     if F.PaintReport then pcall(F.PaintReport) end
     return true
@@ -3919,13 +4134,14 @@ function F.Worth()
             for slot = 1, C.GetContainerNumSlots(bag) or 0 do
                 local it = C.GetContainerItemInfo(bag, slot)
                 local id = it and it.itemID
-                if id and not isSecret(id) and owned[id] then
+                local x = id and not isSecret(id) and F.Rec(id, it.hyperlink)   -- decision 963: exactly this suffix
+                if x then
                     local q = tonumber(it.stackCount) or 1
                     local v = (vendorOf(id) or 0) * q
                     w.bagN = w.bagN + q
                     w.bagVendor = w.bagVendor + v
-                    if F.Owns(id) then
-                        local paid = F.Paid(id, F.LinkSuffix(it.hyperlink)) or 0
+                    if F.Owns(id, it.hyperlink) then
+                        local paid = F.Paid(id, it.hyperlink) or 0
                         w.bagMin = w.bagMin + math.ceil(paid * F.REPOST_GAIN) * q
                     else
                         w.bagMin = w.bagMin + v                          -- a done flip goes to the vendor
@@ -4018,7 +4234,7 @@ end
 local considerAt = nil
 ev:SetScript("OnEvent", function(_, event, a1)
     local ok, err = pcall(function()
-        if event == "PLAYER_LOGIN" then F.ApplyCfg(); F.MigrateHours(); F.FixRebought(); F.RegisterAlert(); return       -- fix 759: the options
+        if event == "PLAYER_LOGIN" then F.ApplyCfg(); F.MigrateHours(); F.FixRebought(); F.SplitOwned(); F.ClearAutoBlack(); F.RegisterAlert(); return       -- fix 759: the options
         elseif event == "BAG_UPDATE_DELAYED" then F.CheckGone(); return   -- decision 745
         elseif event == "AUCTION_HOUSE_CLOSED" then
             F.loop, F.loopAt = nil, nil                    -- decision 794

@@ -208,9 +208,10 @@ function DS.Takes(it, extra, ctx, mode)
     extra = extra or {}
     local V, AH = OMQ.Vendor, OMQ.AuctionHelper
     if V and V.BoughtBack and V.BoughtBack(id) then return nil end
-    if OMQ.Flip and OMQ.Flip.Owns(id) then return nil end        -- a bought flip is sold again (decision 721)
-    if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(id) then         -- decision 745: a done flip worth more disenchanted
-        if OMQ.Flip.ExitWay(id) ~= "disenchant" then return nil end
+    local link = it.hyperlink or extra.link                      -- decision 963: exactly this item + suffix
+    if OMQ.Flip and OMQ.Flip.Owns(id, link) then return nil end        -- a bought flip is sold again (decision 721)
+    if OMQ.Flip and OMQ.Flip.Gone and OMQ.Flip.Gone(id, link) then         -- decision 745: a done flip worth more disenchanted
+        if OMQ.Flip.ExitWay(id, link) ~= "disenchant" then return nil end
         local v = D.Value(id)
         local vend = extra.vendor
         if vend == nil then vend = select(11, info(extra.link or it.hyperlink or id)) end
@@ -311,7 +312,7 @@ function DS.Card()
         local rest = #list - 1
         local F = OMQ.Flip                                 -- decision 775: a former flip says why it is disenchanted now
         local why, short
-        if F and F.DoneReason then why, short = F.DoneReason(e.itemID) end
+        if F and F.DoneReason then why, short = F.DoneReason(e.itemID, e.link) end
         local tips = { string.format("Disenchant value ~%s; vendor / auction house %s.", money(e.value), money(e.other or 0)) }
         if why then tips[#tips + 1] = why end
         return {
@@ -346,7 +347,7 @@ function DS.MailTips(tw, list)
                 "At the open mailbox a window lists them." }
     local F = OMQ.Flip
     for _, e in ipairs(list) do
-        local why = F and F.DoneReason and F.DoneReason(e.itemID)
+        local why = F and F.DoneReason and F.DoneReason(e.itemID, e.link)
         if why then t[#t + 1] = (e.link or e.name or ("item " .. e.itemID)) .. ": " .. why end
     end
     return t

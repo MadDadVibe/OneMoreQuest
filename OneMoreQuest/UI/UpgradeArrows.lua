@@ -71,7 +71,7 @@ function A.FlipDone(bag, slot)
     local it = call(C_Container.GetContainerItemInfo, bag, slot)
     local id = type(it) == "table" and it.itemID
     if not plain(id) or type(id) ~= "number" then return false end
-    return call(F.Gone, id) and true or false
+    return call(F.Gone, id, it.hyperlink) and true or false   -- decision 963: this suffix
 end
 function A.Tint(btn, on)
     local t = tints[btn]
