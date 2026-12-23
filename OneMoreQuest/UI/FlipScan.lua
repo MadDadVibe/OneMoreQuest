@@ -276,8 +276,7 @@ local function splitOld(o, id)
         if type(nm) == "string" and (tonumber(c) or 0) > 0 then names[#names + 1] = { nm, tonumber(c) } end
     end
     if #names == 0 then
-        local it = db().items and db().items[id]
-        names[1] = { it and it.name or nil, x.n or 1 }
+        names[1] = { nil, x.n or 1 }                       -- fix 964: no name known - the first piece asked for takes it
     end
     table.sort(names, function(a, b) return tostring(a[1]) < tostring(b[1]) end)
     local single = #names == 1
@@ -345,6 +344,21 @@ function F.Rec(id, nameOrLink)
             u.name, u.pk, u.id = name, k, id
             o[k] = u
             return u
+        end
+        -- fix 964 (MadDadVibe: posted for 8 g, posted without profit): a piece in the bags or on the AH whose suffix the
+        -- old record of its item did not list (held names were incomplete) is still that old flip - not a normal sale
+        local pre = db().ownedPre and db().ownedPre[id]
+        local c = F.HeldCounts()[k] or 0
+        if type(pre) == "table" and not pre.released and c > 0 and stamp() - (pre.t or 0) <= F.KEEP_DAYS * 86400 then
+            local r = {}
+            for f, v in pairs(pre) do r[f] = v end
+            r.held, r.keys, r.sfx, r.profs = nil, nil, nil, nil
+            r.id, r.name, r.pk, r.n = id, name, k, c
+            r.key = pre.keys and pre.keys[name] or nil
+            r.prof = (pre.profs and pre.profs[name]) or pre.prof
+            r.ahHours, r.unsold, r.durs, r.posts, r.released, r.exit, r.why, r.t = 0, 0, nil, 0, nil, nil, nil, stamp()
+            o[k] = r
+            return r
         end
         return nil
     end
