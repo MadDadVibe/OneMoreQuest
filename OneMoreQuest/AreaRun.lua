@@ -1833,9 +1833,10 @@ OMQ:On("READY", function()
         EventRegistry:RegisterCallback("QuestMapLogTitleButton.OnEnter", function(_, button, questID)
             pcall(A.QuestLogTip, button, questID)
         end, A)
-        -- decision 970: the same on the world map's "?" of a finished quest (Blizzard's quest pin, QuestDataProvider)
+        -- decision 970: the same on the world map's quest pins (Blizzard's QuestDataProvider); fix 971: not only the
+        -- "?" of a finished quest, also the pin of a quest still in progress
         EventRegistry:RegisterCallback("MapCanvas.QuestPin.OnEnter", function(_, pin, questID)
-            if A.PinFinished(questID) then pcall(A.QuestLogTip, pin, questID) end
+            if type(questID) == "number" then pcall(A.QuestLogTip, pin, questID) end
         end, A)
     end
 end)
