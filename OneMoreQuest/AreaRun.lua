@@ -1801,8 +1801,15 @@ end
 function A.QuestLogTip(button, questID)
     local tip = GameTooltip
     if not tip or (tip.GetOwner and tip:GetOwner() ~= button) then return false end
-    local text, r, g, b = A.UnlocksText(questID or (button and button.questID))
+    local id = questID or (button and button.questID)
+    local FM = OMQ.FollowUpMap
+    if FM and FM.Show then pcall(FM.Show, button, id) end      -- the follow-ups' givers on the map (decision 968)
+    local text, r, g, b = A.UnlocksText(id)
     if not text then return false end
+    if FM and FM.ZoneNote and A.Opens(id) > 0 then
+        local ok, note = pcall(FM.ZoneNote, id)
+        if ok and note then text = text .. note end
+    end
     tip:AddLine(text, r, g, b)
     tip:Show()
     return true
