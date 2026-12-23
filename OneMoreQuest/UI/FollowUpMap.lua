@@ -19,6 +19,7 @@ OMQ.FollowUpMap = FM
 FM.SIZE = 22          -- a mark on the map
 FM.PULSE = 1.5        -- seconds the marks pulse after the hover starts
 FM.BEAT = 0.5         -- seconds of one pulse
+FM.REPULSE = 20       -- seconds before the same quest pulses again on a new hover (fix 972)
 FM.GROW = 0.45        -- how much bigger a mark gets at the top of a pulse
 FM.LINGER = 4         -- seconds the marks stay after the mouse left the quest (not on a mark)
 FM.OBJ_SIZE = 13      -- an objective dot (decision 969)
@@ -46,6 +47,7 @@ end
 
 local layer, pins = nil, {}
 local cur = nil           -- { qid, button, map, marks, t0, left = time the mouse left the quest }
+local last = nil          -- { qid, map, t0 } of the last shown quest, so a new hover keeps its pulse (fix 972)
 
 -- the marks of the follow-ups of qid on map, and how many start in which other zone
 -- marks = { { x, y, key, quests = { id } } }, others = { { zone = name, n } } (most first)
@@ -265,7 +267,12 @@ function FM.Show(button, qid)
     local map = shownMap()
     local marks = FM.Places(qid, map)
     if #marks == 0 then FM.Hide(); return 0 end
-    cur = { qid = qid, button = button, map = map, marks = marks, t0 = now() }
+    -- fix 972: hovering the same quest again (OnEnter fires anew on every hover) keeps the running pulse, it does not
+    -- start it over; only after FM.REPULSE seconds does a new hover pulse again
+    local t0 = now()
+    if last and last.qid == qid and last.map == map and t0 - last.t0 < FM.REPULSE then t0 = last.t0 end
+    last = { qid = qid, map = map, t0 = t0 }
+    cur = { qid = qid, button = button, map = map, marks = marks, t0 = t0 }
     return FM.Place()
 end
 
