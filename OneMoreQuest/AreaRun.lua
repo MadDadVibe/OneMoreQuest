@@ -1788,3 +1788,29 @@ function A.OpensLines(id, who, log)
     end
     return out, more
 end
+
+-- Quest log hover (decision 965): the game's quest log tooltip gets one line "Unlocks N quests" (direct follow-ups
+-- for me, counted like the Area Run card's "opens N"), so turning in now or later can be decided at a glance;
+-- a quest the data does not know gets no line
+function A.UnlocksText(id)
+    if not number(id) or not data(id) then return nil end
+    local n = A.Opens(id)
+    if n == 0 then return "Unlocks no quests", 0.6, 0.6, 0.6 end
+    return ("Unlocks %d quest%s"):format(n, n == 1 and "" or "s"), 0.49, 0.78, 0.44
+end
+function A.QuestLogTip(button, questID)
+    local tip = GameTooltip
+    if not tip or (tip.GetOwner and tip:GetOwner() ~= button) then return false end
+    local text, r, g, b = A.UnlocksText(questID or (button and button.questID))
+    if not text then return false end
+    tip:AddLine(text, r, g, b)
+    tip:Show()
+    return true
+end
+OMQ:On("READY", function()
+    if EventRegistry and EventRegistry.RegisterCallback then
+        EventRegistry:RegisterCallback("QuestMapLogTitleButton.OnEnter", function(_, button, questID)
+            pcall(A.QuestLogTip, button, questID)
+        end, A)
+    end
+end)
