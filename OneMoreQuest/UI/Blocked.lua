@@ -22,7 +22,10 @@ local function trim()
     while #entries > MAX do table.remove(entries, 1) end
 end
 
+-- fix 973: in tainted execution the event arguments can be secret: they cannot be read and are kept as "?"
+local function plain(v) if issecretvalue and issecretvalue(v) then return "?" end return v end
 function B.Record(event, addon, func)
+    addon, func = plain(addon), plain(func)
     local e = {
         event = tostring(event),
         addon = tostring(addon),

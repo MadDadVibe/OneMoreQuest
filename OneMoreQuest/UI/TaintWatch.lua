@@ -32,12 +32,18 @@ local scanQueued = false
 local function now() return GetTime and GetTime() or 0 end
 local function stamp() return date and date("%Y-%m-%d %H:%M:%S") or "?" end
 local function locked() return InCombatLockdown and InCombatLockdown() and true or false end
+-- fix 973: in tainted execution (a Blizzard window opened under an addon's taint, e.g. the inspect window) the game
+-- hands out debugstack and event arguments as secret values; they cannot be read, so they are never touched
+local function secret(v) return issecretvalue and issecretvalue(v) or false end
+W._secret = secret
+W.SECRET_CALLER = "(secret stack: tainted execution)"
 
 ----------------------------------------------------------------------
 -- The trail: who called what
 ----------------------------------------------------------------------
 -- the first addon line of a stack that is not this file: "RXPGuides/functions.lua:5220"
 function W.Caller(stack)
+    if secret(stack) then return W.SECRET_CALLER end           -- fix 973
     for line in tostring(stack or ""):gmatch("[^\n]+") do
         local path, ln = line:match("AddOns[/\\]([^%]:]+%.lua)%]?:(%d+)")
         if path and not path:find("^Blizzard_") and not path:find("TaintWatch%.lua$") then
@@ -120,6 +126,28 @@ W.BAR_FIELDS = { "numButtonsShowable", "actionButtons", "shownButtonContainers",
 -- carried OMQ's taint); a finding here is reported as "bags tainted by", apart from the bars
 W.BAG_FIELDS = { { "BankPanel", "bankType" }, { "BankPanel", "selectedTabID" }, { "BankFrame", "TabIDToBankType" } }
 W.BAG_LISTS = { { "ContainerFrameCombinedBags", "Items" } }
+-- fix 973 (diagnosis, MadDadVibe): the bank opened already tainted once more (BankPanel.bankType, 2026-12-24) with no
+-- OMQ call near it. Suspect: a window that opens/closes the bags (AuctionHouseFrame, MailFrame, MerchantFrame call
+-- OpenAllBags/CloseAllBags) ran tainted and left the shared global FRAME_THAT_OPENED_BAGS tainted, which the bank's
+-- OnShow reads before it writes bankType. So that global is watched too, and the direct fields of these windows are
+-- looked at whenever one of them opens or closes; each tainted window is reported once per session, with the trail.
+W.BAG_GLOBALS = { "FRAME_THAT_OPENED_BAGS" }
+W.WINDOWS = { "AuctionHouseFrame", "BankFrame", "BankPanel", "MailFrame", "SendMailFrame", "MerchantFrame",
+    "ContainerFrameCombinedBags" }
+W.WINDOW_MAX = 300      -- fields looked at per window
+W.WINDOW_REASONS = { BANKFRAME_OPENED = true, ADDON_ACTION_BLOCKED = true, ADDON_ACTION_FORBIDDEN = true, manual = true }
+function W.IsBagField(frameName, key)          -- already watched as a bag field: not twice
+    for _, e in ipairs(W.BAG_FIELDS) do if e[1] == frameName and e[2] == key then return true end end
+    return false
+end
+function W.WatchWindows(reason)
+    if reason == nil then return false end
+    if W.WINDOW_REASONS[reason] then return true end
+    for _, e in ipairs(W.WINDOW_EVENTS) do if e == reason then return true end end
+    return false
+end
+W.WINDOW_EVENTS = { "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "BANKFRAME_CLOSED", "MAIL_SHOW", "MAIL_CLOSED",
+    "MERCHANT_SHOW", "MERCHANT_CLOSED" }
 W.GLOBALS = { "ActionButton_UpdateCooldown", "ActionButton_ApplyCooldown", "ActionBarButtonEventsFrame" }
 W.GAMEPAD = "GamepadMainActionBarFrame"
 
@@ -165,7 +193,7 @@ end
 W._collectButtons = collectButtons
 
 -- { { name = "MultiBarBottomLeftButton2.action", addon = "OneMoreQuest" }, ... }, buttons looked at
-function W.Scan()
+function W.Scan(reason)
     local out = {}
     local buttons = collectButtons()
     for _, e in ipairs(buttons) do
@@ -212,6 +240,25 @@ function W.Scan()
             end
         end
     end
+    for _, g in ipairs(W.BAG_GLOBALS) do
+        local a = taintOf(nil, g)
+        if a then out[#out + 1] = { name = g, addon = a, bags = true, group = "bags:" .. g } end
+    end
+    -- the windows only when one opens or closes, after a blocked action or on /omq taint scan (not every 5 s)
+    for _, wn in ipairs(W.WatchWindows(reason) and W.WINDOWS or {}) do
+        local f = rawget(_G, wn)
+        if type(f) == "table" then
+            local n = 0
+            for k in next, f do
+                n = n + 1
+                if n > W.WINDOW_MAX then break end
+                if type(k) == "string" and not secret(k) and not W.IsBagField(wn, k) then
+                    local a = taintOf(f, k)
+                    if a then out[#out + 1] = { name = wn .. "." .. k, addon = a, win = true, group = "win:" .. wn } end
+                end
+            end
+        end
+    end
     return out, #buttons
 end
 
@@ -229,11 +276,12 @@ end
 
 -- one finding per addon and session; returns the new finding or nil
 function W.Check(reason)
-    local found = W.Scan()
+    local found = W.Scan(reason)
     if #found == 0 then return nil end
     local by, order, who = {}, {}, {}
     for _, f in ipairs(found) do
-        local key = f.bags and (f.addon .. "/bags") or f.addon        -- fix 949: bags apart from the bars
+        -- fix 949: bags apart from the bars; fix 973: the bag global and each window apart (one report each)
+        local key = f.group and (f.addon .. "/" .. f.group) or f.bags and (f.addon .. "/bags") or f.addon
         if not by[key] then by[key] = {}; order[#order + 1] = key; who[key] = f.addon end
         table.insert(by[key], f.name)
     end
@@ -253,7 +301,7 @@ function W.Check(reason)
             while #findings > W.MAX_FINDINGS do table.remove(findings, 1) end
             if OMQ.db then OMQ.db.taintWatch = findings end
             if OMQ.Errors and OMQ.Errors.Record then
-                local msg = string.format("%s tainted by %s (%d fields, %s): %s", key:find("/bags$") and "bags" or "bars",
+                local msg = string.format("%s tainted by %s (%d fields, %s): %s", (key:find("/win:") and "windows") or ((key:find("/bags$") or key:find("/bags:")) and "bags") or "bars",
                     addon, #names, f.reason,
                     table.concat(shown, ", "))
                 pcall(OMQ.Errors.Record, "taint", msg, table.concat(f.trail, "\n"))
@@ -266,12 +314,19 @@ end
 
 function W.Findings() return findings end
 
+local queuedReason = nil
 local function soon(reason)
-    if scanQueued then return end
-    scanQueued = true
+    -- fix 973: a window event that comes while a scan waits still makes it look at the windows
+    if scanQueued then
+        if W.WatchWindows(reason) and not W.WatchWindows(queuedReason) then queuedReason = reason end
+        return
+    end
+    scanQueued, queuedReason = true, reason
     C_Timer.After(0.2, function()
         scanQueued = false
-        pcall(W.Check, reason)
+        local r = queuedReason
+        queuedReason = nil
+        pcall(W.Check, r)
     end)
 end
 W.Soon = soon
@@ -331,6 +386,8 @@ for _, e in ipairs({ "ACTIONBAR_SHOWGRID", "ACTIONBAR_HIDEGRID", "ACTIONBAR_SLOT
                      "PLAYER_REGEN_ENABLED", "UPDATE_BINDINGS", "UPDATE_MACROS", "BANKFRAME_OPENED" }) do
     pcall(ev.RegisterEvent, ev, e)
 end
+local windowEvent = {}
+for _, e in ipairs(W.WINDOW_EVENTS) do windowEvent[e] = true; pcall(ev.RegisterEvent, ev, e) end
 ev:SetScript("OnEvent", function(_, event, arg1)
     if event == "PLAYER_LOGIN" then
         W.loginAt = now()
@@ -345,9 +402,10 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     elseif event == "PLAYER_REGEN_DISABLED" then W.Add("fight start"); return
     elseif event == "PLAYER_REGEN_ENABLED" then W.Add("fight end"); return
     end
-    if event == "ACTIONBAR_SLOT_CHANGED" then W.Add("ACTIONBAR_SLOT_CHANGED " .. tostring(arg1))
-    elseif event == "ACTIONBAR_SHOWGRID" or event == "ACTIONBAR_HIDEGRID" or event == "BANKFRAME_OPENED" then W.Add(event)
-    else W.Add(event .. " " .. tostring(arg1)) end
+    if event == "ACTIONBAR_SLOT_CHANGED" then W.Add("ACTIONBAR_SLOT_CHANGED " .. (secret(arg1) and "?" or tostring(arg1)))
+    elseif event == "ACTIONBAR_SHOWGRID" or event == "ACTIONBAR_HIDEGRID" or event == "BANKFRAME_OPENED"
+        or windowEvent[event] then W.Add(event)
+    else W.Add(event .. " " .. (secret(arg1) and "?" or tostring(arg1))) end     -- fix 973
     soon(event)
 end)
 
@@ -367,7 +425,7 @@ OMQ:RegisterCommand("taint", function(arg)
         return
     end
     if cmd == "scan" then
-        local found, n = W.Scan()
+        local found, n = W.Scan("manual")
         OMQ:Print(string.format("bar watch: %d buttons looked at, %d tainted fields", n, #found))
         for i = 1, math.min(#found, 10) do print("  " .. found[i].name .. " <- " .. found[i].addon) end
         return

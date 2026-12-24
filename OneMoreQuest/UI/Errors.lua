@@ -64,6 +64,9 @@ end
 
 -- keep one error; returns the entry
 function E.Record(kind, msg, stack)
+    -- fix 973: a secret message or stack (tainted execution) cannot be read: kept as a note instead
+    if issecretvalue and issecretvalue(msg) then msg = "(secret error text)" end
+    if issecretvalue and issecretvalue(stack) then stack = "(secret stack: tainted execution)" end
     msg = tostring(msg or "?"):sub(1, MAX_MSG)
     local cap = (kind == "game" or kind == "taint") and MAX_TRAIL or MAX_STACK
     stack = stack and tostring(stack):sub(1, cap) or nil
