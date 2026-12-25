@@ -89,10 +89,19 @@ local function db()
     if type(d) ~= "table" then d = {}; OMQDB.drops = d end
     d.m = d.m or {}
     d.ui = d.ui or {}
+    d.dads = d.dads or {}      -- sync (decision 1002): [account] = { name, t, known, m = { [npc] = "o:0:0|items" } }
+    d.chg = d.chg or {}        -- my mobs changed since my last send
+    d.mrev = d.mrev or {}      -- [npc] = my revision of its last change
+    d.rev = d.rev or 0
+    if not d.syncInit then     -- what was saved before the sync goes out once
+        d.syncInit = true
+        for npc in pairs(d.m) do d.chg[npc] = true end
+    end
     return d
 end
 D.DB = db
-function D._Reset() cache = {} end
+local allCache = {}
+function D._Reset() cache = {}; allCache = {} end
 
 -- the entry of a mob (decoded once, kept in memory)
 function D.Entry(npc)
@@ -111,7 +120,10 @@ local function entry(npc)
 end
 local function save(npc)
     local e = cache[npc]
-    if e then db().m[npc] = D.Encode(e) end
+    local d = db()
+    if e then d.m[npc] = D.Encode(e) end
+    d.chg[npc] = true
+    allCache[npc] = nil
     D.dirty = true
 end
 
@@ -140,9 +152,41 @@ function D.OnCoin(npc, c)
     save(npc)
 end
 function D.Forget(npc)
-    db().m[npc] = nil
+    local d = db()
+    d.m[npc] = nil
     cache[npc] = nil
+    for _, dad in pairs(d.dads) do if type(dad.m) == "table" then dad.m[npc] = nil end end
+    d.chg[npc] = true          -- the dads remove my part too
+    allCache[npc] = nil
     D.dirty = true
+end
+
+-- my drops plus the last state every dad sent: { o, items = { [id] = { t, p } }, mine = my entry or nil }
+function D.All(npc)
+    local a = allCache[npc]
+    if a then return a end
+    local mine = D.Entry(npc)
+    a = { o = mine and mine.o or 0, items = {}, mine = mine, dads = 0 }
+    local function add(e)
+        for id, it in pairs(e.items) do
+            local x = a.items[id]
+            if not x then x = { t = 0, p = 0 }; a.items[id] = x end
+            x.t, x.p = x.t + it.t, x.p + it.p
+        end
+    end
+    if mine then add(mine) end
+    for _, dad in pairs(db().dads) do
+        local s = type(dad.m) == "table" and dad.m[npc]
+        if s then
+            local e = D.Decode(s)
+            a.o = a.o + e.o
+            a.dads = a.dads + 1
+            add(e)
+        end
+    end
+    if a.o == 0 and not mine and a.dads == 0 then return nil end
+    allCache[npc] = a
+    return a
 end
 
 -- once: the loot per mob of the saved Grind Run records (each kill = an opened corpse)
@@ -221,6 +265,15 @@ function D.Gold(npc)
     local avg, n, who = MG.Get(npc)
     return avg, n or 0, who or 0
 end
+-- "5 kills (2/5 mine)" (MadDadVibe 2026-12-25): all kills of me and the dads, my part of them
+function D.KillText(npc, kills)
+    local MG = OMQ.MobGold
+    local mine
+    if MG and MG.Own then mine = select(2, call(MG.Own, npc)) end
+    mine = num(mine) and mine or 0
+    kills = kills or select(2, D.Gold(npc))
+    return string.format("%d %s (%d/%d mine)", kills, kills == 1 and "kill" or "kills", math.min(mine, kills), kills)
+end
 function D.Money(c)
     local MG = OMQ.MobGold
     if MG and MG.Money then return MG.Money(c) end
@@ -274,14 +327,15 @@ end
 -- one row of the list: { npc, name, lvl, zone, kills, opened, avg, last, drops, rk }
 function D.Row(npc)
     local e = D.Entry(npc)
+    local all = D.All(npc)
     local m = mobData(npc)
     local X = dex()
     local avg, kills = D.Gold(npc)
     local n = 0
-    for _ in pairs(e and e.items or {}) do n = n + 1 end
+    for _ in pairs(all and all.items or {}) do n = n + 1 end
     local zone = m and m.place and X.PlaceName and call(X.PlaceName, m.place) or nil
     return { npc = npc, name = D.Name(npc), lo = m and m.lo or 0, hi = m and m.hi or 0, rk = m and m.rk or 0,
-             zone = zone or "", kills = math.max(kills, 0), opened = e and e.o or 0, avg = avg, last = e and e.l or 0,
+             zone = zone or "", kills = math.max(kills, 0), opened = all and all.o or 0, myOpened = e and e.o or 0, avg = avg, last = e and e.l or 0,
              drops = n, coins = e and e.c or 0 }
 end
 
@@ -297,6 +351,9 @@ function D.Rows()
         out[#out + 1] = D.Row(npc)
     end
     for npc in pairs(db().m) do if type(npc) == "number" then try(npc) end end
+    for _, dad in pairs(db().dads) do
+        for npc in pairs(type(dad.m) == "table" and dad.m or {}) do if type(npc) == "number" then try(npc) end end
+    end
     if not u.only and q and dex() and dex().Places then
         for _, p in ipairs(dex().Places()) do
             for _, m in ipairs(p.mobs) do
@@ -348,7 +405,7 @@ end
 -- the drops of a mob: { id, t, p, chance, per, value, kind, info, boss }. A boss lists its possible loot first
 -- (never dropped: t = 0, "never"), then the rest of what it dropped; inside each part most often first.
 function D.Drops(npc, key)
-    local e = D.Entry(npc)
+    local e = D.All(npc)
     local out = {}
     local loot = D.BossLoot(npc, key or uiState().key)
     local isLoot = {}
@@ -644,20 +701,20 @@ local function paintDetail(u)
     local _, _, who = D.Gold(npc)
     local vals = {
         { "Value per kill", r.avg and D.Money(r.avg) or "-" },
-        { "Coins per corpse", r.opened > 0 and D.Money(r.coins / r.opened) or "-" },
-        { who > 1 and string.format("Kills (%d dads)", who) or "Kills", tostring(r.kills) },
-        { "Corpses opened", tostring(r.opened) },
+        { "Coins per corpse", r.myOpened > 0 and D.Money(r.coins / r.myOpened) or "-" },
+        { who > 1 and string.format("Kills (%d dads)", who) or "Kills", D.KillText(npc, r.kills) },
+        { "Corpses opened", r.opened ~= r.myOpened and string.format("%d (%d mine)", r.opened, r.myOpened) or tostring(r.opened) },
     }
     for i, t in ipairs(tiles) do t.k:SetText(vals[i][1]); t.v:SetText(vals[i][2]); t:Show() end
     if r.last > 0 and dateFn then
-        info.last:SetText("Last loot " .. dateFn("%d.%m.%Y %H:%M", r.last) .. " - chance = drops / corpses I opened")
+        info.last:SetText("Last loot " .. dateFn("%d.%m.%Y %H:%M", r.last) .. " - chance = drops / corpses opened by all dads")
     else
-        info.last:SetText("No corpse of it opened yet - chance = drops / corpses I opened")
+        info.last:SetText("No corpse of it opened by me yet - chance = drops / corpses opened by all dads")
     end
     if boss then
         local n, got = 0, 0
         for _, d in ipairs(drops) do if d.boss then n = n + 1; if d.t > 0 then got = got + 1 end end end
-        dropHead:SetText(string.format("Boss loot: %d possible, %d dropped for you", n, got))
+        dropHead:SetText(string.format("Boss loot: %d possible, %d dropped so far", n, got))
     else
         dropHead:SetText(#drops > 0 and string.format("Drops (%d %s)", #drops, #drops == 1 and "item" or "items") or "No drops seen yet")
     end
@@ -709,7 +766,7 @@ function D.Render()
         if r then
             b.lvl:SetText(lvlText(r))
             b.name:SetText(r.name)
-            b.sub:SetText((r.zone ~= "" and (r.zone .. " - ") or "") .. string.format("%d kills", r.kills))
+            b.sub:SetText((r.zone ~= "" and (r.zone .. " - ") or "") .. D.KillText(r.npc, r.kills))
             b.val:SetText(r.avg and D.Money(r.avg) or "-")
             if u.sel == r.npc then b.sel:Show() else b.sel:Hide() end
             b:Show()
@@ -759,6 +816,215 @@ OMQ:On("MOB_COIN", function(npc, c) D.OnCoin(npc, c) end)
 OMQ:On("READY", function()
     local fine, err = pcall(D.Backfill)
     if not fine then OMQ:Error("drops backfill", err) end
+end)
+
+----------------------------------------------------------------------
+-- Sync between the dads (decision 1002, MadDadVibe 2026-12-25: "sync bauen"; replaces "only local" of 989)
+--   * Each dad sends only his OWN drops, per mob its whole last state (corpses opened, per item times + pieces; no
+--     coins, no dates), and only the mobs that changed since his last send. The receiver keeps per dad (account id
+--     of the Gold per mob sync, the same for all his characters) the last state of each mob and replaces it, so
+--     nothing counts twice. The window adds all dads up: chance = drops / corpses opened by all of us.
+--   * Revisions: each send of mine raises my revision by one, each mob remembers the revision of its last change.
+--     A receiver keeps per dad the revision he has without a gap (known); his ask (MK, after login) lists them, and
+--     each dad answers only with the mobs changed after that, never with everything again.
+--   * MD|proto|account|from|to|last|entries, entries ";"-separated: "npc:opened:id.times.pieces/..." (base 36),
+--     a mob too long for one message goes on in the next as "+npc:items", "npc:0:" removes my mob (forgotten).
+--     MK|proto|account|"account=rev,..." = an ask. Guild and group, one message every 1.5 s, paused in combat.
+----------------------------------------------------------------------
+D.SYNC_GAP = 15 * 60
+D.ASK_GAP = 10 * 60      -- one answer per asking dad at most this often
+D.FIRST = 25
+D.TICK = 1.5
+D.queue = {}
+local lastSync, answered = nil, {}
+local function myId() local MG = OMQ.MobGold; return MG and MG.DB and MG.DB().id end
+function D.Enabled()
+    local MG = OMQ.MobGold
+    if not (MG and MG.Enabled) then return false end
+    return MG.Enabled()
+end
+local function nowS() return GetTime and call(GetTime) or 0 end
+
+-- one mob as entry text, items split into chunks that fit "room"
+local function itemParts(e)
+    local ids, out = {}, {}
+    for id in pairs(e and e.items or {}) do ids[#ids + 1] = id end
+    table.sort(ids)
+    for _, id in ipairs(ids) do
+        local it = e.items[id]
+        out[#out + 1] = b36(id) .. "." .. b36(it.t) .. "." .. b36(it.p)
+    end
+    return out
+end
+-- the messages (bodies) for a list of my mobs between revisions from..to
+function D.Pack(list, from, to)
+    local acc = myId() or "?"
+    local room = 255 - #(OMQ.Encode("MD", OMQ.protocol, acc, b36(from), b36(to), "1", "") or string.rep("x", 60))
+    local msgs, cur, len = {}, {}, 0
+    local function flush() if #cur > 0 then msgs[#msgs + 1] = table.concat(cur, ";"); cur, len = {}, 0 end end
+    local function put(txt)
+        if len + #txt + (#cur > 0 and 1 or 0) > room then flush() end
+        cur[#cur + 1] = txt
+        len = len + #txt + (#cur > 1 and 1 or 0)
+    end
+    for _, npc in ipairs(list) do
+        local e = D.Entry(npc)
+        local head = b36(npc) .. ":" .. b36(e and e.o or 0) .. ":"
+        local parts = e and itemParts(e) or {}
+        local txt, first = head, true
+        for _, p in ipairs(parts) do
+            local add = (txt:sub(-1) == ":" and "" or "/") .. p
+            if #txt + #add > room - 2 then
+                put(txt)
+                txt = "+" .. b36(npc) .. ":"
+                add = p
+                first = false
+            end
+            txt = txt .. add
+        end
+        put(txt)
+    end
+    flush()
+    return msgs
+end
+local function queueMsgs(list, from, to, why)
+    local acc = myId()
+    if not acc then return 0 end
+    local bodies = D.Pack(list, from, to)
+    for i, b in ipairs(bodies) do
+        D.queue[#D.queue + 1] = { t = "MD", f = { acc, b36(from), b36(to), i == #bodies and "1" or "0", b } }
+    end
+    return #bodies
+end
+-- send what changed since my last send
+function D.Share(why)
+    if not D.Enabled() then return 0 end
+    local d = db()
+    local list = {}
+    for npc in pairs(d.chg) do if type(npc) == "number" then list[#list + 1] = npc end end
+    if #list == 0 then return 0 end
+    table.sort(list)
+    d.rev = d.rev + 1
+    for _, npc in ipairs(list) do d.mrev[npc] = d.rev end
+    d.chg = {}
+    lastSync = nowS()
+    return queueMsgs(list, d.rev, d.rev, why)
+end
+-- my ask: per dad the revision I have without a gap
+function D.Ask()
+    if not D.Enabled() then return end
+    local acc = myId()
+    if not acc then return end
+    local parts, len = {}, 0
+    for id, dad in pairs(db().dads) do
+        local t = tostring(id) .. "=" .. b36(dad.known or 0)
+        if len + #t + 1 > 200 then break end
+        parts[#parts + 1] = t
+        len = len + #t + 1
+    end
+    D.queue[#D.queue + 1] = { t = "MK", f = { acc, table.concat(parts, ",") } }
+end
+
+local function trusted(channel)
+    return channel == "GUILD" or channel == "PARTY" or channel == "RAID" or channel == "INSTANCE_CHAT" or channel == "SIM"
+end
+local function addItems(e, txt)
+    for id, t, p in (txt or ""):gmatch("(%w+)%.(%w+)%.(%w+)") do
+        local k = d36(id)
+        local it = e.items[k]
+        if not it then it = { t = 0, p = 0 }; e.items[k] = it end
+        it.t, it.p = it.t + d36(t), it.p + d36(p)
+    end
+end
+function D.OnData(fields, sender, channel)
+    if not (D.Enabled() and trusted(channel)) then return end
+    local acc, from, to, last, body = fields[1], d36(fields[2]), d36(fields[3]), fields[4], fields[5]
+    if not (str(acc) and type(body) == "string") or acc == myId() then return end
+    local d = db()
+    local dad = d.dads[acc]
+    if not dad then dad = { m = {}, known = 0 }; d.dads[acc] = dad end
+    dad.m = type(dad.m) == "table" and dad.m or {}
+    dad.name, dad.t = tostring(sender or "?"), stamp()
+    for ent in body:gmatch("[^;]+") do
+        local more, a, rest = ent:match("^(%+?)(%w+):(.*)$")
+        local npc = a and d36(a)
+        local o, items = (rest or ""):match("^(%w*):?(.*)$")
+        if more == "+" then o, items = nil, rest end
+        if npc and npc > 0 then
+            if more == "+" then
+                local e = D.Decode(dad.m[npc])
+                addItems(e, items)
+                dad.m[npc] = D.Encode(e)
+            elseif d36(o) <= 0 then
+                dad.m[npc] = nil
+            else
+                local e = { o = d36(o), c = 0, l = 0, items = {} }
+                addItems(e, items)
+                dad.m[npc] = D.Encode(e)
+            end
+            allCache[npc] = nil
+        end
+    end
+    if last == "1" and from <= (dad.known or 0) + 1 and to > (dad.known or 0) then dad.known = to end
+    if D:IsOpen() then D.Render() end
+end
+function D.OnAsk(fields, sender, channel)
+    if not (D.Enabled() and trusted(channel)) then return end
+    local acc, list = fields[1], fields[2] or ""
+    local me = myId()
+    if not (str(acc) and me) or acc == me then return end
+    local t = nowS()
+    if answered[acc] and t - answered[acc] < D.ASK_GAP then return end
+    local known = 0
+    for id, r in list:gmatch("([^=,]+)=(%w+)") do if id == me then known = d36(r) end end
+    local d = db()
+    if known >= d.rev then return end
+    answered[acc] = t
+    local mobs = {}
+    for npc, r in pairs(d.mrev) do if r > known then mobs[#mobs + 1] = npc end end
+    table.sort(mobs)
+    if #mobs == 0 then return end
+    queueMsgs(mobs, known + 1, d.rev, "ask")
+end
+
+local function rawSend(text, ch)
+    if D.sim then D.sim[#D.sim + 1] = { text = text, channel = ch }; return end
+    if C_ChatInfo and C_ChatInfo.SendAddonMessage then pcall(C_ChatInfo.SendAddonMessage, "OMQ", text, ch) end
+end
+function D.Tick()
+    if #D.queue == 0 then return end
+    if InCombatLockdown and call(InCombatLockdown) then return end
+    local item = table.remove(D.queue, 1)
+    local text = OMQ.Encode(item.t, OMQ.protocol, unpack(item.f))
+    if not text then return end
+    if IsInGuild and call(IsInGuild) then rawSend(text, "GUILD") end
+    local n = GetNumGroupMembers and call(GetNumGroupMembers)
+    if num(n) and n > 0 then
+        local ch = OMQ.GetChannel and OMQ:GetChannel()
+        if ch and ch ~= "SIM" then rawSend(text, ch) end
+    end
+end
+function D.Periodic()
+    if lastSync and nowS() - lastSync < D.SYNC_GAP then return end
+    D.Share("15 min")
+    lastSync = nowS()
+end
+OMQ:RegisterMessage("MD", D.OnData)
+OMQ:RegisterMessage("MK", D.OnAsk)
+OMQ:On("READY", function()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(D.FIRST, function() pcall(D.Ask); pcall(D.Share, "login") end)
+    end
+    if C_Timer and C_Timer.NewTicker then
+        C_Timer.NewTicker(D.TICK, function()
+            local ok, err = pcall(D.Tick)
+            if not ok then OMQ:Error("drops sync", err) end
+        end)
+        C_Timer.NewTicker(60, function() pcall(D.Periodic) end)
+    end
+    local f = CreateFrame("Frame")
+    pcall(f.RegisterEvent, f, "GROUP_JOINED")
+    f:SetScript("OnEvent", function() pcall(D.Share, "group") end)
 end)
 
 ----------------------------------------------------------------------
