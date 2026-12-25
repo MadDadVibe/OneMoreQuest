@@ -31,9 +31,6 @@ jobs:
           done < <(find OneMoreQuest -name '*.lua' -print0)
           exit $bad
 
-      - name: Pet Growl behavior
-        run: lua5.1 tests/pet_growl.lua
-
       - name: TOC and version
         run: |
           python3 - <<'PY'

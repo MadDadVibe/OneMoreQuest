@@ -1,3 +1,7 @@
+-- One More Quest: hunter pet Growl autocast by location (decision 984, taken over from PR #11 by PatrickMotz)
+-- In a dungeon or raid with a group, and in battlegrounds and arenas, Growl autocast should be off: the pet would
+-- pull the mobs off the tank. In the open world it should be on. The game only lets an addon switch autocast on a
+-- click (the /petautocaston and /petautocastoff commands are protected), so a card with that macro does it.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -10,7 +14,8 @@ G.KEY_INSTANCE = "pet:growl:off"
 G.SLOT_COUNT = type(NUM_PET_ACTION_SLOTS) == "number" and NUM_PET_ACTION_SLOTS or 10
 local ICON = "Interface\\Icons\\Ability_Physical_Taunt"
 local COLOR = { 0.6, 0.8, 0.4 }
-local INSTANCE_TYPES = { party = true, raid = true, pvp = true, arena = true }
+local PVE_TYPES = { party = true, raid = true }
+local PVP_TYPES = { pvp = true, arena = true }
 
 local function secret(value)
     if not issecretvalue then return false end
@@ -50,12 +55,27 @@ local function isGrowlName(name)
         or name == "knurren" or name:match("^knurren%s") ~= nil
 end
 
+-- in a group: a dungeon or raid alone is the pet's job to tank, so no card then
+local function grouped()
+    local n = 0
+    if type(GetNumGroupMembers) == "function" then
+        local ok, v = pcall(GetNumGroupMembers)
+        if ok and not secret(v) and type(v) == "number" then n = v end
+    end
+    return n > 1
+end
+
+-- true = on, false = off, nil = leave it as it is
 function G.Policy()
     if type(IsInInstance) ~= "function" then return nil end
     local ok, inInstance, instanceType = pcall(IsInInstance)
     if not ok or secret(inInstance) or secret(instanceType) or type(instanceType) ~= "string" then return nil end
     if instanceType == "none" and inInstance == false then return true end
-    if INSTANCE_TYPES[instanceType] then return false end
+    if PVP_TYPES[instanceType] then return false end
+    if PVE_TYPES[instanceType] then
+        if grouped() then return false end
+        return nil
+    end
     return nil
 end
 
@@ -124,7 +144,7 @@ function G.Check()
     local macroCommand = shouldEnable and "petautocaston" or "petautocastoff"
     local key = shouldEnable and G.KEY_WORLD or G.KEY_INSTANCE
     local title = shouldEnable and "Turn Growl autocast on" or "Turn Growl autocast off"
-    local sub = shouldEnable and "Keep Growl ready in the open world" or "Avoid Growl's extra GCD in instances and PvP"
+    local sub = shouldEnable and "Keep Growl ready in the open world" or "So your pet does not pull the mobs off the tank"
     local icon = not secret(action.icon) and action.icon or ICON
     return { {
         key = key,
@@ -135,7 +155,7 @@ function G.Check()
         icon = icon,
         color = COLOR,
         macro = "/" .. macroCommand .. " " .. action.name,
-        tipLines = { shouldEnable and "Growl autocast is off outside an instance." or "Growl autocast is on in an instance." },
+        tipLines = { shouldEnable and "Growl autocast is off in the open world." or "Growl autocast is on in a group instance or in PvP." },
     } }
 end
 
@@ -183,6 +203,27 @@ end
 
 M:Register({ id = "petgrowl", name = "Hunter: Growl autocast by location", check = G.Check })
 
-OMQ:RegisterCommand("growl", function()
+-- /omq growl try: switches Growl autocast once without a click, to see whether this client allows that
+-- (if it does, the card could become fully automatic later)
+function G.Try()
+    if InCombatLockdown and InCombatLockdown() then return "not in combat" end
+    local action = G.FindGrowl()
+    if not action or not action.allowed then return "Growl not found on the pet action bar" end
+    local want = not action.enabled
+    local fn = C_Spell and C_Spell.SetSpellAutoCastEnabled
+    if type(fn) ~= "function" then return "C_Spell.SetSpellAutoCastEnabled is missing" end
+    local ok, err = pcall(fn, action.name, want)
+    if not ok then return "error: " .. tostring(err) end
+    C_Timer.After(0.5, function()
+        local now = G.FindGrowl()
+        local worked = now and now.enabled == want
+        print("Growl autocast try: " .. (worked and "WORKED, switched " .. (want and "on" or "off")
+            or "did not switch (blocked by the game)"))
+    end)
+    return "trying to switch Growl autocast " .. (want and "on" or "off") .. " ..."
+end
+
+OMQ:RegisterCommand("growl", function(arg)
+    if (arg or ""):match("^%s*try") then print(G.Try()); return end
     for _, line in ipairs(G.Explain()) do print(line) end
-end, "show the Growl autocast state and the warning decision")
+end, "show the Growl autocast state and the warning decision; /omq growl try tests switching without a click")
