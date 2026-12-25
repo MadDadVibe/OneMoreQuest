@@ -23,8 +23,9 @@ OMQ = _G.OneMoreQuest
 local D = {}
 OMQ.MobDrops = D
 
-D.LIST_ROWS = 12
-D.DROP_ROWS = 12
+D.LIST_ROWS = 14
+D.DROP_ROWS = 14
+D.TILES = 3               -- decision 1010: value per kill (vendor), value per kill (ah), count / kills
 D.FORGET_SECS = 3
 D.MIN_CHARS = 2
 D.MAX_HITS = 300
@@ -414,8 +415,11 @@ function D.Drops(npc, key)
     local function add(id, it)
         local info = itemInfo(id)
         local v, kind = D.Value(id, info)
+        local P = OMQ.Prices
+        local ah = P and P.Auction and call(P.Auction, id)
         out[#out + 1] = { id = id, t = it.t, p = it.p, chance = math.min(1, it.t / o), per = it.t > 0 and it.p / it.t or 0,
-                          value = v, kind = kind, info = info, boss = isLoot[id] or nil }
+                          value = v, kind = kind, info = info, boss = isLoot[id] or nil,
+                          vendor = info and info.sell or nil, ah = num(ah) and ah > 0 and ah or nil }
     end
     for id, it in pairs(e and e.items or {}) do add(id, it) end
     for id in pairs(isLoot) do if not (e and e.items[id]) then add(id, { t = 0, p = 0 }) end end
@@ -472,9 +476,9 @@ end
 ----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
-local W, H = 900, 580
-local LIST_W, ROW_H, DROP_H = 290, 34, 22
-local win, box, listRows, dropRows, sortBtn, onlyBtn, filterBtns, model, info, tiles, noteText, dropHead, emptyText
+local W, H = 940, 600
+local LIST_W, ROW_H, DROP_H = 300, 34, 22
+local win, box, listRows, dropRows, sortBtn, model, info, tiles, noteText, dropHead, emptyText
 
 local function rankText(rk) local X = dex(); return X and X.RANK_TEXT and X.RANK_TEXT[rk] or "" end
 local function lvlText(r)
@@ -504,27 +508,53 @@ local function dropClick(self)
     if link and HandleModifiedItemClick then call(HandleModifiedItemClick, link) end
 end
 
-local function flat(parent, layer, r, g, b, a)
-    local t = parent:CreateTexture(nil, layer or "BACKGROUND")
+-- the look of the Flip Report (decision 1010, MadDadVibe: "visuell eher richtung flip report")
+local TITLE_FONT, BODY_FONT = "Fonts\\MORPHEUS.TTF", "Fonts\\FRIZQT__.TTF"
+local TGOLD = { 1, 0.82, 0 }
+local SAND = { 0.91, 0.85, 0.69 }
+local DIM = { 0.73, 0.68, 0.59 }
+local EDGE = { 0.54, 0.43, 0.17 }
+local function tex(parent, layer, r, g, b, a)
+    local t = parent:CreateTexture(nil, layer or "ARTWORK")
     t:SetColorTexture(r, g, b, a or 1)
     return t
 end
-local function text(parent, font, x, y, w)
-    local f = parent:CreateFontString(nil, "OVERLAY", font or "GameFontHighlightSmall")
-    f:SetPoint("TOPLEFT", x, y)
-    if w then f:SetWidth(w); f:SetJustifyH("LEFT"); if f.SetWordWrap then f:SetWordWrap(false) end end
-    return f
+local function flat(parent, layer, r, g, b, a) return tex(parent, layer or "BACKGROUND", r, g, b, a) end
+local function text(parent, size, c, x, y, w, file, flags)
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    if fs.SetFont then pcall(fs.SetFont, fs, file or BODY_FONT, size or 11, flags or "") end
+    fs:SetJustifyH("LEFT")
+    if c then fs:SetTextColor(c[1], c[2], c[3]) end
+    if fs.SetWordWrap then fs:SetWordWrap(false) end
+    if x then fs:SetPoint("TOPLEFT", x, y) end
+    if w then fs:SetWidth(w) end
+    return fs
+end
+-- a dark box with a thin brown-gold edge
+local function panel(parent, x, y, w, h)
+    local b = CreateFrame("Frame", nil, parent)
+    b:SetSize(w, h); b:SetPoint("TOPLEFT", x, -y)
+    local bg = tex(b, "BACKGROUND", 0.09, 0.067, 0.04, 1); bg:SetAllPoints()
+    for _, p in ipairs({ { "TOPLEFT", "TOPRIGHT", nil, 1 }, { "BOTTOMLEFT", "BOTTOMRIGHT", nil, 1 }, { "TOPLEFT", "BOTTOMLEFT", 1 }, { "TOPRIGHT", "BOTTOMRIGHT", 1 } }) do
+        local l = tex(b, "BORDER", 0.29, 0.23, 0.1, 1)
+        l:SetPoint(p[1]); l:SetPoint(p[2])
+        if p[3] then l:SetWidth(1) else l:SetHeight(1) end
+    end
+    return b
 end
 local function button(parent, w, h, label, onClick)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(w, h)
-    b.bg = flat(b, "BACKGROUND", 0.16, 0.13, 0.08, 1)
-    b.bg:SetAllPoints()
-    b.text = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); b.text:SetPoint("CENTER"); b.text:SetText(label)
+    b.bg = flat(b, "BACKGROUND", 0.165, 0.125, 0.078, 1); b.bg:SetAllPoints()
+    b.hl = flat(b, "HIGHLIGHT", 1, 1, 1, 0.08); b.hl:SetAllPoints()
+    b.text = text(b, 11, SAND); b.text:SetPoint("CENTER"); b.text:SetText(label)
     b:SetScript("OnClick", onClick)
     return b
 end
 
+-- the drop table: x and width of each column inside the drops panel
+local COLS = { name = { 34, 196 }, seen = { 236, 40 }, bar = { 280, 0 }, pct = { 322, 52 }, per = { 378, 44 },
+               vendor = { 426, 80 }, ah = { 510, 80 } }
 local function build()
     win = CreateFrame("Frame", "OneMoreQuestMobDrops", UIParent)
     win:SetSize(W, H)
@@ -536,32 +566,39 @@ local function build()
     win:RegisterForDrag("LeftButton")
     win:SetScript("OnDragStart", function(self) self:StartMoving() end)
     win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    local border = flat(win, "BACKGROUND", GOLD[1], GOLD[2], GOLD[3], 1)
-    border:SetDrawLayer("BACKGROUND", -2)
-    border:SetPoint("TOPLEFT", -2, 2); border:SetPoint("BOTTOMRIGHT", 2, -2)
-    local bg = flat(win, "BACKGROUND", 0.05, 0.047, 0.035, 0.97)
-    bg:SetDrawLayer("BACKGROUND", -1)
-    bg:SetAllPoints()
-    local title = text(win, "GameFontNormalLarge", 14, -12)
-    title:SetText("Mob Drops")
-    local sub = text(win, "GameFontDisableSmall", 130, -16, 500)
-    sub:SetText("Everything my characters looted, saved only on this PC")
-    local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 2, 2)
-    close:SetScript("OnClick", function() D:Close() end)
+    local bg = tex(win, "BACKGROUND", 0.059, 0.047, 0.035, 0.98); bg:SetAllPoints()
+    for _, p in ipairs({ { "TOPLEFT", "TOPRIGHT" }, { "BOTTOMLEFT", "BOTTOMRIGHT" } }) do
+        local l = tex(win, "BORDER", EDGE[1], EDGE[2], EDGE[3], 1); l:SetPoint(p[1]); l:SetPoint(p[2]); l:SetHeight(2)
+    end
+    for _, p in ipairs({ { "TOPLEFT", "BOTTOMLEFT" }, { "TOPRIGHT", "BOTTOMRIGHT" } }) do
+        local l = tex(win, "BORDER", EDGE[1], EDGE[2], EDGE[3], 1); l:SetPoint(p[1]); l:SetPoint(p[2]); l:SetWidth(2)
+    end
+    -- the head strip
+    local strip = tex(win, "BACKGROUND", 0.165, 0.125, 0.078, 1)
+    strip:SetPoint("TOPLEFT", 2, -2); strip:SetPoint("TOPRIGHT", -2, -2); strip:SetHeight(44)
+    local icon = win:CreateTexture(nil, "ARTWORK"); icon:SetSize(30, 30); icon:SetPoint("TOPLEFT", 14, -9)
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_10")
+    local title = text(win, 20, TGOLD, 52, -14, nil, TITLE_FONT); title:SetText("Mob Drops")
+    noteText = text(win, 11, DIM); noteText:SetPoint("TOPRIGHT", -48, -18); noteText:SetJustifyH("RIGHT"); noteText:SetWidth(520)
+    local x = CreateFrame("Button", nil, win)
+    x:SetSize(24, 22); x:SetPoint("TOPRIGHT", -12, -12)
+    x.bg = tex(x, "BACKGROUND", 0.35, 0.08, 0.03, 1); x.bg:SetAllPoints()
+    x.hl = x:CreateTexture(nil, "HIGHLIGHT"); x.hl:SetAllPoints(); x.hl:SetColorTexture(1, 1, 1, 0.12)
+    x.text = text(x, 13, { 1, 0.81, 0.69 }); x.text:SetPoint("CENTER"); x.text:SetText("x")
+    x:SetScript("OnClick", function() D:Close() end)
     if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestMobDrops") end
 
-    -- search, filters, sort
+    -- search and sort
     box = CreateFrame("EditBox", nil, win)
-    box:SetSize(220, 20)
-    box:SetPoint("TOPLEFT", 14, -42)
+    box:SetSize(LIST_W - 158, 22)
+    box:SetPoint("TOPLEFT", 16, -56)
     box:SetAutoFocus(false)
     box:SetMaxLetters(40)
     box:SetFontObject("GameFontHighlightSmall")
-    box:SetTextInsets(6, 6, 0, 0)
-    local bbg = flat(box, "BACKGROUND", 0, 0, 0, 1); bbg:SetAllPoints()
-    box.hint = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    box.hint:SetPoint("LEFT", 6, 0); box.hint:SetText("Search a mob (German or English) ...")
+    box:SetTextInsets(8, 6, 0, 0)
+    local bbg = flat(box, "BACKGROUND", 0.09, 0.067, 0.04, 1); bbg:SetAllPoints()
+    local bl = tex(box, "BORDER", 0.29, 0.23, 0.1, 1); bl:SetPoint("BOTTOMLEFT"); bl:SetPoint("BOTTOMRIGHT"); bl:SetHeight(1)
+    box.hint = text(box, 11, DIM); box.hint:SetPoint("LEFT", 8, 0); box.hint:SetText("Search a mob ...")
     box:SetScript("OnTextChanged", function(self)
         local t = self:GetText() or ""
         if t == "" then self.hint:Show() else self.hint:Hide() end
@@ -569,30 +606,22 @@ local function build()
     end)
     box:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
     box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    filterBtns = {}
-    for i, f in ipairs(D.FILTERS) do
-        local b = button(win, 52, 20, f[2], function(self) D.SetFilter(self.key) end)
-        b:SetPoint("TOPLEFT", 244 + (i - 1) * 56, -42)
-        b.key = f[1]
-        filterBtns[i] = b
-    end
-    onlyBtn = button(win, 110, 20, "Only with drops", function() D.ToggleOnly() end)
-    onlyBtn:SetPoint("TOPLEFT", 244 + #D.FILTERS * 56, -42)
-    sortBtn = button(win, 150, 20, "", function() D.NextSort() end)
-    sortBtn:SetPoint("TOPRIGHT", -16, -42)
+    sortBtn = button(win, 150, 22, "", function() D.NextSort() end)
+    sortBtn:SetPoint("TOPLEFT", 16 + LIST_W - 150, -56)
 
     -- left: the mobs
+    local lp = panel(win, 16, 86, LIST_W, H - 102)
     listRows = {}
     for i = 1, D.LIST_ROWS do
-        local r = CreateFrame("Button", nil, win)
-        r:SetSize(LIST_W, ROW_H)
-        r:SetPoint("TOPLEFT", 14, -72 - (i - 1) * ROW_H)
-        r.sel = flat(r, "BACKGROUND", GOLD[1], GOLD[2], GOLD[3], 0.16); r.sel:SetAllPoints()
+        local r = CreateFrame("Button", nil, lp)
+        r:SetSize(LIST_W - 8, ROW_H)
+        r:SetPoint("TOPLEFT", 4, -4 - (i - 1) * ROW_H)
+        r.sel = flat(r, "BACKGROUND", TGOLD[1], TGOLD[2], TGOLD[3], 0.13); r.sel:SetAllPoints()
         r.hl = flat(r, "HIGHLIGHT", 1, 1, 1, 0.05); r.hl:SetAllPoints()
-        r.lvl = text(r, "GameFontDisableSmall", 4, -11, 34); r.lvl:SetJustifyH("CENTER")
-        r.name = text(r, "GameFontHighlight", 42, -4, 170)
-        r.sub = text(r, "GameFontDisableSmall", 42, -19, 170)
-        r.val = text(r, "GameFontNormalSmall", 214, -11, 72); r.val:SetJustifyH("RIGHT")
+        r.lvl = text(r, 11, DIM, 2, -11, 34); r.lvl:SetJustifyH("CENTER")
+        r.name = text(r, 12, SAND, 40, -4, 160)
+        r.sub = text(r, 10, DIM, 40, -19, 160)
+        r.val = text(r, 12, TGOLD, 200, -11, LIST_W - 214); r.val:SetJustifyH("RIGHT")
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         r:SetScript("OnClick", function(self, btn)
             if not self.npc then return end
@@ -602,49 +631,58 @@ local function build()
         r:SetScript("OnMouseWheel", function(_, d) D.ScrollList(-d) end)
         listRows[i] = r
     end
-    emptyText = text(win, "GameFontDisableSmall", 18, -80, LIST_W - 8)
+    emptyText = text(lp, 11, DIM, 12, -12, LIST_W - 24)
     if emptyText.SetWordWrap then emptyText:SetWordWrap(true) end
 
     -- right: the chosen mob
-    local x0 = 14 + LIST_W + 16
-    model = CreateFrame("PlayerModel", nil, win)
+    local x0 = 16 + LIST_W + 10
+    local rw = W - x0 - 16
+    local hero = panel(win, x0, 56, rw, 150)
+    model = CreateFrame("PlayerModel", nil, hero)
     model:SetSize(130, 130)
-    model:SetPoint("TOPLEFT", x0, -74)
-    local mbg = flat(win, "BACKGROUND", 0.13, 0.11, 0.07, 1); mbg:SetPoint("TOPLEFT", model); mbg:SetPoint("BOTTOMRIGHT", model)
+    model:SetPoint("TOPLEFT", 10, -10)
+    local mbg = tex(hero, "BORDER", 0.04, 0.03, 0.02, 1); mbg:SetPoint("TOPLEFT", model); mbg:SetPoint("BOTTOMRIGHT", model)
     info = {}
-    info.name = text(win, "GameFontNormalHuge", x0 + 142, -76, W - x0 - 160)
-    info.line = text(win, "GameFontHighlightSmall", x0 + 142, -104, W - x0 - 160)
+    info.name = text(hero, 22, TGOLD, 154, -14, rw - 168, TITLE_FONT)
+    info.line = text(hero, 11, DIM, 156, -46, rw - 170)
     tiles = {}
-    local tw = math.floor((W - x0 - 160 - 18) / 4)
-    for i = 1, 4 do
-        local t = CreateFrame("Frame", nil, win)
-        t:SetSize(tw, 40)
-        t:SetPoint("TOPLEFT", x0 + 142 + (i - 1) * (tw + 6), -122)
-        t.bg = flat(t, "BACKGROUND", 0.11, 0.09, 0.06, 1); t.bg:SetAllPoints()
-        t.k = text(t, "GameFontDisableSmall", 6, -4, tw - 10)
-        t.v = text(t, "GameFontNormal", 6, -19, tw - 10)
+    local swatch = { { 0.35, 0.29, 0.16 }, { 0.16, 0.23, 0.35 }, { 0.16, 0.35, 0.16 }, { 0.35, 0.16, 0.16 } }
+    local tw = math.floor((rw - 154 - 10 - (D.TILES - 1) * 8) / D.TILES)
+    for i = 1, D.TILES do
+        local t = CreateFrame("Frame", nil, hero)
+        t:SetSize(tw, 52)
+        t:SetPoint("TOPLEFT", 154 + (i - 1) * (tw + 8), -84)
+        t.bg = flat(t, "BACKGROUND", 0.059, 0.047, 0.035, 1); t.bg:SetAllPoints()
+        local c = swatch[i]
+        t.sw = tex(t, "ARTWORK", c[1], c[2], c[3], 1); t.sw:SetSize(4, 52); t.sw:SetPoint("LEFT", 0, 0)
+        t.v = text(t, 17, { 1, 1, 1 }, 12, -8, tw - 16)
+        t.k = text(t, 10, DIM, 12, -32, tw - 16)
         tiles[i] = t
     end
-    info.last = text(win, "GameFontDisableSmall", x0 + 142, -170, W - x0 - 160)
-    dropHead = text(win, "GameFontNormal", x0, -214, 300)
-    local hdr = { { "Item", 0 }, { "Seen", 250 }, { "Chance", 300 }, { "Per drop", 400 }, { "Value", 460 } }
+    local dp = panel(win, x0, 216, rw, H - 232)
+    dropHead = text(dp, 14, SAND, 12, -10, rw - 24, TITLE_FONT)
+    local hdr = { { "Item", COLS.name[1] }, { "Seen", COLS.seen[1] }, { "Chance", COLS.bar[1] }, { "Per drop", COLS.per[1] },
+                  { "Value (vendor)", COLS.vendor[1] }, { "Value (AH)", COLS.ah[1] } }
     for _, h in ipairs(hdr) do
-        local f = text(win, "GameFontDisableSmall", x0 + h[2], -234)
+        local f = text(dp, 10, DIM, h[2], -36)
         f:SetText(h[1])
     end
+    local line = tex(dp, "BORDER", 0.29, 0.23, 0.1, 1); line:SetPoint("TOPLEFT", 10, -50); line:SetPoint("TOPRIGHT", -10, -50); line:SetHeight(1)
     dropRows = {}
     for i = 1, D.DROP_ROWS do
-        local r = CreateFrame("Button", nil, win)
-        r:SetSize(W - x0 - 18, DROP_H)
-        r:SetPoint("TOPLEFT", x0, -248 - (i - 1) * DROP_H)
-        r.hl = flat(r, "HIGHLIGHT", 1, 1, 1, 0.05); r.hl:SetAllPoints()
-        r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(18, 18); r.icon:SetPoint("LEFT", 2, 0)
-        r.name = text(r, "GameFontHighlightSmall", 24, -5, 220)
-        r.seen = text(r, "GameFontHighlightSmall", 250, -5, 44)
-        r.bar = flat(r, "ARTWORK", GOLD[1], GOLD[2], GOLD[3], 0.9); r.bar:SetPoint("LEFT", 300, 0); r.bar:SetHeight(5)
-        r.pct = text(r, "GameFontHighlightSmall", 344, -5, 54)
-        r.per = text(r, "GameFontHighlightSmall", 400, -5, 54)
-        r.val = text(r, "GameFontNormalSmall", 460, -5, 100)
+        local r = CreateFrame("Button", nil, dp)
+        r:SetSize(rw - 16, DROP_H)
+        r:SetPoint("TOPLEFT", 8, -54 - (i - 1) * DROP_H)
+        if i % 2 == 0 then r.stripe = flat(r, "BACKGROUND", 1, 1, 1, 0.025); r.stripe:SetAllPoints() end
+        r.hl = flat(r, "HIGHLIGHT", 1, 1, 1, 0.06); r.hl:SetAllPoints()
+        r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(18, 18); r.icon:SetPoint("LEFT", 4, 0)
+        r.name = text(r, 11, nil, COLS.name[1] - 8, -5, COLS.name[2])
+        r.seen = text(r, 11, SAND, COLS.seen[1] - 8, -5, COLS.seen[2])
+        r.bar = tex(r, "ARTWORK", 0.78, 0.58, 0, 1); r.bar:SetPoint("LEFT", COLS.bar[1] - 8, 0); r.bar:SetHeight(6)
+        r.pct = text(r, 11, SAND, COLS.pct[1] - 8, -5, COLS.pct[2])
+        r.per = text(r, 11, SAND, COLS.per[1] - 8, -5, COLS.per[2])
+        r.val = text(r, 11, TGOLD, COLS.vendor[1] - 8, -5, COLS.vendor[2])
+        r.ah = text(r, 11, { 0.5, 0.78, 1 }, COLS.ah[1] - 8, -5, COLS.ah[2])
         r:SetScript("OnEnter", dropTip)
         r:SetScript("OnLeave", untip)
         r:SetScript("OnClick", dropClick)
@@ -652,8 +690,7 @@ local function build()
         r:SetScript("OnMouseWheel", function(_, d) D.ScrollDrops(-d) end)
         dropRows[i] = r
     end
-    noteText = text(win, "GameFontDisableSmall", 14, -(H - 20), W - 28)
-    D._frames = { list = listRows, drops = dropRows, box = box, sort = sortBtn, only = onlyBtn, filters = filterBtns }
+    D._frames = { list = listRows, drops = dropRows, box = box, sort = sortBtn, tiles = tiles }
     win:Hide()
 end
 
@@ -670,7 +707,22 @@ function D.ScrollDrops(delta)
     D.Render()
 end
 
-local HINT = "Hover: item tooltip   Shift + click: link   Alt + click: History Check   Right click on a mob twice: forget it"
+-- the main values of a mob (decision 1010): value per kill (vendor), value per kill (ah), count / kills
+-- (count = the kills of everybody's data, kills = mine)
+function D.Stats(npc)
+    local MG = OMQ.MobGold
+    local avg, n = D.Gold(npc)
+    local ah
+    if MG and MG.GetAH then ah = call(MG.GetAH, npc) end
+    local mine
+    if MG and MG.Own then mine = select(2, call(MG.Own, npc)) end
+    mine = num(mine) and mine or 0
+    return {
+        { "Value per kill (vendor)", avg and D.Money(avg) or "-" },
+        { "Value per kill (ah)", num(ah) and D.Money(ah) or "-" },
+        { "Count / Kills", string.format("%d / %d", n or 0, math.min(mine, n or 0)) },
+    }
+end
 
 local function paintDetail(u)
     local npc = u.sel
@@ -680,7 +732,7 @@ local function paintDetail(u)
     D._drops = drops
     if not r then
         call(model.ClearModel, model)
-        info.name:SetText(""); info.line:SetText(""); info.last:SetText("")
+        info.name:SetText(""); info.line:SetText("")
         for _, t in ipairs(tiles) do t:Hide() end
         dropHead:SetText("Pick a mob on the left")
         for _, row in ipairs(dropRows) do row.d = nil; row:Hide() end
@@ -698,18 +750,10 @@ local function paintDetail(u)
     if rk ~= "" then bits[#bits + 1] = rk end
     if r.zone ~= "" then bits[#bits + 1] = r.zone end
     info.line:SetText(table.concat(bits, " - "))
-    local _, _, who = D.Gold(npc)
-    local vals = {
-        { "Value per kill", r.avg and D.Money(r.avg) or "-" },
-        { "Coins per corpse", r.myOpened > 0 and D.Money(r.coins / r.myOpened) or "-" },
-        { who > 1 and string.format("Kills (%d dads)", who) or "Kills", D.KillText(npc, r.kills) },
-        { "Corpses opened", r.opened ~= r.myOpened and string.format("%d (%d mine)", r.opened, r.myOpened) or tostring(r.opened) },
-    }
-    for i, t in ipairs(tiles) do t.k:SetText(vals[i][1]); t.v:SetText(vals[i][2]); t:Show() end
-    if r.last > 0 and dateFn then
-        info.last:SetText("Last loot " .. dateFn("%d.%m.%Y %H:%M", r.last) .. " - chance = drops / corpses opened by all dads")
-    else
-        info.last:SetText("No corpse of it opened by me yet - chance = drops / corpses opened by all dads")
+    local vals = D.Stats(npc)
+    for i, t in ipairs(tiles) do
+        local v = vals[i]
+        if v then t.v:SetText(v[2]); t.k:SetText(v[1]); t:Show() else t:Hide() end
     end
     if boss then
         local n, got = 0, 0
@@ -740,7 +784,12 @@ local function paintDetail(u)
                 row.per:SetText("")
             end
             if row.name.SetAlpha then row.name:SetAlpha(d.t > 0 and 1 or 0.6) end
-            row.val:SetText(d.kind == "quest" and "-" or (d.value and D.Money(d.value) .. (d.kind == "ah" and " AH" or "") or "?"))
+            if d.kind == "quest" then
+                row.val:SetText("-"); row.ah:SetText("-")
+            else
+                row.val:SetText(d.vendor and D.Money(d.vendor) or "?")
+                row.ah:SetText(d.ah and D.Money(d.ah) or "-")
+            end
             row:Show()
         else
             row:Hide()
@@ -751,13 +800,9 @@ end
 function D.Render()
     if not (win and win:IsShown()) then return end
     local u = uiState()
+    u.filter, u.only = "all", true          -- decision 1010: always all mobs, only with drops (no switches)
     local rows = D.Rows()
     D._rows = rows
-    for i, b in ipairs(filterBtns) do
-        local on = b.key == u.filter
-        b.bg:SetColorTexture(on and 0.3 or 0.16, on and 0.24 or 0.13, on and 0.1 or 0.08, 1)
-    end
-    onlyBtn.bg:SetColorTexture(u.only and 0.3 or 0.16, u.only and 0.24 or 0.13, u.only and 0.1 or 0.08, 1)
     sortBtn.text:SetText("Sort: " .. D.SortLabel())
     u.off = math.max(0, math.min(u.off, math.max(0, #rows - D.LIST_ROWS)))
     for i, b in ipairs(listRows) do
@@ -766,7 +811,10 @@ function D.Render()
         if r then
             b.lvl:SetText(lvlText(r))
             b.name:SetText(r.name)
-            b.sub:SetText((r.zone ~= "" and (r.zone .. " - ") or "") .. D.KillText(r.npc, r.kills))
+            local _, mine = nil, 0
+            local MG = OMQ.MobGold
+            if MG and MG.Own then mine = select(2, call(MG.Own, r.npc)) or 0 end
+            b.sub:SetText((r.zone ~= "" and (r.zone .. " - ") or "") .. string.format("%d / %d", r.kills, math.min(mine, r.kills)))
             b.val:SetText(r.avg and D.Money(r.avg) or "-")
             if u.sel == r.npc then b.sel:Show() else b.sel:Hide() end
             b:Show()
@@ -782,7 +830,7 @@ function D.Render()
     end
     if not u.sel and rows[1] then u.sel = rows[1].npc end
     paintDetail(u)
-    noteText:SetText(D.note or HINT)
+    noteText:SetText(D.note or "")
 end
 
 function D:Open(npc, key)
