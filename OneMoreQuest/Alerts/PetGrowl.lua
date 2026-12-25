@@ -203,27 +203,6 @@ end
 
 M:Register({ id = "petgrowl", name = "Hunter: Growl autocast by location", check = G.Check })
 
--- /omq growl try: switches Growl autocast once without a click, to see whether this client allows that
--- (if it does, the card could become fully automatic later)
-function G.Try()
-    if InCombatLockdown and InCombatLockdown() then return "not in combat" end
-    local action = G.FindGrowl()
-    if not action or not action.allowed then return "Growl not found on the pet action bar" end
-    local want = not action.enabled
-    local fn = C_Spell and C_Spell.SetSpellAutoCastEnabled
-    if type(fn) ~= "function" then return "C_Spell.SetSpellAutoCastEnabled is missing" end
-    local ok, err = pcall(fn, action.name, want)
-    if not ok then return "error: " .. tostring(err) end
-    C_Timer.After(0.5, function()
-        local now = G.FindGrowl()
-        local worked = now and now.enabled == want
-        print("Growl autocast try: " .. (worked and "WORKED, switched " .. (want and "on" or "off")
-            or "did not switch (blocked by the game)"))
-    end)
-    return "trying to switch Growl autocast " .. (want and "on" or "off") .. " ..."
-end
-
-OMQ:RegisterCommand("growl", function(arg)
-    if (arg or ""):match("^%s*try") then print(G.Try()); return end
+OMQ:RegisterCommand("growl", function()
     for _, line in ipairs(G.Explain()) do print(line) end
-end, "show the Growl autocast state and the warning decision; /omq growl try tests switching without a click")
+end, "show the Growl autocast state and the warning decision")
