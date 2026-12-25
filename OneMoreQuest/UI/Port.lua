@@ -518,7 +518,9 @@ end
 function P.Tooltip(pin, owner)
     local m = pin and pin.m
     if not (m and GameTooltip) then return end
-    GameTooltip:SetOwner(owner or pin, "ANCHOR_RIGHT")
+    -- (OnEnter hands its motion flag as the second argument: only a frame is an owner)
+    if type(owner) ~= "table" then owner = pin end
+    GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
     GameTooltip:SetText("Summon to " .. m.dest, P.COLOR[1], P.COLOR[2], P.COLOR[3])
     for _, d in ipairs(m.drivers) do
         local open = d.state == "open"
