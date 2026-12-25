@@ -7,6 +7,22 @@
 -- Mobs (decision 988): under the items up to 5 mobs whose name holds the text (OMQ.MobGold.Find: seen, German and
 -- English name), with their average copper per kill instead of a price; Enter / click opens the mob drops window
 -- (OMQ.MobDrops:Open(npc)) when it is there. The arrow keys walk over items and mobs alike.
+-- More kinds (decision 991), each under its own heading, in this order after items and mobs:
+--   * Bosses (OMQ.DungeonWin W.Bosses of every dungeon/raid, English + German name from the WoWkedex data): the level
+--     (OMQ.BossLevels) and the dungeon behind; Enter = the mob drops window of the boss (OMQ.MobDrops:Open(npc, dungeon key)).
+--     A boss found as a boss is not listed again among the mobs.
+--   * Dungeons (OMQ.Dungeons, English name, short name, German names Q.DUNGEON_DE): the zone of the entrance;
+--     Enter = the Dungeon Check of that dungeon (OMQ.Ready:Open(key)).
+--   * Capitals of my faction a mage can port to (OMQ.MagePort, English + German names): nothing behind; Enter =
+--     ask the mages around for a portal there (M.Ask, like the city icons on the world map).
+--   * Dads (OMQDB.people: everyone OMQ met in a group, not my own characters): online / offline from my group,
+--     guild roster and friends list ("?" when none of them knows); Enter = invite into my group.
+--   * Quests (OMQ.QuestPlaces English titles, Data/QuestNames.lua German ones; only quests of my faction, race and
+--     class): done / in log / open; Enter = a quest in my log opens the quest log on it, an open one sets the arrow
+--     to its quest giver, a done one does nothing.
+--   * Places the navigator knows (Guide kinds: class trainer, vendor, repair, auction house, bank, flight master,
+--     mailbox, inn, map pin, corpse, every profession trainer, weapon master; English and German words): the
+--     distance to the nearest known one; Enter = the navigator arrow to it (OMQ.Guide:Start).
 -- The key is an override binding (like the bag key, BagKey.lua): it clicks a hidden button, no protected action.
 -- Bindings cannot change in combat; the change waits until the fight is over. In a chat box Shift-Space stays a
 -- space (a focused text box takes the keys first). Switch: /omq qol search or the options window.
@@ -20,12 +36,62 @@ Q.KEY = "SHIFT-SPACE"
 Q.W = 380
 Q.ROW = 20
 Q.MOB_MAX = 5
-Q.MOB_GAP = 16           -- room for the "Mobs" heading above the first mob
+Q.MOB_GAP = 16           -- room for a heading above the first row of a kind
+Q.CAP = { mob = 5, boss = 5, dungeon = 5, quest = 5, place = 4, city = 3, dad = 5 }
+Q.QUEST_ASK = 40         -- quest matches whose state is asked before the 5 are picked
+Q.ORDER = { "item", "mob", "boss", "dungeon", "quest", "place", "city", "dad" }
+Q.HEAD = { mob = "Mobs - gold per kill", boss = "Bosses - level", dungeon = "Dungeons - entrance",
+           city = "Capitals - Enter asks mages for a portal", dad = "Dads - Enter invites",
+           quest = "Quests", place = "Navigator - Enter sets the arrow" }
+Q.ICON = { boss = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull", dungeon = "Interface\\Icons\\INV_Misc_Key_14",
+           dad = "Interface\\Icons\\INV_Misc_GroupNeedMore", quest = "Interface\\GossipFrame\\AvailableQuestIcon" }
+-- the navigator's targets: spec for OMQ.Guide:Start, English + German words
+Q.PLACES = {
+    { spec = "trainer", words = { "Class trainer", "Klassenlehrer", "Trainer", "Lehrer" } },
+    { spec = "vendor", words = { "Vendor", "Händler", "Haendler" } },
+    { spec = "repair", words = { "Repair", "Reparieren", "Reparatur" } },
+    { spec = "auction", words = { "Auction house", "Auktionshaus", "AH" } },
+    { spec = "bank", words = { "Bank" } },
+    { spec = "flight", words = { "Flight master", "Flugmeister", "Greifenmeister", "Windreitermeister" } },
+    { spec = "mailbox", words = { "Mailbox", "Briefkasten", "Post" } },
+    { spec = "inn", words = { "Inn", "Gasthaus", "Gastwirt", "Innkeeper" } },
+    { spec = "pin", words = { "Map pin", "Kartenmarkierung", "Wegpunkt" } },
+    { spec = "corpse", words = { "My corpse", "Leiche" } },
+    { spec = "weaponmaster", words = { "Weapon master", "Waffenmeister" } },
+    { spec = "proftrainer:Alchemy", words = { "Alchemy trainer", "Alchemielehrer", "Alchemie" } },
+    { spec = "proftrainer:Blacksmithing", words = { "Blacksmithing trainer", "Schmiedekunstlehrer", "Schmiedekunst", "Schmied" } },
+    { spec = "proftrainer:Enchanting", words = { "Enchanting trainer", "Verzauberkunstlehrer", "Verzauberkunst" } },
+    { spec = "proftrainer:Engineering", words = { "Engineering trainer", "Ingenieurskunstlehrer", "Ingenieurskunst", "Ingenieur" } },
+    { spec = "proftrainer:Leatherworking", words = { "Leatherworking trainer", "Lederverarbeitungslehrer", "Lederverarbeitung" } },
+    { spec = "proftrainer:Tailoring", words = { "Tailoring trainer", "Schneidereilehrer", "Schneiderei", "Schneider" } },
+    { spec = "proftrainer:Herbalism", words = { "Herbalism trainer", "Kräuterkundelehrer", "Kräuterkunde" } },
+    { spec = "proftrainer:Mining", words = { "Mining trainer", "Bergbaulehrer", "Bergbau" } },
+    { spec = "proftrainer:Skinning", words = { "Skinning trainer", "Kürschnerlehrer", "Kürschnerei", "Kürschner" } },
+    { spec = "proftrainer:Cooking", words = { "Cooking trainer", "Kochkunstlehrer", "Kochkunst", "Koch" } },
+    { spec = "proftrainer:First Aid", words = { "First Aid trainer", "Erste-Hilfe-Lehrer", "Erste Hilfe" } },
+    { spec = "proftrainer:Fishing", words = { "Fishing trainer", "Angellehrer", "Angeln" } },
+}
+-- German names of the dungeons (the data has English ones); several where the German client changed them
+Q.DUNGEON_DE = {
+    rfc = { "Ragefireabgrund", "Der Flammenschlund" }, wc = { "Die Höhlen des Wehklagens" }, rol = { "Die Ruinen von Lordaeron" },
+    dm = { "Die Todesminen" }, sfk = { "Burg Shadowfang", "Burg Schattenfang" }, bfd = { "Blackfathom-Tiefe", "Tiefschwarze Grotte" },
+    stk = { "Das Verlies" }, exc = { "Ausgrabungsstätte: Sumpfland" }, dal = { "Dalaran" }, rfk = { "Der Kral von Razorfen" },
+    smg = { "Das Scharlachrote Kloster: Friedhof" }, sml = { "Das Scharlachrote Kloster: Bibliothek" },
+    sma = { "Das Scharlachrote Kloster: Waffenkammer" }, smc = { "Das Scharlachrote Kloster: Kathedrale" },
+    rfd = { "Die Hügel von Razorfen" }, st = { "Der Tempel von Atal'Hakkar", "Versunkener Tempel" },
+    brd = { "Blackrocktiefen", "Schwarzfelstiefen" }, dme = { "Düsterbruch: Ost" }, dmw = { "Düsterbruch: West" },
+    dmn = { "Düsterbruch: Nord" }, lbrs = { "Untere Blackrockspitze", "Untere Schwarzfelsspitze" },
+    ubrs = { "Obere Blackrockspitze", "Obere Schwarzfelsspitze" }, drown = { "Die Versunkene Stadt" },
+    kro = { "Feste Krol'dok" }, bmh = { "Die Schwarzschlundfeste" }, ony = { "Onyxias Hort" }, hys = { "Hyjalgipfel" },
+    stl = { "Stratholme: Lebend" }, stu = { "Stratholme: Untot" },
+}
+Q.CITY_DE = { org = "Orgrimmar", uc = "Unterstadt", tb = "Donnerfels", sw = "Sturmwind", ["if"] = "Eisenschmiede", dar = "Darnassus" }
 Q.SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
 Q.pending = false
 
 local GOLD = { 0.89, 0.71, 0.29 }
-local win, box, rows, hint, mobHead
+local win, box, rows, hint
+local heads = {}
 local hits, sel = {}, 1
 local applied = false
 local fresh = false          -- just opened: the space of the key press must not land in the box
@@ -88,51 +154,405 @@ function Q.MobText(hit)
     if not (hit and hit.avg and MG and MG.Money) then return "-" end
     return MG.Money(hit.avg) .. " |cff9d9d9d(" .. (hit.n or 0) .. ")|r"
 end
--- items first, then up to Q.MOB_MAX mobs
-function Q.Search(text)
-    local h = H()
-    local out = (h and h.Search) and h.Search(text or "") or {}
-    local MG = OMQ.MobGold
-    if MG and MG.Find then
-        local ok, mobs = pcall(MG.Find, text or "", Q.MOB_MAX)
-        if ok and type(mobs) == "table" then
-            for _, m in ipairs(mobs) do
-                out[#out + 1] = { mob = true, npc = m.npc, name = m.name, avg = m.avg, n = m.n, who = m.who }
+local function low(t)
+    local N = OMQ.ItemNames
+    if N and N.Lower then return N.Lower(t) end
+    return (string.lower(t or ""))
+end
+local function query(text) return (low(text):gsub("^%s+", ""):gsub("%s+$", "")) end
+-- the first of the names that holds q: its position (1 = starts with it)
+local function match(q, names)
+    for _, n in ipairs(names) do
+        if type(n) == "string" and n ~= "" then
+            local at = low(n):find(q, 1, true)
+            if at then return at end
+        end
+    end
+end
+local function sortHits(list)
+    table.sort(list, function(a, b)
+        if (a.start and 1 or 0) ~= (b.start and 1 or 0) then return a.start == true end
+        if #(a.name or "") ~= #(b.name or "") then return #(a.name or "") < #(b.name or "") end
+        return (a.name or "") < (b.name or "")
+    end)
+end
+local function cap(list, n) while #list > n do table.remove(list) end return list end
+local function german() return GetLocale and GetLocale() == "deDE" end
+
+-- bosses of all dungeons and raids (built once): { npc, key, names = {...}, name }
+local bossIndex
+function Q.BossIndex()
+    if bossIndex then return bossIndex end
+    bossIndex = {}
+    local W, X = OMQ.DungeonWin, OMQ.Dex
+    if not (W and W.Bosses) then return bossIndex end
+    local keys = {}
+    for key in pairs(OMQ.DungeonLoot or {}) do keys[#keys + 1] = key end
+    table.sort(keys)
+    local seen = {}
+    for _, key in ipairs(keys) do
+        local ok, bosses = pcall(W.Bosses, key)
+        for _, b in ipairs(ok and bosses or {}) do
+            local npc = b.npc
+            local m = npc and X and X.Mob and X.Mob(npc)
+            local names = {}
+            for _, n in ipairs({ b.name or false, m and m.en or false, m and m.de or false }) do if n then names[#names + 1] = n end end
+            local shown = (m and X.Name and X.Name(m)) or b.name or (m and m.en)
+            if shown and not (npc and seen[npc]) then
+                if npc then seen[npc] = true end
+                bossIndex[#bossIndex + 1] = { npc = npc, key = key, names = names, name = shown }
             end
         end
     end
+    return bossIndex
+end
+function Q.BossLevel(npc)
+    local L = OMQ.BossLevels
+    local lv = npc and L and L[npc]
+    if not lv and npc and OMQ.BossNpc then local c = OMQ.BossNpc(npc); lv = c and L and L[c] end
+    return lv
+end
+local function dungeonAbbr(key)
+    local d = key and OMQ.DungeonByKey and OMQ:DungeonByKey(key)
+    return d and (d.abbr or d.name) or key
+end
+function Q.FindBosses(q)
+    local out = {}
+    for _, b in ipairs(Q.BossIndex()) do
+        local at = match(q, b.names)
+        if at then out[#out + 1] = { kind = "boss", npc = b.npc, key = b.key, name = b.name, start = at == 1 } end
+    end
+    sortHits(out)
+    return cap(out, Q.CAP.boss)
+end
+
+-- the zone of a dungeon's entrance (the game's map name), nil when unknown
+function Q.DungeonZone(key)
+    local list = OMQ.DungeonEntrances and OMQ.DungeonEntrances[key]
+    local map = list and list[1] and list[1][1]
+    if map and C_Map and C_Map.GetMapInfo then
+        local ok, info = pcall(C_Map.GetMapInfo, map)
+        if ok and type(info) == "table" and type(info.name) == "string" and info.name ~= "" then return info.name end
+    end
+    return nil
+end
+function Q.FindDungeons(q)
+    local out = {}
+    for _, d in ipairs(OMQ.Dungeons or {}) do
+        local de = Q.DUNGEON_DE[d.key] or {}
+        local names = { d.name, d.abbr or d.name }
+        for _, n in ipairs(de) do names[#names + 1] = n end
+        local at = match(q, names)
+        if at then
+            local shown = (german() and de[1]) or d.name
+            out[#out + 1] = { kind = "dungeon", key = d.key, name = shown, start = at == 1 }
+        end
+    end
+    sortHits(out)
+    return cap(out, Q.CAP.dungeon)
+end
+
+function Q.FindCities(q)
+    local M, out = OMQ.MagePort, {}
+    local list = M and M.Cities and M.Cities() or {}
+    for _, c in ipairs(list) do
+        local de = Q.CITY_DE[c.key]
+        local at = match(q, { c.name, de or c.name })
+        if at then out[#out + 1] = { kind = "city", city = c, name = (german() and de) or c.name, icon = c.icon, start = at == 1 } end
+    end
+    sortHits(out)
+    return cap(out, Q.CAP.city)
+end
+
+-- is a dad online? true / false, nil when neither my group, the guild nor the friends list knows him
+local function short(n) return type(n) == "string" and (n:match("^([^%-]+)") or n) or nil end
+function Q.DadOnline(name)
+    local k = short(name)
+    if not k then return nil end
+    local raid = IsInRaid and IsInRaid()
+    for i = 1, raid and 40 or 4 do
+        local u = (raid and "raid" or "party") .. i
+        if UnitExists and UnitExists(u) and short(UnitName(u)) == k then
+            return not (UnitIsConnected and UnitIsConnected(u) == false)
+        end
+    end
+    if GetNumGuildMembers and GetGuildRosterInfo then
+        local n = GetNumGuildMembers() or 0
+        for i = 1, n do
+            local gname, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
+            if short(gname) == k then return online and true or false end
+        end
+    end
+    if C_FriendList and C_FriendList.GetFriendInfo then
+        local ok, f = pcall(C_FriendList.GetFriendInfo, k)
+        if ok and type(f) == "table" then return f.connected and true or false end
+    end
+    return nil
+end
+function Q.FindDads(q)
+    local out = {}
+    local me = OMQ.GetSelf and OMQ:GetSelf()
+    for guid, p in pairs(OMQDB and OMQDB.people or {}) do
+        if type(p) == "table" and type(p.name) == "string" and not (me and me.guid == guid) then
+            local at = match(q, { p.name })
+            if at then
+                local on = Q.DadOnline(p.name)
+                out[#out + 1] = { kind = "dad", guid = guid, name = p.name, class = p.class, online = on, start = at == 1 }
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        local x, y = a.online == true and 0 or 1, b.online == true and 0 or 1
+        if x ~= y then return x < y end
+        if a.start ~= b.start then return a.start end
+        return a.name < b.name
+    end)
+    return cap(out, Q.CAP.dad)
+end
+
+-- quests: English titles from the quest data, German ones from Data/QuestNames.lua (read once)
+local questIdx
+local function questIndex()
+    if questIdx then return questIdx end
+    questIdx = {}
+    local de = {}
+    local txt = OMQ.QuestNamesDE
+    if type(txt) == "string" then
+        for id, n in txt:gmatch("(%d+)\t([^\n]+)") do de[tonumber(id)] = n end
+    end
+    OMQ.QuestNamesDE = nil
+    for id, d in pairs(OMQ.QuestPlaces or {}) do
+        if type(d) == "table" and type(d[1]) == "string" then
+            questIdx[#questIdx + 1] = { id = id, d = d, en = d[1], de = de[id], len = low(d[1]), lde = de[id] and low(de[id]) or nil }
+        end
+    end
+    return questIdx
+end
+local function has(list, v)
+    for _, x in ipairs(list or {}) do if x == v then return true end end
+    return false
+end
+-- may my character take this quest: faction, race and class
+function Q.QuestForMe(d)
+    local f = UnitFactionGroup and UnitFactionGroup("player")
+    local fac = (f == "Alliance" and "A") or (f == "Horde" and "H") or nil
+    if d[4] and fac and d[4] ~= fac then return false end
+    local race = UnitRace and select(3, UnitRace("player"))
+    if d[5] and type(race) == "number" and not has(d[5], race) then return false end
+    local class = UnitClass and select(3, UnitClass("player"))
+    if d[6] and type(class) == "number" and not has(d[6], class) then return false end
+    return true
+end
+-- "done", "log" (with the log index) or "open"
+function Q.QuestState(id)
+    local CQ = C_QuestLog
+    if CQ and CQ.IsQuestFlaggedCompleted then
+        local ok, v = pcall(CQ.IsQuestFlaggedCompleted, id)
+        if ok and v == true then return "done" end
+    end
+    if CQ and CQ.GetLogIndexForQuestID then
+        local ok, idx = pcall(CQ.GetLogIndexForQuestID, id)
+        if ok and type(idx) == "number" and idx > 0 then return "log", idx end
+    end
+    return "open"
+end
+function Q.FindQuests(q)
+    local out = {}
+    local de = german()
+    for _, e in ipairs(questIndex()) do
+        local at = e.len:find(q, 1, true)
+        if not at and e.lde then at = e.lde:find(q, 1, true) end
+        if at and Q.QuestForMe(e.d) then
+            out[#out + 1] = { kind = "quest", qid = e.id, name = (de and e.de) or e.en, start = at == 1 }
+        end
+    end
+    -- the game is asked for the state of the best Q.QUEST_ASK matches only (a short text matches thousands)
+    sortHits(out)
+    cap(out, Q.QUEST_ASK)
+    for _, h in ipairs(out) do h.state = Q.QuestState(h.qid) end
+    table.sort(out, function(a, b)
+        local x, y = a.state == "done" and 1 or 0, b.state == "done" and 1 or 0
+        if x ~= y then return x < y end
+        if a.start ~= b.start then return a.start end
+        if #a.name ~= #b.name then return #a.name < #b.name end
+        return a.qid < b.qid
+    end)
+    return cap(out, Q.CAP.quest)
+end
+-- the quest giver of a quest: name and place { map, x, y } (nil when it starts from an item or is unknown)
+function Q.QuestGiver(qid)
+    local d = OMQ.QuestPlaces and OMQ.QuestPlaces[qid]
+    local spot = d and d[7] and d[7][1]
+    local g = OMQ.QuestGivers and OMQ.QuestGivers[qid]
+    local npc = g and g[1] and g[1][1]
+    local X = OMQ.Dex
+    local m = npc and X and X.Mob and X.Mob(npc)
+    local name = m and X.Name and X.Name(m) or nil
+    return name, spot
+end
+
+-- the navigator's targets
+local function myPos()
+    if not UnitPosition then return nil end
+    local a, b, _, inst = UnitPosition("player")
+    if type(a) ~= "number" or type(b) ~= "number" or (issecretvalue and (issecretvalue(a) or issecretvalue(b))) then return nil end
+    return a, b, inst
+end
+-- yards to the nearest known place of a navigator target, false = none on my continent, nil = none known
+function Q.PlaceDistance(spec)
+    local G = OMQ.Guide
+    if not (G and G.Candidates) then return nil end
+    local kind, arg = tostring(spec):match("^([^:]+):?(.*)$")
+    if arg == "" then arg = nil end
+    local ok, list = pcall(G.Candidates, G, kind, arg)
+    if not ok or type(list) ~= "table" or #list == 0 then return nil end
+    local a, b, inst = myPos()
+    local best
+    for _, c in ipairs(list) do
+        if a and c.inst == inst and c.a and c.b then
+            local d = math.sqrt((c.a - a) ^ 2 + (c.b - b) ^ 2)
+            if not best or d < best then best = d end
+        end
+    end
+    return best or false
+end
+function Q.FindPlaces(q)
+    local out = {}
+    local de = german()
+    for _, p in ipairs(Q.PLACES) do
+        local at = match(q, p.words)
+        if at then out[#out + 1] = { kind = "place", spec = p.spec, name = (de and p.words[2]) or p.words[1], start = at == 1 } end
+    end
+    sortHits(out)
+    return cap(out, Q.CAP.place)
+end
+local function placeIcon(spec)
+    local G = OMQ.Guide
+    local kind, arg = tostring(spec):match("^([^:]+):?(.*)$")
+    if kind == "proftrainer" and G and G.profIcons and G.profIcons[arg] then return G.profIcons[arg] end
+    for _, list in ipairs({ G and G.kinds or {}, G and G.searchKinds or {} }) do
+        for _, k in ipairs(list) do if k.id == kind then return k.icon end end
+    end
+    return "Interface\\Icons\\INV_Misc_Map_01"
+end
+
+-- items first, then mobs, bosses, dungeons, capitals and dads
+function Q.Search(text)
+    local h = H()
+    local out = (h and h.Search) and h.Search(text or "") or {}
+    for _, x in ipairs(out) do x.kind = "item" end
+    local q = query(text)
+    if #q < (h and h.MIN_CHARS or 2) then return out end
+    local bosses = {}
+    local okB, bl = pcall(Q.FindBosses, q)
+    if okB then bosses = bl end
+    local isBoss = {}
+    for _, b in ipairs(bosses) do if b.npc then isBoss[b.npc] = true end end
+    local MG = OMQ.MobGold
+    if MG and MG.Find then
+        local ok, mobs = pcall(MG.Find, text or "", Q.CAP.mob + #bosses)
+        if ok and type(mobs) == "table" then
+            local n = 0
+            for _, m in ipairs(mobs) do
+                if not isBoss[m.npc] and n < Q.CAP.mob then
+                    n = n + 1
+                    out[#out + 1] = { kind = "mob", mob = true, npc = m.npc, name = m.name, avg = m.avg, n = m.n, who = m.who }
+                end
+            end
+        end
+    end
+    for _, b in ipairs(bosses) do out[#out + 1] = b end
+    for _, f in ipairs({ Q.FindDungeons, Q.FindQuests, Q.FindPlaces, Q.FindCities, Q.FindDads }) do
+        local ok, l = pcall(f, q)
+        if ok then for _, x in ipairs(l) do out[#out + 1] = x end end
+    end
     return out
+end
+-- the text right of a row
+function Q.RightText(hit)
+    local k = hit.kind
+    if k == "mob" then return Q.MobText(hit) end
+    if k == "boss" then
+        local lv = Q.BossLevel(hit.npc)
+        return (lv and ("Level " .. lv) or "Level ?") .. " |cff9d9d9d(" .. tostring(dungeonAbbr(hit.key)) .. ")|r"
+    end
+    if k == "dungeon" then return Q.DungeonZone(hit.key) or "-" end
+    if k == "city" then return "" end
+    if k == "quest" then
+        if hit.state == "done" then return "|cff9d9d9ddone|r" end
+        if hit.state == "log" then return "|cffffffffin log|r" end
+        return "|cffffd100open|r"
+    end
+    if k == "place" then
+        local d = Q.PlaceDistance(hit.spec)
+        if d then return string.format("%d yd", math.floor(d + 0.5)) end
+        if d == false then return "|cff9d9d9dother continent|r" end
+        return "|cff9d9d9dnot known yet|r"
+    end
+    if k == "dad" then
+        if hit.online == true then return "|cff40ff40online|r" end
+        if hit.online == false then return "|cff9d9d9doffline|r" end
+        return "|cff9d9d9d?|r"
+    end
+    return Q.PriceText(hit.id)
 end
 function Q.Hits() return hits end
 function Q.Marked() return sel end
 
+local function headOf(kind)
+    if not win then return nil end
+    local f = heads[kind]
+    if not f then
+        f = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        f:SetText(Q.HEAD[kind] or kind)
+        heads[kind] = f
+    end
+    return f
+end
+local function iconOf(hit)
+    if hit.kind == "item" or hit.kind == nil then
+        local icon = GetItemIcon and GetItemIcon(hit.id)
+        if (not icon) and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(hit.id) end
+        return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+    end
+    if hit.kind == "mob" then return Q.SKULL end
+    if hit.kind == "city" then return hit.icon or "Interface\\Icons\\Spell_Arcane_TeleportOrgrimmar" end
+    if hit.kind == "place" then return placeIcon(hit.spec) end
+    return Q.ICON[hit.kind] or Q.SKULL
+end
+local function labelOf(hit)
+    local h = H()
+    if hit.kind == "item" or hit.kind == nil then return h and h.HitLabel and h.HitLabel(hit) or hit.name end
+    if hit.kind == "dad" then
+        local c = hit.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[hit.class]
+        if c and c.r then return string.format("|cff%02x%02x%02x%s|r", c.r * 255, c.g * 255, c.b * 255, hit.name) end
+    end
+    return hit.name or ("npc " .. tostring(hit.npc))
+end
+
 function Q.Render()
     if not rows then return end
     local h = H()
-    Q._view = { rows = {} }
-    local y, mobs = -54, 0
-    if mobHead then mobHead:Hide() end
+    Q._view = { rows = {}, heads = {} }
+    local y, mobs, last = -54, 0, "item"
+    for _, f in pairs(heads) do f:Hide() end
     for i = 1, #rows do
         local r, hit = rows[i], hits[i]
-        if hit and (hit.id or hit.mob) then
+        if hit then
+            local kind = hit.kind or (hit.mob and "mob") or "item"
+            hit.kind = kind
             r.hit = hit
-            local label, price
-            if hit.mob then
-                mobs = mobs + 1
-                if mobs == 1 then
-                    if i > 1 then y = y - 4 end
-                    if mobHead then mobHead:ClearAllPoints(); mobHead:SetPoint("TOPLEFT", win, "TOPLEFT", 14, y - 2); mobHead:Show() end
-                    y = y - Q.MOB_GAP
-                end
-                r.icon:SetTexture(Q.SKULL)
-                label, price = hit.name or ("npc " .. tostring(hit.npc)), Q.MobText(hit)
-            else
-                local icon = GetItemIcon and GetItemIcon(hit.id)
-                if (not icon) and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(hit.id) end
-                r.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-                label = h and h.HitLabel and h.HitLabel(hit) or hit.name
-                price = Q.PriceText(hit.id)
+            if kind == "mob" then mobs = mobs + 1 end
+            if kind ~= last and kind ~= "item" then
+                if i > 1 then y = y - 4 end
+                local f = headOf(kind)
+                if f then f:ClearAllPoints(); f:SetPoint("TOPLEFT", win, "TOPLEFT", 14, y - 2); f:Show() end
+                Q._view.heads[#Q._view.heads + 1] = kind
+                y = y - Q.MOB_GAP
             end
+            last = kind
+            r.icon:SetTexture(iconOf(hit))
+            local label, price = labelOf(hit), Q.RightText(hit)
             r:ClearAllPoints()
             r:SetPoint("TOPLEFT", win, "TOPLEFT", 10, y)
             y = y - Q.ROW
@@ -140,7 +560,7 @@ function Q.Render()
             r.price:SetText(price)
             if i == sel then r.mark:Show() else r.mark:Hide() end
             r:Show()
-            Q._view.rows[i] = { label = label, price = price, marked = i == sel, mob = hit.mob or false }
+            Q._view.rows[i] = { label = label, price = price, marked = i == sel, mob = kind == "mob", kind = kind }
         else
             r.hit = nil
             r:Hide()
@@ -153,12 +573,12 @@ function Q.Render()
     if n == 0 then
         local t = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if #t < (h and h.MIN_CHARS or 2) then
-            hintText = "Type an item or mob name (German or English) - Enter opens it"
+            hintText = "Type an item, mob, boss, dungeon, capital or dad (German or English) - Enter opens it"
         else
-            hintText = "No item with a price history and no mob found"
+            hintText = "Nothing found"
         end
-    elseif mobs > 0 then
-        hintText = "Enter: History Check / mob drops   Up/Down: pick   Esc: close"
+    elseif #Q._view.heads > 0 then
+        hintText = "Enter: open / ask / invite   Up/Down: pick   Esc: close"
     else
         hintText = "Enter: History Check   Up/Down: pick   Esc: close"
     end
@@ -190,6 +610,63 @@ end
 -- Enter / click: the History Check with the item (a mob: the mob drops window), the quick search closes
 function Q.Pick(i)
     local hit = hits[i or sel]
+    local kind = hit and (hit.kind or (hit.mob and "mob"))
+    if kind == "boss" then
+        local D = OMQ.MobDrops
+        if not (D and D.Open and hit.npc) then return false end
+        Q:Close()
+        D:Open(hit.npc, hit.key)
+        return true
+    end
+    if kind == "dungeon" then
+        local R = OMQ.Ready
+        if not (R and R.Open) then return false end
+        Q:Close()
+        R:Open(hit.key)
+        return true
+    end
+    if kind == "city" then
+        local M = OMQ.MagePort
+        if not (M and M.Ask) then return false end
+        Q:Close()
+        M.Ask(hit.city)
+        return true
+    end
+    if kind == "quest" then
+        local state, idx = Q.QuestState(hit.qid)
+        if state == "log" then
+            local R = OMQ.Ready
+            if not (R and R.OpenQuestLog) then return false end
+            Q:Close()
+            R.OpenQuestLog(hit.qid, idx)
+            return true
+        end
+        if state == "done" then return false end
+        local G = OMQ.Guide
+        local giver, spot = Q.QuestGiver(hit.qid)
+        local w = spot and G and G.WorldOf and G.WorldOf({ nil, nil, spot[1], spot[2], spot[3] })
+        if not w then
+            OMQ:Print((hit.name or "Quest") .. ": the quest giver is not known (it may start from an item)")
+            return false
+        end
+        Q:Close()
+        G:StartAt(giver or hit.name or "Quest giver", w[1], w[2], w[3], nil, nil, { name = hit.name })
+        return true
+    end
+    if kind == "place" then
+        local G = OMQ.Guide
+        if not (G and G.Start) then return false end
+        Q:Close()
+        G:Start(hit.spec)
+        return true
+    end
+    if kind == "dad" then
+        local fn = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
+        if not fn then return false end
+        Q:Close()
+        pcall(fn, hit.name)
+        return true
+    end
     if hit and hit.mob then
         local D = OMQ.MobDrops
         if not (D and D.Open and hit.npc) then return false end
@@ -207,6 +684,20 @@ end
 local function rowTip(self)
     local hit = self.hit
     if not (hit and GameTooltip) then return end
+    if hit.kind == "boss" or hit.kind == "dungeon" or hit.kind == "city" or hit.kind == "dad" or hit.kind == "quest" or hit.kind == "place" then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(hit.name or "")
+        local line = ({ boss = "Enter / click: drops and loot of the boss", dungeon = "Enter / click: Dungeon Check",
+                        city = "Enter / click: ask the mages around for a portal", dad = "Enter / click: invite into the group",
+                        quest = hit.state == "log" and "Enter / click: the quest log" or (hit.state == "done" and "Already done" or "Enter / click: arrow to the quest giver"),
+                        place = "Enter / click: navigator arrow to the nearest one" })[hit.kind]
+        if hit.kind == "quest" and hit.state == "open" then local g = Q.QuestGiver(hit.qid); if g then GameTooltip:AddLine("Quest giver: " .. g, 1, 1, 1) end end
+        if hit.kind == "dungeon" then local z = Q.DungeonZone(hit.key); if z then GameTooltip:AddLine("Entrance: " .. z, 1, 1, 1) end end
+        if hit.kind == "boss" then GameTooltip:AddLine(tostring(dungeonAbbr(hit.key)), 1, 1, 1) end
+        GameTooltip:AddLine(line, 0.62, 0.62, 0.62)
+        GameTooltip:Show()
+        return
+    end
     if hit.mob then
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(hit.name or "")
@@ -262,7 +753,9 @@ local function build()
     Q._box = box
 
     rows = {}
-    for i = 1, maxHits + Q.MOB_MAX do
+    local total = maxHits
+    for _, k in ipairs(Q.ORDER) do total = total + (Q.CAP[k] or 0) end
+    for i = 1, total do
         local r = CreateFrame("Button", nil, win)
         r:SetSize(Q.W - 20, Q.ROW)
         r:SetPoint("TOPLEFT", 10, -54 - (i - 1) * Q.ROW)
@@ -281,9 +774,6 @@ local function build()
         rows[i] = r
     end
     Q._rows = rows
-    mobHead = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    mobHead:SetText("Mobs - gold per kill")
-    mobHead:Hide()
     hint = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     hint:SetTextColor(0.55, 0.55, 0.55)
 
@@ -328,5 +818,5 @@ end
 function Q:IsOpen() return win and win:IsShown() and true or false end
 function Q:Toggle() if Q:IsOpen() then Q:Close() else Q:Open() end end
 -- tests only
-function Q._Reset() win, box, rows, hint, mobHead = nil, nil, nil, nil, nil; hits, sel, applied = {}, 1, false end
+function Q._Reset() win, box, rows, hint = nil, nil, nil, nil; heads = {}; bossIndex = nil; questIdx = nil; hits, sel, applied = {}, 1, false end
 function Q._Fresh(v) fresh = v and true or false end

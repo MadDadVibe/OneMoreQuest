@@ -417,3 +417,11 @@ OMQ.fixedPlaces = {
   {"trainer","WARRIOR",1457,61.8,42.2,"A","Sildanair"},
   {"trainer","WARRIOR",1458,47.6,16.2,"H","Angela Curthas"},
 }
+-- weapon masters of the capitals (decision 991, for the quick search): Factoruide's WoW Forever data (GPL-3.0,
+-- https://github.com/brouznouf/factoruide), m_npc subname "Weapon Master" with their spawn
+for _, p in ipairs({
+  {"weaponmaster",nil,1454,81.5,19.6,"H","Hanashi"}, {"weaponmaster",nil,1454,81.7,19.6,"H","Sayoc"},
+  {"weaponmaster",nil,1456,40.9,62.7,"H","Ansekhwa"}, {"weaponmaster",nil,1458,57.3,32.8,"H","Archibald"},
+  {"weaponmaster",nil,1453,63.9,69.1,"A","Woo Ping"}, {"weaponmaster",nil,1455,61.2,89.5,"A","Buliwyf Stonehand"},
+  {"weaponmaster",nil,1455,62.2,89.6,"A","Bixi Wobblebonk"}, {"weaponmaster",nil,1457,57.6,46.7,"A","Ilyenia Moonfire"},
+}) do table.insert(OMQ.fixedPlaces, p) end

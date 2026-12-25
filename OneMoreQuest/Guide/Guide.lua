@@ -61,6 +61,9 @@ end
 
 local KIND = {}
 for _, k in ipairs(G.kinds) do KIND[k.id] = k end
+-- decision 991: kinds the quick search (Shift-Space) can start that have no button on the bar
+G.searchKinds = { { id = "weaponmaster", label = "Weapon master", icon = "Interface\\Icons\\INV_Sword_27" } }
+for _, k in ipairs(G.searchKinds) do KIND[k.id] = k end
 
 local dest = nil        -- { kind, label, cands = {{name,a,b,inst}}, idx, manual }
 
