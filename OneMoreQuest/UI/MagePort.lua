@@ -6,6 +6,7 @@
 --   /who only from a click) and whispers the first 3 who stand in my subzone (the /who answer names the subzone,
 --   e.g. Rog'Mar): "Can you please port me to <city>". The next click on the same icon asks 3 more, never one asked
 --   for that city in the last 10 minutes. One chat line says whom OMQ asked, or that no mage is there.
+--   The game opens its /who window for a long answer: closed again when it was closed before the click (not in a fight).
 local OMQ = OneMoreQuest
 local M = {}
 OMQ.MagePort = M
@@ -82,6 +83,28 @@ local function inMyGroup(k)
     return false
 end
 
+-- the game's /who window (FriendsFrame, or the top frame holding WhoFrame): opened by the game for a long answer
+function M.WhoWindow()
+    local w = _G.WhoFrame
+    if w and w.IsShown and w:IsShown() then
+        local top = w
+        while top.GetParent and top:GetParent() and top:GetParent() ~= UIParent do top = top:GetParent() end
+        return top
+    end
+    local f = _G.FriendsFrame
+    if f and f.IsShown and f:IsShown() then return f end
+    return nil
+end
+-- closed again when it was closed before the click (never in a fight)
+function M.CloseWho(wasOpen)
+    if wasOpen or (InCombatLockdown and InCombatLockdown()) then return false end
+    local w = M.WhoWindow()
+    if not w then return false end
+    if HideUIPanel then pcall(HideUIPanel, w) end
+    if w.IsShown and w:IsShown() and w.Hide then pcall(w.Hide, w) end
+    return true
+end
+
 -- a click on a city icon
 function M.Ask(city)
     if not city then return false end
@@ -94,7 +117,7 @@ function M.Ask(city)
     local z, s = zoneTexts()
     if z == "" then return false, "zone" end
     lastWho = t
-    search = { city = city, t = t, zone = z, sub = (s ~= "" and s) or z }
+    search = { city = city, t = t, zone = z, sub = (s ~= "" and s) or z, wasOpen = M.WhoWindow() ~= nil }
     local origin = Enum and Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Chat
     local ok = pcall(C_FriendList.SendWho, M.Query(city), origin)
     if not ok then search = nil; return false, "who" end
@@ -114,6 +137,12 @@ function M.Answer(final)
     if not (ok and num(n)) then n = 0 end
     if n == 0 and not final then return 0 end
     search = nil
+    -- (the game opens its window in the same event, maybe after us: closed now and a moment later)
+    M.CloseWho(s.wasOpen)
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.1, function() M.CloseWho(s.wasOpen) end)
+        C_Timer.After(0.5, function() M.CloseWho(s.wasOpen) end)
+    end
     local city, t = s.city, now()
     local seen = asked[city.key] or {}
     asked[city.key] = seen
