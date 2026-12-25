@@ -1461,7 +1461,7 @@ function P.Carrot(p, w)
     return w
 end
 
-function P.Way(p, q)
+local function groundWay(p, q)
     local w = coarseWay(p, q)
     local out = w
     if w and not (OMQDB and OMQDB.pathFineOff) and num(p.a) and num(q.a) and p.inst == q.inst then
@@ -1478,6 +1478,7 @@ function P.Way(p, q)
     end
     return out
 end
+P.GroundWay = groundWay
 
 -- "fly from A to B" for an arrow's text (decision 634); the names without the zone after the comma
 local function shortName(n)
@@ -1486,6 +1487,7 @@ local function shortName(n)
 end
 P.ShortName = shortName
 function P.FlightText(w)
+    if w and not w.flight and w.ride then return P.RideText(w.ride) end
     if not (w and w.flight) then return nil end
     if w.flightTo then return "fly from " .. shortName(w.flight) .. " to " .. shortName(w.flightTo) end
     return "fly from " .. shortName(w.flight)
@@ -1498,6 +1500,284 @@ function P.FlightFrom(id)
     if (GetTime and GetTime() or 0) - f.at > P.FLIGHT_KEEP then return nil end
     return f
 end
+----------------------------------------------------------------------
+-- Boats, zeppelins, the tram and portals (decision 994)
+----------------------------------------------------------------------
+-- Data/PathRides.lua lists the rides of WoW Forever (Factoruide's transport links). The arrow takes them when the
+-- trip with them is quicker than the way over the land (with the flights I know), and it leads to targets on the
+-- other continent at all (before: "other continent"). A ride costs its seconds plus RIDE_WAIT, the average wait at
+-- the dock (none for portals). The trip is planned over the docks: from me over the land (and flights) to a dock,
+-- ride, over the land to the next dock or to the target. The walks to a dock come from one search back from that
+-- dock over the network, kept, RIDE_SEARCHES per call while some are missing.
+-- At the dock the arrow says "wait for the boat to X"; once on board (I stand still but move away from the dock)
+-- it says "on the boat to X" until I am at the other dock.
+P.RIDE_WAIT = 120          -- seconds waited for a boat or zeppelin on average
+P.RIDE_SAVE = 30           -- seconds a trip with rides must save against the way over the land
+P.RIDE_FROM = 600          -- yards straight below which no ride is looked at on the same continent
+P.RIDE_SEARCHES = 2        -- searches back from docks per call while some are missing
+P.DOCK_NEAR = 40           -- yards: at the dock
+P.LAND_NEAR = 160          -- yards from the other dock: off the boat
+P.RIDE_PLAN_MOVE, P.RIDE_PLAN_AGE = 25, 3   -- the plan is made again after this many yards or seconds
+P.BOARD_KEEP = 180         -- seconds after being at the dock a ride away from it counts as boarding
+
+local rideData = nil       -- { docks = { {inst, a, b, name} }, rides = { {f, t, yd, kind, sec, past} }, ... }
+local function rideList()
+    local fac = UnitFactionGroup and UnitFactionGroup("player")
+    if rideData and rideData.fac == fac and rideData.src == OMQ.PathRides then
+        if rideData.v ~= P.taxiVersion then rideData.srch, rideData.walk, rideData.v = {}, {}, P.taxiVersion end
+        return rideData
+    end
+    local docks, rides = {}, {}
+    local function dock(inst, a, b, name)
+        for i, d in ipairs(docks) do
+            if d.inst == inst and straight(d.a, d.b, a, b) < 15 then return i end
+        end
+        docks[#docks + 1] = { inst = inst, a = a, b = b, name = name }
+        return #docks
+    end
+    for _, r in ipairs(OMQ.PathRides or {}) do
+        if r[2] == nil or r[2] == fac then
+            local f = dock(r[4], r[5], r[6], r[3])
+            local t = dock(r[8], r[9], r[10], r[7])
+            local fl = r[12] or 0
+            local instant = fl % 2 == 1
+            local yd = (r[11] + (instant and 0 or P.RIDE_WAIT)) * P.SPEED
+            rides[#rides + 1] = { f = f, t = t, yd = yd, kind = r[1], sec = r[11], instant = instant, past = r[13] }
+            if math.floor(fl / 2) % 2 == 0 then
+                rides[#rides + 1] = { f = t, t = f, yd = yd, kind = r[1], sec = r[11], instant = instant, past = r[13] }
+            end
+        end
+    end
+    rideData = { docks = docks, rides = rides, fac = fac, src = OMQ.PathRides, srch = {}, walk = {}, v = P.taxiVersion }
+    return rideData
+end
+P.RideList = rideList
+
+-- the search back from dock i, nil while missing (budget.missing) or without a network there
+local function dockSearch(rd, i, budget)
+    local s = rd.srch[i]
+    if s ~= nil then return s or nil end
+    if budget.n <= 0 then budget.missing = true; return nil end
+    budget.n = budget.n - 1
+    local d = rd.docks[i]
+    s = P.SearchTo({ a = d.a, b = d.b, inst = d.inst }, P.WAY_BOUND)
+    rd.srch[i] = s or false
+    return s
+end
+
+-- the cost from p to the target of a search back (nil: the search does not reach p)
+local function costTo(srch, p)
+    local q = srch.to
+    if not (q and p.inst == q.inst) then return nil end
+    local s = straight(p.a, p.b, q.a, q.b)
+    if s <= P.DIRECT then return s end
+    local g = srch.g
+    local best, flew = nil, false
+    for _, x in ipairs(P.Near(g, p.a, p.b)) do
+        local d = srch.dist[x[1]]
+        if d and (best == nil or d + x[2] < best) then best, flew = d + x[2], srch.flew[x[1]] end
+    end
+    for k, t in ipairs(srch.taxis) do
+        local d = srch.dist[g.n + k]
+        local r = straight(p.a, p.b, t.a, t.b)
+        if d and r <= P.NEAR_MAX and (best == nil or d + r < best) then best, flew = d + r, srch.flew[g.n + k] end
+    end
+    if best and best < s and not flew then best = s end
+    return best
+end
+P.CostTo = costTo
+
+-- the search back from the target: the one of the arrow's way when there is one, else kept here
+local goalCache = {}
+local function goalSearch(q)
+    for _, list in ipairs({ wayCache, goalCache }) do
+        for _, x in ipairs(list) do
+            if x.v == P.taxiVersion and x.inst == q.inst and math.abs(x.qa - q.a) < 5 and math.abs(x.qb - q.b) < 5 then
+                return x.s or nil
+            end
+        end
+    end
+    local c = { qa = q.a, qb = q.b, inst = q.inst, v = P.taxiVersion, s = P.SearchTo(q, P.WAY_BOUND) or false }
+    table.insert(goalCache, 1, c)
+    goalCache[P.WAY_KEEP + 1] = nil
+    return c.s or nil
+end
+
+-- the cheapest trip from p to q with at least one ride: { cost, ride (the first), board, land, rides, missing }
+-- (direct: the cost of the way over the land, nil on another continent)
+function P.RidePlan(p, q, direct)
+    local rd = rideList()
+    if #rd.rides == 0 then return nil end
+    local budget = { n = P.RIDE_SEARCHES }
+    local gs = goalSearch(q)
+    local pts = { [0] = p }
+    for i, d in ipairs(rd.docks) do pts[i] = d end
+    -- the walk from a state (0: me, i: at dock i after a ride) to dock i
+    local function walk(u, i)
+        local pt, d = pts[u], rd.docks[i]
+        if d.inst ~= pt.inst then return nil end
+        if u == i then return 0 end
+        local key = u > 0 and (u * 4096 + i) or nil
+        if key and rd.walk[key] ~= nil then return rd.walk[key] or nil end
+        local s = dockSearch(rd, i, budget)
+        if not s then
+            if key and rd.srch[i] == false then rd.walk[key] = false end
+            return nil
+        end
+        local c = costTo(s, pt)
+        if key then rd.walk[key] = c or false end
+        return c
+    end
+    local dist, via, done = { [0] = 0 }, {}, {}
+    local goalCost, goalFrom = nil, nil
+    while true do
+        local u, du = nil, nil
+        for st, c in pairs(dist) do
+            if not done[st] and (du == nil or c < du) then u, du = st, c end
+        end
+        if not u or (goalCost and du >= goalCost) then break end
+        done[u] = true
+        if u > 0 and gs then
+            local g = costTo(gs, pts[u])
+            if g and (goalCost == nil or du + g < goalCost) then goalCost, goalFrom = du + g, u end
+        end
+        for k, r in ipairs(rd.rides) do
+            if not done[r.t] then
+                local w = walk(u, r.f)
+                if w then
+                    local c = du + w + r.yd
+                    if dist[r.t] == nil or c < dist[r.t] then dist[r.t] = c; via[r.t] = { u, k } end
+                end
+            end
+        end
+    end
+    if not goalCost then return { missing = budget.missing } end
+    local st, n, first = goalFrom, 0, nil
+    while st and st > 0 do
+        local v = via[st]
+        n = n + 1
+        first = rd.rides[v[2]]
+        st = v[1]
+    end
+    if not first then return { missing = budget.missing } end
+    if direct and goalCost > direct - P.RIDE_SAVE * P.SPEED then return { missing = budget.missing } end
+    return { cost = goalCost, ride = first, board = rd.docks[first.f], land = rd.docks[first.t], rides = n,
+             missing = budget.missing }
+end
+
+-- "boat from Menethil Harbor to Theramore", "wait for the boat to Theramore", "on the boat to Theramore"
+function P.RideText(r)
+    if type(r) ~= "table" then return nil end
+    local k = r.kind or "boat"
+    local to = shortName(r.to)
+    if r.aboard then return "on the " .. k .. " to " .. to end
+    if r.wait then
+        if r.instant then return "take the " .. k .. " to " .. to end
+        return "wait for the " .. k .. " to " .. to
+    end
+    local t = k .. " from " .. shortName(r.from) .. " to " .. to
+    if r.past then t = t .. " (via " .. shortName(r.past) .. ")" end
+    return t
+end
+
+local ridePlans = {}       -- the plans of the last targets
+P.aboard = nil             -- { ride, board, land, since, max }
+P.atDock = nil             -- { ride, board, land, at }
+local function ownSpeed()
+    if not GetUnitSpeed then return nil end
+    local ok, v = pcall(GetUnitSpeed, "player")
+    if ok and num(v) then return v end
+end
+local function rideInfo(r, b, l)
+    return { kind = r.kind, from = b.name, to = l.name, past = r.past, instant = r.instant }
+end
+
+local function rideWay(p, q, w)
+    local now = GetTime and GetTime() or 0
+    -- on board: until I am at the other dock (or much longer than the ride takes)
+    local ab = P.aboard
+    if ab then
+        local L, B = ab.land, ab.board
+        local landed = p.inst == L.inst and straight(p.a, p.b, L.a, L.b) <= P.LAND_NEAR
+        local back = p.inst == B.inst and straight(p.a, p.b, B.a, B.b) <= P.DOCK_NEAR and (ownSpeed() or 0) > 0
+        if landed or back or now - ab.since > ab.max or now < ab.since then
+            P.aboard = nil
+            ab = nil
+            if landed then P.atDock = nil end
+        end
+    end
+    local dk = P.atDock
+    if not ab and dk and not dk.ride.instant and now - dk.at < P.BOARD_KEEP + dk.ride.sec and now >= dk.at then
+        local B, L = dk.board, dk.land
+        local away = p.inst == B.inst and straight(p.a, p.b, B.a, B.b)
+        local moved = (away and away > P.DOCK_NEAR and away < 3000 and (ownSpeed() or 1) == 0 and now - dk.at < P.BOARD_KEEP)
+            or (p.inst ~= B.inst and p.inst == L.inst and straight(p.a, p.b, L.a, L.b) > P.LAND_NEAR)
+        if moved then
+            ab = { ride = dk.ride, board = B, land = L, since = now, max = dk.ride.sec * 2 + 300 }
+            P.aboard = ab
+        end
+    end
+    if ab then
+        local info = rideInfo(ab.ride, ab.board, ab.land)
+        info.aboard = true
+        local out = { cost = nil, via = true, ride = info, aboard = true, a = nil, b = nil }
+        if p.inst == ab.land.inst then
+            out.a, out.b = ab.land.a, ab.land.b
+            out.cost = straight(p.a, p.b, ab.land.a, ab.land.b)
+        end
+        return out
+    end
+    -- the plan for this target, made again after a few steps or seconds
+    local x = nil
+    for _, c in ipairs(ridePlans) do
+        if c.inst == q.inst and math.abs(c.qa - q.a) < 5 and math.abs(c.qb - q.b) < 5 then x = c; break end
+    end
+    if not x then
+        x = { qa = q.a, qb = q.b, inst = q.inst }
+        table.insert(ridePlans, 1, x)
+        ridePlans[P.WAY_KEEP + 1] = nil
+    end
+    if not (x.plan and x.v == P.taxiVersion and x.pinst == p.inst and now - x.at < P.RIDE_PLAN_AGE and now >= x.at
+        and straight(x.pa, x.pb, p.a, p.b) < P.RIDE_PLAN_MOVE and not x.plan.missing) then
+        local direct = w and w.cost or nil
+        x.plan = P.RidePlan(p, q, direct)
+        x.at, x.pa, x.pb, x.pinst, x.v = now, p.a, p.b, p.inst, P.taxiVersion
+    end
+    local pl = x.plan
+    if not (pl and pl.ride) then return nil end
+    -- on the same continent: no ride until all the docks are known (the arrow would turn to a dock and back)
+    if p.inst == q.inst and pl.missing then return nil end
+    local B = pl.board
+    local info = rideInfo(pl.ride, B, pl.land)
+    local leg = groundWay(p, B)
+    local out = {}
+    if leg then for k, v in pairs(leg) do out[k] = v end else out.a, out.b = B.a, B.b end
+    out.cost, out.via, out.ride, out.rides = pl.cost, true, info, pl.rides
+    out.straight = p.inst == q.inst and straight(p.a, p.b, q.a, q.b) or nil
+    if straight(p.a, p.b, B.a, B.b) <= P.DOCK_NEAR then
+        info.wait = true
+        P.atDock = { ride = pl.ride, board = B, land = pl.land, at = now }
+    end
+    return out
+end
+
+-- the way for an arrow: over the land (groundWay), or with a boat, zeppelin, the tram or a portal when that is
+-- quicker or the target lies on another continent (decision 994)
+function P.Way(p, q)
+    local same = p and q and p.inst == q.inst
+    local w = groundWay(p, q)
+    if not (OMQ.PathRides and P.Enabled() and p and q and num(p.a) and num(q.a)) then return w end
+    if same and not P.aboard and straight(p.a, p.b, q.a, q.b) < P.RIDE_FROM then return w end
+    local ok, r = pcall(rideWay, p, q, w)
+    if not ok then P.stats.rideError = tostring(r); return w end
+    if r then P.stats.rides = (P.stats.rides or 0) + 1 end
+    return r or w
+end
+function P._ResetRides()
+    rideData, goalCache, ridePlans = nil, {}, {}
+    P.aboard, P.atDock = nil, nil
+end
+
 function P._ResetWay()
     wayCache = {}
     for k in pairs(routes) do routes[k] = nil end
@@ -1510,6 +1790,7 @@ function P._Reset()
     rasterTiles, rasterRecs, rasterOrder = {}, {}, {}
     me = {}
     for k in pairs(memo) do memo[k] = nil end
+    P._ResetRides()
     P.taxiVersion = P.taxiVersion + 1
 end
 
@@ -1584,6 +1865,15 @@ function P.Diag()
     local out = { "Ways over the land - diagnostics" }
     out[#out + 1] = "ways: " .. (P.Enabled() and "on" or "off (straight lines)")
     out[#out + 1] = "arrows: " .. (P.ArrowWays() and "way over the land" or "straight line") .. " (middle click on an arrow switches)"
+    -- boats, zeppelins (decision 994)
+    local rd = OMQ.PathRides and rideList()
+    if rd then
+        local ready = 0
+        for _, s in pairs(rd.srch) do if s then ready = ready + 1 end end
+        out[#out + 1] = string.format("rides: %d for my faction, %d docks (%d searched)%s%s", #rd.rides, #rd.docks, ready,
+            P.aboard and (" - " .. (P.RideText(rideInfo(P.aboard.ride, P.aboard.board, P.aboard.land)) or "")) or "",
+            P.stats.rideError and (" - error: " .. P.stats.rideError) or "")
+    end
     local pos = myPos()
     if not pos then out[#out + 1] = "position: none"; return out end
     local g = P.Graph(pos.inst)

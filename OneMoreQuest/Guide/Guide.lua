@@ -450,14 +450,24 @@ function G:Current()
     local ha, hb = c.a, c.b
     -- the way over the land (471): head for the next point of the way, the yards are the way's
     local P = OMQ.Path
-    if c.d and P and P.ArrowWays() then
+    local led = c.d ~= nil
+    -- (decision 994: a target on the other continent gets a way too, with a boat or zeppelin)
+    if P and P.ArrowWays() and (c.d or (c.inst ~= nil and mine.inst ~= nil)) then
         local way = P.Way({ a = mine.a, b = mine.b, inst = mine.inst }, c)
         if way and way.via then
-            st.distance, st.via, st.flight, st.flightTo = way.cost, true, way.flight, way.flightTo
-            ha, hb = way.a, way.b
+            st.via, st.flight, st.flightTo, st.ride = true, way.flight, way.flightTo, way.ride
+            if way.aboard or not way.a then
+                -- on board: no pointing, the arrow says where the ride goes
+                st.otherZone, st.where = true, P.RideText(way.ride)
+                led = false
+            else
+                st.distance, st.otherZone = way.cost, false
+                ha, hb = way.a, way.b
+                led = true
+            end
         end
     end
-    if c.d and OMQ.Arrow then st.heading = OMQ.Arrow.Heading(ha - mine.a, hb - mine.b) end
+    if led and st.distance and OMQ.Arrow then st.heading = OMQ.Arrow.Heading(ha - mine.a, hb - mine.b) end
     -- close to the target (decision 477): the arrow calms down
     st.straight = c.d
     local calm = OMQ.Arrow and OMQ.Arrow.CALM or 25

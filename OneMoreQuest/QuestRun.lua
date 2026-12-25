@@ -1531,8 +1531,8 @@ function R:Target()
         local ha, hb = sp.a, sp.b
         -- the way over the land (469): the arrow heads for the next point of the way, the yards are the way's
         local way = OMQ.Path and OMQ.Path.ArrowWays() and OMQ.Path.Way(pos, sp)
-        if way and way.via then
-            view.distance, view.via, view.flight, view.flightTo = way.cost, true, way.flight, way.flightTo
+        if way and way.via and way.a and way.cost then      -- (on board a boat: no point, decision 994)
+            view.distance, view.via, view.flight, view.flightTo, view.ride = way.cost, true, way.flight, way.flightTo, way.ride
             ha, hb = way.a, way.b
         end
         if OMQ.Arrow then view.heading = OMQ.Arrow.Heading(ha - pos.a, hb - pos.b) end

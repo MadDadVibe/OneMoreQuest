@@ -668,7 +668,7 @@ function UI:RenderBar()
         arrowTex:SetVertexColor(GREEN[1], GREEN[2], GREEN[3])
     elseif t.distance then
         st.dist = string.format("%d yd - %s", math.floor(t.distance + 0.5), t.what)
-        if t.flight then st.dist = string.format("%d yd - %s - %s", math.floor(t.distance + 0.5), OMQ.Path.FlightText(t), t.what) end
+        if t.flight or t.ride then st.dist = string.format("%d yd - %s - %s", math.floor(t.distance + 0.5), OMQ.Path.FlightText(t), t.what) end
         if t.near then st.dist = string.format("nearby - %d yd - %s", math.floor(t.distance + 0.5), t.what) end
         if not t.near and OMQ.Arrow and OMQ.Arrow.StraightTag then st.dist = st.dist .. OMQ.Arrow.StraightTag() end
         arrowDist:SetText(st.dist)
