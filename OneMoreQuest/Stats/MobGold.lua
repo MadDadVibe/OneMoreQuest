@@ -16,7 +16,13 @@
 --   * Sending: after login (only what changed since the last send, plus an ask GQ: the others send me everything
 --     once), every 15 minutes what changed, on joining a group what changed. An ask is answered with everything at
 --     most every 10 minutes. Paced, paused in combat.
---   * Shown: one line in the mob tooltip ("Gold per kill: ..."), the Grind Run's / Goldgrind Check's kill value mixes
+--   * Decision 991: two values per mob, "Gold per kill (vendor)" (coins + vendor prices) and "Gold per kill (ah)"
+--     (coins + per item the auction price when it is at least 10 % over the vendor price, greys always vendor), the
+--     AH price taken at loot time too; GK entries carry both (npc:vendor:kills:ah). Fix 991: coins of a corpse are
+--     taken until MG.COIN_TTL after the loot window closed (auto loot: the money can come after LOOT_CLOSED), the
+--     loot is read at LOOT_READY and LOOT_OPENED, a coin slot without an amount splits equally, and only the
+--     gathering / pick pocket spells (by name) skip a loot window, not any cast.
+--   * Shown: two lines in the mob tooltip ("Gold per kill (vendor)/(ah): ..."), the Grind Run's / Goldgrind Check's kill value mixes
 --     it in from MG.MIN kills (Grind.KillValue). /omq mobgold: status, top list, send, log.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -24,7 +30,11 @@ OMQ = _G.OneMoreQuest
 local MG = {}
 OMQ.MobGold = MG
 
-MG.CAST_GAP = 0.5        -- seconds: a loot window this soon after my own cast is gathering / pick pocket
+MG.CAST_GAP = 0.5        -- seconds: a loot window this soon after my own gathering / pick pocket cast is not mob loot
+MG.COIN_TTL = 3          -- fix 991: seconds after LOOT_CLOSED my money may still rise from its coins (auto loot)
+MG.AH_OVER = 1.1         -- decision 991: the AH price counts when it is at least 10 % over the vendor price
+-- decision 991 / fix 991: the spells whose loot window is no mob loot (skinning, herbs, mining, pick pocket), by name
+MG.GATHER = { 8613, 8617, 8618, 10768, 2366, 2368, 3570, 11993, 2575, 2576, 3564, 10248, 921 }
 MG.LOOT_TTL = 10         -- seconds: a "You receive loot" line belongs to an open of the last 10 s
 MG.SEEN_TTL = 1800       -- seconds a corpse is remembered as counted
 MG.SYNC_GAP = 15 * 60    -- seconds between two sends of what changed
@@ -94,29 +104,41 @@ end
 local function own(npc)
     local o = db().own
     local m = o[npc]
-    if not m then m = { n = 0, c = 0 }; o[npc] = m end
+    if not m then m = { n = 0, c = 0, a = 0 }; o[npc] = m end
+    if m.a == nil then m.a = m.c end                 -- values from before decision 991: coins + vendor only
     return m
 end
 function MG.AddKill(npc) local m = own(npc); m.n = m.n + 1 end
-function MG.AddCopper(npc, c) if num(c) and c > 0 then local m = own(npc); m.c = m.c + c end end
+-- c = copper by vendor prices, a = copper by AH prices (coins: the same; nil = c)
+function MG.AddCopper(npc, c, a)
+    if not num(c) then return end
+    a = num(a) and a or c
+    if c <= 0 and a <= 0 then return end
+    local m = own(npc)
+    m.c = m.c + math.max(c, 0); m.a = m.a + math.max(a, 0)
+end
 -- events for other modules (the Mob Drops window keeps the items): MOB_OPENED(npc, guid) once per counted corpse I
 -- open, MOB_LOOT(npc, itemID, count) per item looted from it, MOB_COIN(npc, copper) my coins from it
 
--- the value of a mob: average copper per kill weighted over me and all dads, kills, how many of us have it
-function MG.Get(npc)
+-- the value of a mob: average copper per kill weighted over me and all dads, kills, how many of us have it;
+-- ah = true: the AH value (decision 991)
+local function value(npc, ah)
     local d = db()
     local n, c, who = 0, 0, 0
     local o = d.own[npc]
-    if o and o.n > 0 then n, c, who = o.n, o.c, 1 end
+    if o and o.n > 0 then n, c, who = o.n, (ah and (o.a or o.c) or o.c), 1 end
     for _, dad in pairs(d.dads) do
         local e = dad.m and dad.m[npc]
         if e and num(e[2]) and e[2] > 0 then
-            n = n + e[2]; c = c + (e[1] or 0) * e[2]; who = who + 1
+            local avg = ah and (e[3] or e[1]) or e[1]
+            n = n + e[2]; c = c + (avg or 0) * e[2]; who = who + 1
         end
     end
     if n <= 0 then return nil, 0, 0 end
     return c / n, n, who
 end
+function MG.Get(npc) return value(npc, false) end
+function MG.GetAH(npc) return value(npc, true) end
 -- my own value only
 function MG.Own(npc)
     local o = db().own[npc]
@@ -210,23 +232,63 @@ function MG.OnKill(killer, victim)
     learnName(victim, npc)
 end
 
-function MG.OnCast(unit)
-    if unit == "player" then castAt = now() end
+local gatherNames
+local function spellName(id)
+    if C_Spell and C_Spell.GetSpellInfo then
+        local i = call(C_Spell.GetSpellInfo, id)
+        if type(i) == "table" and str(i.name) then return i.name end
+    end
+    local n = GetSpellInfo and call(GetSpellInfo, id)
+    if str(n) then return n end
+end
+-- a gathering / pick pocket spell (any rank: by its name in the client's language)
+function MG.IsGather(spellID)
+    if not num(spellID) then return false end
+    if not gatherNames then
+        gatherNames = {}
+        for _, id in ipairs(MG.GATHER) do
+            gatherNames[id] = true
+            local n = spellName(id)
+            if n then gatherNames[n] = true end
+        end
+    end
+    if gatherNames[spellID] then return true end
+    local n = spellName(spellID)
+    return n ~= nil and gatherNames[n] == true
+end
+function MG.OnCast(unit, _, spellID)
+    if unit == "player" and MG.IsGather(spellID) then castAt = now() end
 end
 
+local LOOT_MONEY = 2
+local function isCoinSlot(i, link)
+    local t = GetLootSlotType and call(GetLootSlotType, i)
+    if num(t) then return t == ((Enum and Enum.LootSlotType and Enum.LootSlotType.Money) or LOOT_SLOT_MONEY or LOOT_MONEY) end
+    return not str(link)
+end
+-- the open loot window: each corpse counts once, its items wait for the loot lines, its coins for my money.
+-- Read at LOOT_READY and LOOT_OPENED (fix 991: with auto loot the slots can be gone at LOOT_OPENED)
+local win = nil          -- { fresh = { guid = true }, coin = { guid = true } } of the open window
+local closedAt = nil
 function MG.OnLootOpened()
-    lootOpen = true
-    moneyLast = call(GetMoney)
-    MG.coinSrc = {}
+    if not lootOpen then
+        lootOpen = true
+        win = { fresh = {}, coin = {}, items = {} }
+        if not (closedAt and now() - closedAt <= MG.COIN_TTL and #MG.coinSrc > 0) then
+            moneyLast = call(GetMoney)
+            MG.coinSrc = {}
+        end
+    end
     if call(IsFishingLoot) == true then return end
     if castAt and now() - castAt <= MG.CAST_GAP then return end       -- skinning, herbs, mining, pick pocket
     prune()
-    local fresh = {}
     local n = call(GetNumLootItems)
+    local corpses, coins = 0, 0
     for i = 1, num(n) and n or 0 do
         local srcs = { call(GetLootSourceInfo, i) }
         local link = call(GetLootSlotLink, i)
         local id = str(link) and tonumber(link:match("item:(%d+)"))
+        local coin = isCoinSlot(i, link)
         for j = 1, #srcs, 2 do
             local g = srcs[j]
             local npc = MG.NpcOf(g)
@@ -238,33 +300,53 @@ function MG.OnLootOpened()
                     MG.AddKill(npc)
                     learnName(g, npc)
                 end
-                if not s.opened or fresh[g] then
-                    if not fresh[g] then OMQ:Fire("MOB_OPENED", npc, g) end
-                    fresh[g] = true
-                    if id then
-                        MG.lootSrc[id] = MG.lootSrc[id] or {}
-                        table.insert(MG.lootSrc[id], { npc = npc, t = now() })
-                    elseif num(srcs[j + 1]) then
-                        MG.coinSrc[#MG.coinSrc + 1] = { npc = npc, c = srcs[j + 1] }
+                if not s.opened or win.fresh[g] then
+                    if not win.fresh[g] then OMQ:Fire("MOB_OPENED", npc, g); corpses = corpses + 1 end
+                    win.fresh[g] = true
+                    s.opened = true
+                    if id and not coin then
+                        local key = g .. ":" .. i
+                        if not win.items[key] then
+                            win.items[key] = true
+                            MG.lootSrc[id] = MG.lootSrc[id] or {}
+                            table.insert(MG.lootSrc[id], { npc = npc, t = now() })
+                        end
+                    elseif coin and not win.coin[g] then
+                        win.coin[g] = true
+                        local q = srcs[j + 1]
+                        MG.coinSrc[#MG.coinSrc + 1] = { npc = npc, c = num(q) and q > 0 and q or nil }
+                        coins = coins + 1
                     end
                 end
             end
         end
     end
-    for g in pairs(fresh) do MG.seen[g].opened = true end
+    if corpses > 0 or coins > 0 then MG.Log("loot: %d new corpses, %d coin piles, %d slots", corpses, coins, num(n) and n or 0) end
 end
-function MG.OnLootClosed() lootOpen = false end
+function MG.OnLootClosed()
+    lootOpen = false
+    closedAt = now()
+    win = nil
+end
 
--- vendor price of an item at loot time (quest items nothing); nil = the game does not know the item yet
+-- worth of an item at loot time: vendor price and AH value (the AH price when it is at least MG.AH_OVER x the
+-- vendor price, greys never; decision 991); quest items nothing; nil = the game does not know the item yet
 function MG.Price(id)
     local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
-    local ok, name, _, _, _, _, _, _, _, _, _, sell, classID = pcall(info or function() end, id)
+    local ok, name, _, quality, _, _, _, _, _, _, _, sell, classID = pcall(info or function() end, id)
     if not (ok and name) then
         if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
         return nil
     end
-    if classID == 12 then return 0 end
-    return num(sell) and sell or 0
+    if classID == 12 then return 0, 0 end
+    local v = num(sell) and sell or 0
+    local a = v
+    if quality ~= 0 then
+        local P = OMQ.Prices
+        local ah = P and P.Auction and call(P.Auction, id)
+        if num(ah) and ah > 0 and ah >= v * MG.AH_OVER then a = ah end
+    end
+    return v, a
 end
 
 local pats
@@ -294,8 +376,8 @@ function MG.OnLoot(msg)
             if src then
                 n = tonumber(n) or 1
                 OMQ:Fire("MOB_LOOT", src.npc, id, n)
-                local v = MG.Price(id)
-                if v then MG.AddCopper(src.npc, v * n)
+                local v, a = MG.Price(id)
+                if v then MG.AddCopper(src.npc, v * n, a * n)
                 else MG.pend[#MG.pend + 1] = { npc = src.npc, id = id, n = n } end
             end
             return
@@ -306,28 +388,33 @@ function MG.OnItemInfo(id)
     if #MG.pend == 0 then return end
     local keep = {}
     for _, p in ipairs(MG.pend) do
-        local v = (p.id == id or id == nil) and MG.Price(p.id) or nil
-        if v then MG.AddCopper(p.npc, v * p.n) else keep[#keep + 1] = p end
+        local v, a = nil, nil
+        if p.id == id or id == nil then v, a = MG.Price(p.id) end
+        if v then MG.AddCopper(p.npc, v * p.n, a * p.n) else keep[#keep + 1] = p end
     end
     MG.pend = keep
 end
 
--- coins: my money rises while the loot window is open (in a group: my share); each corpse gets its part
+-- coins: my money rises while the loot window is open or up to MG.COIN_TTL after it closed (fix 991, auto loot; in
+-- a group: my share); each corpse gets its part by its coins, equal parts when the game names no amount
 function MG.OnMoney()
     local m = call(GetMoney)
     if not num(m) then return end
     local last = moneyLast
     moneyLast = m
-    if not (lootOpen and num(last)) then return end
+    if not num(last) then return end
+    local open = lootOpen or (closedAt and now() - closedAt <= MG.COIN_TTL)
+    if not open then return end
     local d = m - last
     if d <= 0 or #MG.coinSrc == 0 then return end
-    local total = 0
-    for _, s in ipairs(MG.coinSrc) do total = total + s.c end
+    local total, known = 0, true
+    for _, s in ipairs(MG.coinSrc) do if s.c then total = total + s.c else known = false end end
     for _, s in ipairs(MG.coinSrc) do
-        local c = total > 0 and d * s.c / total or d / #MG.coinSrc
-        MG.AddCopper(s.npc, c)
+        local c = (known and total > 0) and d * s.c / total or d / #MG.coinSrc
+        MG.AddCopper(s.npc, c, c)
         OMQ:Fire("MOB_COIN", s.npc, c)
     end
+    MG.Log("coins: %d copper on %d corpses", d, #MG.coinSrc)
     MG.coinSrc = {}
 end
 
@@ -357,7 +444,7 @@ function MG.Pack(list)
     local len = 0
     for _, npc in ipairs(list) do
         local m = d.own[npc]
-        local e = b36(npc) .. ":" .. b36(m.c / m.n) .. ":" .. b36(m.n)
+        local e = b36(npc) .. ":" .. b36(m.c / m.n) .. ":" .. b36(m.n) .. ":" .. b36((m.a or m.c) / m.n)
         if len + #e + (#cur > 0 and 1 or 0) > room then
             msgs[#msgs + 1] = table.concat(cur, ",")
             cur, len = {}, 0
@@ -422,10 +509,11 @@ function MG.OnValues(fields, sender, channel)
     dad.name, dad.t = senderName(sender), stamp()
     local n = 0
     for e in body:gmatch("[^,]+") do
-        local a, b, c = e:match("^(%w+):(%w+):(%w+)$")
+        local a, b, c, x = e:match("^(%w+):(%w+):(%w+):?(%w*)$")
         local npc, avg, k = tonumber(a or "", 36), tonumber(b or "", 36), tonumber(c or "", 36)
+        local ah = x ~= "" and tonumber(x or "", 36) or nil
         if npc and avg and k then
-            if k > 0 then dad.m[npc] = { avg, k } else dad.m[npc] = nil end
+            if k > 0 then dad.m[npc] = { avg, k, ah } else dad.m[npc] = nil end
             n = n + 1
         end
     end
@@ -460,11 +548,13 @@ function MG.Money(c)
     if s > 0 then return string.format("%ds %dc", s, k) end
     return string.format("%dc", k)
 end
+-- the two tooltip lines (decision 991): "Gold per kill (vendor): ..." and "Gold per kill (ah): ..."
 function MG.Line(npc)
     local avg, n, who = MG.Get(npc)
     if not avg then return nil end
-    return string.format("Gold per kill: %s (%d %s%s)", MG.Money(avg), n, n == 1 and "kill" or "kills",
-        who > 1 and string.format(", %d dads", who) or "")
+    local tail = string.format(" (%d %s%s)", n, n == 1 and "kill" or "kills", who > 1 and string.format(", %d dads", who) or "")
+    local ah = MG.GetAH(npc) or avg
+    return "Gold per kill (vendor): " .. MG.Money(avg) .. tail, "Gold per kill (ah): " .. MG.Money(ah) .. tail
 end
 local function onTooltip(tt)
     if not (tt and tt.GetUnit) then return end
@@ -475,8 +565,8 @@ local function onTooltip(tt)
     if not npc then return end
     local n = call(UnitName, unit)
     if str(n) and db().own[npc] then db().names[npc] = n end
-    local line = MG.Line(npc)
-    if line then tt:AddLine(line, 1, 0.82, 0); tt:Show() end
+    local line, ah = MG.Line(npc)
+    if line then tt:AddLine(line, 1, 0.82, 0); tt:AddLine(ah, 1, 0.82, 0); tt:Show() end
 end
 MG.OnTooltip = onTooltip
 
@@ -541,7 +631,7 @@ OMQ:RegisterMessage("GQ", MG.OnAsk)
 ----------------------------------------------------------------------
 local frame = CreateFrame("Frame")
 for _, e in ipairs({ "PARTY_KILL", "LOOT_OPENED", "LOOT_CLOSED", "CHAT_MSG_LOOT", "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED",
-                     "UNIT_SPELLCAST_SUCCEEDED", "GROUP_JOINED" }) do pcall(frame.RegisterEvent, frame, e) end
+                     "UNIT_SPELLCAST_SUCCEEDED", "GROUP_JOINED", "LOOT_READY" }) do pcall(frame.RegisterEvent, frame, e) end
 local HANDLERS = {
     PARTY_KILL = function(killer, victim) MG.OnKill(killer, victim) end,
     LOOT_OPENED = function() MG.OnLootOpened() end,
@@ -549,7 +639,8 @@ local HANDLERS = {
     CHAT_MSG_LOOT = function(msg) MG.OnLoot(msg) end,
     PLAYER_MONEY = function() MG.OnMoney() end,
     GET_ITEM_INFO_RECEIVED = function(id) MG.OnItemInfo(id) end,
-    UNIT_SPELLCAST_SUCCEEDED = function(unit) MG.OnCast(unit) end,
+    UNIT_SPELLCAST_SUCCEEDED = function(unit, cast, spellID) MG.OnCast(unit, cast, spellID) end,
+    LOOT_READY = function() MG.OnLootOpened() end,
     GROUP_JOINED = function() MG.Share(false, "group") end,
 }
 frame:SetScript("OnEvent", function(_, event, ...)

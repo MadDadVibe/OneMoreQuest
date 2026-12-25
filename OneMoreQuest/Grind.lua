@@ -902,7 +902,7 @@ function G.KillValue(npc)
     -- decision 987: our own gold per kill (me + the dads) mixed in from MobGold.MIN kills, weighted by its kills
     local MG = OMQ.MobGold
     local avg, n = nil, 0
-    if MG and MG.Get then avg, n = MG.Get(npc) end
+    if MG and MG.GetAH then avg, n = MG.GetAH(npc) end   -- decision 991: the AH value, like the data value
     if avg and n >= MG.MIN then sum = (avg * n + sum * MG.MIN) / (n + MG.MIN) end
     kv[npc] = { sum, items, d[1] or 0, d[6] or 0 }
     return sum, items, d[1] or 0, d[6] or 0

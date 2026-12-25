@@ -937,8 +937,10 @@ local function rowTip(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(hit.name or "")
         local MG = OMQ.MobGold
-        local line = MG and MG.Line and MG.Line(hit.npc)
+        local line, ah
+        if MG and MG.Line then line, ah = MG.Line(hit.npc) end
         if line then GameTooltip:AddLine(line, 1, 1, 1) end
+        if ah then GameTooltip:AddLine(ah, 1, 1, 1) end
         if hit.who and hit.who > 1 then GameTooltip:AddLine("Average over you and the other dads", 0.62, 0.62, 0.62) end
         local D = OMQ.MobDrops
         if D and D.Open then GameTooltip:AddLine("Enter / click: what it dropped", 0.62, 0.62, 0.62) end
