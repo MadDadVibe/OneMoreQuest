@@ -46,7 +46,8 @@ P.TELL_GAP = 60               -- s: one name is whispered once in this time
 P.KNOWN_MAX = 40              -- warlocks kept over a reload and a logout (OMQDB.port.known)
 P.KNOWN_DAYS = 1              -- ... and whispered at the start when heard in this many days
 P.MIN_PRICE = 5000            -- 50s: the lowest fare of the network
-P.TTL = 150                   -- a warlock heard on the channel stays this long after his last beacon
+P.TTL = 660                   -- a warlock heard on the channel stays this long after his last beacon (Wuber 2.9.17+:
+                              -- a "still here" every 300-540 s, rows live 660 s, Net.ChannelScale K.TTL)
 P.TTL_WHISPER = 660           -- ... heard by whisper
 P.RESEND = 8                  -- the request once more after this long without an answer
 P.STEP = 20                   -- no answer this long: the next warlock
