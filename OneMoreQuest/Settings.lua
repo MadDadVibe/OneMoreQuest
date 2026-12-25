@@ -631,6 +631,13 @@ local function allSections()
                   OMQ.db.guide.questGivers = v and true or false
                   if OMQ.QuestGiverMap then OMQ.QuestGiverMap.SetEnabled(v) end
               end },
+            -- decision 974: warlock summons on the world map
+            { type = "check", label = "Warlock summons on the world map",
+              tip = "Purple dots on the world map where warlocks offer summons (they use the Wuber addon). Hover: place and price. Left click: OMQ asks the cheapest open warlock, accepts his invite, opens the trade after the summon and shows the gold to pay. Also the summon button at the top right of the world map and /omq port.",
+              get = function() return OMQ.db.guide.port == true end,
+              set = function(v)
+                  if OMQ.Port then OMQ.Port.SetEnabled(v) else OMQ.db.guide.port = v and true or false end
+              end },
             { type = "choice", label = "Map symbol for searches",
               tip = "The symbol on the world map for a destination of the icon bar: star, diamond or circle.",
               options = (OMQ.MapMarkers and OMQ.MapMarkers.IconChoices) and OMQ.MapMarkers.IconChoices() or {},

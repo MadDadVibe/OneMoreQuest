@@ -5,7 +5,7 @@ OMQ = OMQ or {}
 _G.OneMoreQuest = OMQ
 
 OMQ.name = "One More Quest"
-OMQ.version = "1.96.3"
+OMQ.version = "1.97.0"
 
 -- the last bag to look into for what I carry: the reagent bag too, if the client has one (decision 272)
 function OMQ.LastBag()
@@ -44,7 +44,7 @@ local DEFAULTS = {
     },
     alerts = { enabled = {}, lenientRank = false },
     arrow = { threshold = 120, enabled = true, style = 1 },     -- style: decision 192
-    guide = { bar = true, receive = true, share = true, sharePlaces = true, mapMarkers = true, markerIcon = 1, questGivers = false, rareMap = false },
+    guide = { bar = true, receive = true, share = true, sharePlaces = true, mapMarkers = true, markerIcon = 1, questGivers = false, rareMap = false, port = false },
     quests = { ignored = {}, titles = {} },
     mainIcon = {},                   -- the main icon of each icon bar, set by Shift + left click (check, run, guide)
     barOff = {},                     -- icons switched off in the Bars options tab: barOff[bar][id] = true (decision 922)

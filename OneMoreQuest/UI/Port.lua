@@ -1,0 +1,980 @@
+-- One More Quest: warlock summons from the world map (decision 974)
+--   A "Port" button on the world map (left of the rare and quest giver buttons, default off; also in the options,
+--   Guidance, and /omq port [on|off]) switches the summon service on. While on, every warlock who offers summons
+--   gets a small purple dot on the map where he stands; warlocks at one place share a dot. Hover: the place, every
+--   warlock there with his price and whether he is open or busy (riders in line). Left click: OMQ asks the cheapest
+--   open warlock of the dot for a summon; no answer within 20 s or a no: the next one (3 at most). The invite of
+--   the asked warlock is accepted at once (only his). The summon itself is accepted in the game's own box.
+--   After the summon, as soon as the warlock is in trade range, OMQ opens the trade with him; a small panel next to
+--   the trade window shows the agreed gold until the trade is over. Putting gold into a trade is forbidden for
+--   addons on Forever, so the gold is typed in by hand and the trade accepted with a click.
+--   While a port is under way an alert card shows how it stands (left click: cancel; at the goal: open the trade).
+--
+--   The warlocks run the Wuber addon (https://github.com/WuberAddon/wuber, by Anita Lift, GPL-3.0-only). OMQ speaks
+--   its open network protocol as a rider: addon messages with the prefix WUBER, "kind~1~field~field...", on the
+--   hidden channels of the faction (WuberRide<H|A> and WuberLift<H|A>) and by whisper. D = a warlock's beacon
+--   (1 place, 2 map, 3 x*1000, 4 y*1000, 5 price in copper, 7 open/busy/paused, 10 faction, 13 riders in line),
+--   X = he closed, Q = a rider asks the warlocks to beacon, R = a request (ride id, place, price, tier, rides,
+--   version), A = accepted (id, price, seconds to the invite), N = no (id, reason), P = place in line, S = how the
+--   ride goes (id, stage), C = the rider cancels. No Wuber code, name, art or texture is in OMQ; only the protocol.
+--   With the Wuber addon loaded as well, its client answers the warlock's accept of an OMQ request with a cancel,
+--   so OMQ books nothing then and says so (the dots still show).
+local ADDON, OMQ = ...
+OMQ = _G.OneMoreQuest
+
+local P = {}
+OMQ.Port = P
+
+P.PREFIX = "WUBER"
+P.PROTO = 1
+P.WIRE_VERSION = "2.9.14"     -- the Wuber version OMQ names on the wire (older ones are treated as old clients)
+P.WORDS = { "Ride", "Lift" }  -- the first two names of the faction's channel walk
+P.MIN_PRICE = 5000            -- 50s: the lowest fare of the network
+P.TTL = 150                   -- a warlock heard on the channel stays this long after his last beacon
+P.TTL_WHISPER = 660           -- ... heard by whisper
+P.RESEND = 8                  -- the request once more after this long without an answer
+P.STEP = 20                   -- no answer this long: the next warlock
+P.BOOK_MAX = 3                -- warlocks asked one after another
+P.WAIT_INVITE = 180           -- accepted, but no invite this long: given up
+P.WAIT_SUMMON = 600           -- in his group, but no summon this long: given up
+P.TRADE_FOR = 120             -- seconds OMQ tries to open the trade after the summon
+P.TRADE_EVERY = 3             -- ... once every this many seconds
+P.JOIN_WAIT = 60              -- at login the game's own channels (General, Trade) come first, at most this long
+P.SIZE = 14                   -- a dot on the map
+P.COLOR = { 0.66, 0.33, 0.97 }
+P.GROUP = 1.5                 -- map %: warlocks this close share one dot
+P.LEVEL = 1900
+P.PIN_TYPE = "PIN_FRAME_LEVEL_QUEST_OFFER"
+P.ICON = "Interface\\Icons\\Spell_Shadow_Twilight"   -- Ritual of Summoning
+P.LOG = 40
+P.KEY = "port"
+
+local isSecret = function(v) return issecretvalue and issecretvalue(v) end
+local function num(v) return type(v) == "number" and not isSecret(v) end
+local function str(v) return type(v) == "string" and not isSecret(v) and v or nil end
+local function now() return GetTime and GetTime() or 0 end
+
+local drivers = {}            -- [key] = { key, name, addr, dest, map, x, y, price, state, queue, at, whisper }
+local ride = nil              -- the port under way
+local ours = {}               -- [channel name] = true: joined by OMQ (left again when switched off)
+local logLines = {}
+local loginAt = nil
+local layer, button, pins = nil, nil, {}
+local list, lastMap, lastScale, lastW, lastH = {}, nil, nil, nil, nil
+local ticker = nil
+local payFrame = nil
+local trading = nil           -- { name, key, money } while a trade window is open
+
+function P.Log(text)
+    logLines[#logLines + 1] = string.format("%.0f %s", now(), tostring(text))
+    if #logLines > P.LOG then table.remove(logLines, 1) end
+end
+
+----------------------------------------------------------------------
+-- Settings
+----------------------------------------------------------------------
+local function gdb() return OMQ.db and OMQ.db.guide or {} end
+function P.Enabled() return gdb().port == true end
+function P.SetEnabled(on)
+    if OMQ.db and OMQ.db.guide then OMQ.db.guide.port = on and true or false end
+    if on then P.Start() else P.Stop() end
+    P.Update()
+    P.Refresh()
+end
+function P.Toggle() P.SetEnabled(not P.Enabled()) end
+
+-- the Wuber addon is loaded too: its client would cancel our rides
+function P.WuberLoaded()
+    local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+    if not f then return false end
+    local ok, a = pcall(f, "Wuber")
+    return ok and a == true
+end
+
+----------------------------------------------------------------------
+-- The wire
+----------------------------------------------------------------------
+-- one line of plain text without "|", "~" and line breaks, at most max bytes (never cuts a UTF-8 letter)
+function P.Clean(text, max)
+    text = tostring(text or ""):gsub("|", ""):gsub("[\r\n\t~]+", " "):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    max = max or 60
+    if #text > max then
+        local cut = max
+        while cut > 0 do
+            local b = text:byte(cut + 1)
+            if not b or b < 128 or b >= 192 then break end
+            cut = cut - 1
+        end
+        text = text:sub(1, cut)
+    end
+    return text
+end
+
+function P.Encode(kind, ...)
+    local parts = { kind, tostring(P.PROTO) }
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if type(v) == "number" then v = string.format("%d", math.max(0, math.floor(v + 0.5)))
+        elseif v == nil then v = ""
+        else v = P.Clean(v, 60) end
+        parts[#parts + 1] = v
+    end
+    return table.concat(parts, "~"):sub(1, 255)
+end
+
+-- kind, fields (empty ones kept) or nil
+function P.Decode(text)
+    text = str(text)
+    if not text or #text > 255 then return nil end
+    local p = {}
+    for field in (text .. "~"):gmatch("(.-)~") do p[#p + 1] = field end
+    local kind, proto = p[1], tonumber(p[2] or "")
+    if not (kind and kind:match("^%u%u?$") and proto and proto <= P.PROTO) then return nil end
+    local f = {}
+    for i = 3, #p do f[#f + 1] = p[i] end
+    return kind, f
+end
+
+-- one spelling per player: "Ana Smith", "Ana-Smith" and "Ana Smith-Realm" are all "ana smith"
+function P.Key(name)
+    name = str(name)
+    if not name or name == "" then return nil end
+    local person = name:match("^(%S+ %S+)%-.+$")
+    if person then name = person
+    elseif not name:find(" ", 1, true) then
+        local a, b = name:match("^([^%-]+)%-([^%-]+)%-.+$")       -- "Ana-Smith-Realm"
+        if a then name = a .. " " .. b
+        else
+            local first, last = name:match("^([^%-]+)%-([^%-]+)$")
+            if first then
+                -- "Ana-Realm" (one-part name with realm) or "Ana-Smith" (two-part name without realm)
+                if last:find("%d") or last:lower():find("^camwow") then name = first else name = first .. " " .. last end
+            end
+        end
+    end
+    local k = name:lower():gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    return k ~= "" and k or nil
+end
+
+-- "Ana Smith-Realm" -> "Ana Smith"
+function P.Short(name)
+    name = str(name) or "?"
+    return name:match("^(%S+ %S+)%-.+$") or name:match("^([^%-]+)%-%S*%d") or name
+end
+
+function P.Faction()
+    local f = UnitFactionGroup and UnitFactionGroup("player")
+    if f == "Horde" then return "H" end
+    if f == "Alliance" then return "A" end
+    return "X"
+end
+function P.Channels()
+    local out = {}
+    for i, w in ipairs(P.WORDS) do out[i] = "Wuber" .. w .. P.Faction() end
+    return out
+end
+local function channelId(name)
+    if not GetChannelName then return 0 end
+    local ok, id = pcall(GetChannelName, name)
+    return (ok and num(id)) and id or 0
+end
+
+local function send(kind, chan, target, ...)
+    if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return false end
+    local text = P.Encode(kind, ...)
+    local ok, res = pcall(C_ChatInfo.SendAddonMessage, P.PREFIX, text, chan, target)
+    P.Log("out " .. chan .. " " .. tostring(target) .. " " .. text)
+    return ok and res ~= false
+end
+function P.Whisper(addr, kind, ...) return send(kind, "WHISPER", addr, ...) end
+
+----------------------------------------------------------------------
+-- The channels
+----------------------------------------------------------------------
+-- the game's own channels are in (General, Trade keep /1 /2), or a minute since login
+local function channelsReady()
+    if loginAt and now() - loginAt >= P.JOIN_WAIT then return true end
+    if not GetChannelList then return true end
+    local ok, first = pcall(GetChannelList)
+    return ok and first ~= nil
+end
+
+local function hideInChat(name)
+    if not ChatFrame_RemoveChannel then return end
+    for i = 1, (NUM_CHAT_WINDOWS or 10) do
+        local cf = _G["ChatFrame" .. i]
+        if cf then pcall(ChatFrame_RemoveChannel, cf, name) end
+    end
+end
+
+function P.Join()
+    if not P.Enabled() then return 0 end
+    if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then pcall(C_ChatInfo.RegisterAddonMessagePrefix, P.PREFIX) end
+    local n = 0
+    for _, name in ipairs(P.Channels()) do
+        if channelId(name) == 0 then
+            local join = JoinTemporaryChannel or JoinChannelByName
+            if join and pcall(join, name) then
+                ours[name] = true
+                n = n + 1
+                hideInChat(name)
+            end
+        end
+    end
+    P.Log("joined " .. n)
+    return n
+end
+
+-- asks every warlock on the channels to send his beacon now
+function P.Ask()
+    local n = 0
+    for _, name in ipairs(P.Channels()) do
+        local id = channelId(name)
+        if id > 0 and send("Q", "CHANNEL", id, "", "", "", "", "", "", P.WIRE_VERSION) then n = n + 1 end
+    end
+    return n
+end
+
+local function tick() P.Tick() end
+local function startTicker()
+    if ticker or not (C_Timer and C_Timer.NewTicker) then return end
+    ticker = C_Timer.NewTicker(1, tick)
+end
+
+function P.Start()
+    startTicker()
+    if not channelsReady() then
+        P.pendingJoin = true
+        return false
+    end
+    P.pendingJoin = nil
+    P.Join()
+    if C_Timer and C_Timer.After then C_Timer.After(3, function() if P.Enabled() then P.Ask() end end) end
+    return true
+end
+
+function P.Stop()
+    P.pendingJoin = nil
+    for name in pairs(ours) do
+        if LeaveChannelByName then pcall(LeaveChannelByName, name) end
+    end
+    ours = {}
+    drivers = {}
+    if not ride and ticker and ticker.Cancel then ticker:Cancel(); ticker = nil end
+end
+
+----------------------------------------------------------------------
+-- What the warlocks say
+----------------------------------------------------------------------
+local STATES = { open = true, busy = true, paused = true }
+
+function P.HeardBeacon(sender, f, chan)
+    local key = P.Key(sender)
+    if not key or key == P.Key(P.Me()) then return nil end
+    local fac = f[10]
+    if fac and fac ~= "" and fac ~= P.Faction() then return nil end
+    local d = drivers[key] or {}
+    d.key, d.addr, d.name = key, sender, P.Short(sender)
+    d.dest = P.Clean(f[1] or "", 40)
+    if d.dest == "" then d.dest = "?" end
+    d.map = tonumber(f[2] or "")
+    local x, y = tonumber(f[3] or ""), tonumber(f[4] or "")
+    d.x = x and math.max(0, math.min(1000, x)) / 1000 or nil
+    d.y = y and math.max(0, math.min(1000, y)) / 1000 or nil
+    d.price = math.max(P.MIN_PRICE, tonumber(f[5] or "") or P.MIN_PRICE)
+    d.state = STATES[f[7] or ""] and f[7] or "paused"
+    d.queue = tonumber(f[13] or "")
+    d.at = now()
+    d.whisper = chan == "WHISPER"
+    d.gone = nil
+    drivers[key] = d
+    P.dirty = true
+    return d
+end
+
+function P.Me()
+    if not UnitName then return nil end
+    local n, s = UnitName("player")
+    if str(n) and str(s) and s ~= "" then return n .. " " .. s end
+    return n
+end
+
+-- the warlocks heard lately, cheapest first
+function P.Drivers()
+    local out, t = {}, now()
+    for key, d in pairs(drivers) do
+        if t - d.at > (d.whisper and P.TTL_WHISPER or P.TTL) then drivers[key] = nil
+        elseif not d.gone then out[#out + 1] = d end
+    end
+    table.sort(out, function(a, b)
+        if a.price ~= b.price then return a.price < b.price end
+        return a.key < b.key
+    end)
+    return out
+end
+
+local function onAddon(prefix, text, chan, sender)
+    if prefix ~= P.PREFIX then return end
+    local kind, f = P.Decode(text)
+    if not kind then return end
+    if kind == "D" then
+        if chan == "CHANNEL" or chan == "WHISPER" then P.HeardBeacon(sender, f, chan) end
+        return
+    end
+    local key = P.Key(sender)
+    if kind == "X" then
+        if key and drivers[key] then drivers[key] = nil; P.dirty = true end
+        return
+    end
+    if chan ~= "WHISPER" then return end
+    P.Log("in " .. tostring(sender) .. " " .. tostring(text))
+    if not (ride and key == ride.key and f[1] == ride.id) then return end
+    if kind == "A" then P.Accepted(f)
+    elseif kind == "N" then P.Declined(f[2])
+    elseif kind == "P" then ride.queue = tonumber(f[2] or ""); ride.heardAt = now()
+    elseif kind == "S" then P.Stage(f[2]) end
+end
+
+----------------------------------------------------------------------
+-- The map
+----------------------------------------------------------------------
+local mapInst = {}
+local function instOf(map)
+    local v = mapInst[map]
+    if v ~= nil then return v or nil end
+    v = false
+    if C_Map and C_Map.GetWorldPosFromMapPos and CreateVector2D then
+        local ok, inst = pcall(C_Map.GetWorldPosFromMapPos, map, CreateVector2D(0.5, 0.5))
+        if ok and num(inst) then v = inst end
+    end
+    mapInst[map] = v
+    return v or nil
+end
+
+-- a warlock's place (his map, x, y 0..1) on the shown map, nil when it is not on it
+function P.MapXY(d, shown)
+    if not (d.map and d.x and d.y and shown) then return nil end
+    if d.map == shown then return d.x, d.y end
+    if not (C_Map and C_Map.GetWorldPosFromMapPos and C_Map.GetMapPosFromWorldPos and CreateVector2D) then return nil end
+    local ok, inst, w = pcall(C_Map.GetWorldPosFromMapPos, d.map, CreateVector2D(d.x, d.y))
+    if not (ok and num(inst) and w) then return nil end
+    local si = instOf(shown)
+    if si and si ~= inst then return nil end
+    local ok2, _, v = pcall(C_Map.GetMapPosFromWorldPos, inst, w, shown)
+    if not (ok2 and v) then return nil end
+    local x, y
+    if v.GetXY then x, y = v:GetXY() else x, y = v.x, v.y end
+    if not (num(x) and num(y)) or x < 0 or x > 1 or y < 0 or y > 1 then return nil end
+    return x, y
+end
+
+-- the dots of a map: { key, x, y, dest, drivers = { open first, cheapest first } }
+function P.Collect(map)
+    local out = {}
+    if not (P.Enabled() and num(map)) then return out end
+    local g = P.GROUP / 100
+    for _, d in ipairs(P.Drivers()) do
+        if d.state ~= "paused" then
+            local x, y = P.MapXY(d, map)
+            if x then
+                local m
+                for _, o in ipairs(out) do
+                    if o.dest == d.dest and math.abs(o.x - x) <= g and math.abs(o.y - y) <= g then m = o; break end
+                end
+                if not m then
+                    m = { key = string.format("%s:%d:%d", d.dest, math.floor(x * 1000 + 0.5), math.floor(y * 1000 + 0.5)),
+                          x = x, y = y, dest = d.dest, drivers = {} }
+                    out[#out + 1] = m
+                end
+                m.drivers[#m.drivers + 1] = d
+            end
+        end
+    end
+    for _, m in ipairs(out) do
+        table.sort(m.drivers, function(a, b)
+            if (a.state == "open") ~= (b.state == "open") then return a.state == "open" end
+            if a.price ~= b.price then return a.price < b.price end
+            return a.key < b.key
+        end)
+    end
+    table.sort(out, function(a, b) return a.key < b.key end)
+    return out
+end
+
+function P.Money(c)
+    c = math.floor((tonumber(c) or 0) + 0.5)
+    local g, s, k = math.floor(c / 10000), math.floor(c % 10000 / 100), c % 100
+    local t = {}
+    if g > 0 then t[#t + 1] = g .. "g" end
+    if s > 0 then t[#t + 1] = s .. "s" end
+    if k > 0 or #t == 0 then t[#t + 1] = k .. "c" end
+    return table.concat(t, " ")
+end
+local function coins(c)
+    if GetCoinTextureString then
+        local ok, s = pcall(GetCoinTextureString, c)
+        if ok and str(s) then return s end
+    end
+    return P.Money(c)
+end
+
+local STATE_TEXT = { open = "open", busy = "busy" }
+function P.DriverLine(d)
+    local s = STATE_TEXT[d.state] or d.state
+    if d.queue and d.queue > 0 then s = s .. ", " .. d.queue .. " waiting" end
+    return string.format("%s  %s  (%s)", d.name, P.Money(d.price), s)
+end
+
+function P.Tooltip(pin)
+    local m = pin and pin.m
+    if not (m and GameTooltip) then return end
+    GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
+    GameTooltip:SetText("Summon to " .. m.dest, P.COLOR[1], P.COLOR[2], P.COLOR[3])
+    for _, d in ipairs(m.drivers) do
+        local open = d.state == "open"
+        GameTooltip:AddLine(P.DriverLine(d), open and 1 or 0.7, open and 1 or 0.7, open and 1 or 0.7)
+    end
+    if P.WuberLoaded() then
+        GameTooltip:AddLine("The Wuber addon is on: turn it off to book with OMQ.", 1, 0.3, 0.3, true)
+    elseif ride then
+        GameTooltip:AddLine("A port is under way: " .. P.StatusText(), 0.8, 0.8, 0.8, true)
+    else
+        GameTooltip:AddLine("Left click: ask the cheapest open warlock for a summon", 0.5, 0.5, 0.5, true)
+    end
+    GameTooltip:Show()
+end
+local function leave() if GameTooltip then GameTooltip:Hide() end end
+
+local function mapFrame() return _G.WorldMapFrame end
+
+local function newPin()
+    local b = CreateFrame("Button", nil, layer)
+    b:SetSize(P.SIZE, P.SIZE)
+    b:RegisterForClicks("LeftButtonUp")
+    b.ring = b:CreateTexture(nil, "OVERLAY")
+    b.ring:SetAllPoints()
+    b.ring:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    b.ring:SetVertexColor(0.1, 0.02, 0.18, 0.95)
+    b.icon = b:CreateTexture(nil, "OVERLAY", nil, 2)
+    b.icon:SetPoint("TOPLEFT", 2, -2); b.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    b.icon:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    b.icon:SetVertexColor(P.COLOR[1], P.COLOR[2], P.COLOR[3], 1)
+    b:SetScript("OnClick", function(self) P.Book(self.m); leave() end)
+    b:SetScript("OnEnter", P.Tooltip)
+    b:SetScript("OnLeave", leave)
+    return b
+end
+
+function P.PinLevel(wm)
+    local lvl
+    local mgr = wm and wm.GetPinFrameLevelsManager and wm:GetPinFrameLevelsManager()
+    if mgr and mgr.GetValidFrameLevel then
+        local ok, v = pcall(mgr.GetValidFrameLevel, mgr, P.PIN_TYPE)
+        if ok and num(v) then lvl = v + 20 end
+    end
+    return math.min(lvl or 3010, 9000)
+end
+
+function P.Place()
+    local wm = mapFrame()
+    if not (layer and wm) then return 0 end
+    local canvas = wm.GetCanvas and wm:GetCanvas()
+    local cs = wm.GetCanvasScale and wm:GetCanvasScale()
+    local w, h = canvas and canvas:GetWidth(), canvas and canvas:GetHeight()
+    local shown = 0
+    layer:SetFrameLevel(P.PinLevel(wm))
+    if canvas and num(w) and num(h) and w > 0 and h > 0 then
+        local scale = 1 / ((num(cs) and cs > 0) and cs or 1)
+        for _, m in ipairs(list) do
+            shown = shown + 1
+            local pin = pins[shown] or newPin()
+            pins[shown] = pin
+            pin.m = m
+            pin:SetFrameLevel((layer:GetFrameLevel() or 1) + 1)
+            pin:SetScale(scale)
+            pin:ClearAllPoints()
+            pin:SetPoint("CENTER", canvas, "TOPLEFT", w * m.x / scale, -h * m.y / scale)
+            pin:Show()
+        end
+    end
+    for i = shown + 1, #pins do pins[i]:Hide(); pins[i].m = nil end
+    lastScale, lastW, lastH = cs, w, h
+    return shown
+end
+
+function P.Refresh()
+    if not layer then return end
+    local wm = mapFrame()
+    lastMap = wm and wm.GetMapID and wm:GetMapID()
+    list = P.Collect(lastMap)
+    P.dirty = false
+    P.Place()
+end
+
+function P.Update()
+    if not button then return end
+    local on = P.Enabled()
+    if button.icon.SetDesaturated then button.icon:SetDesaturated(not on) end
+    button.icon:SetAlpha(on and 1 or 0.6)
+end
+
+local function onUpdate()
+    local wm = mapFrame()
+    if not (wm and wm.IsShown and wm:IsShown()) then return end
+    local canvas = wm.GetCanvas and wm:GetCanvas()
+    local map, cs = wm.GetMapID and wm:GetMapID(), wm.GetCanvasScale and wm:GetCanvasScale()
+    local w, h = canvas and canvas:GetWidth(), canvas and canvas:GetHeight()
+    if map ~= lastMap or P.dirty then P.Refresh()
+    elseif cs ~= lastScale or w ~= lastW or h ~= lastH then P.Place() end
+end
+
+local function buttonTip(self)
+    if not GameTooltip then return end
+    GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+    GameTooltip:SetText("Warlock summons: " .. (P.Enabled() and "on" or "off"), P.COLOR[1], P.COLOR[2], P.COLOR[3])
+    GameTooltip:AddLine("Purple dots: warlocks who summon you to their place. Hover shows the price, a click asks for a summon.", 1, 1, 1, true)
+    if P.Enabled() then
+        local n = #P.Drivers()
+        GameTooltip:AddLine(n == 1 and "1 warlock heard" or (n .. " warlocks heard"), 0.8, 0.8, 0.8)
+    end
+    if P.WuberLoaded() then GameTooltip:AddLine("The Wuber addon is on: turn it off to book with OMQ.", 1, 0.3, 0.3, true) end
+    GameTooltip:Show()
+end
+
+function P.Attach()
+    if layer then return true end
+    local wm = mapFrame()
+    local canvas = wm and wm.GetCanvas and wm:GetCanvas()
+    if not canvas then return false end
+    layer = CreateFrame("Frame", nil, canvas)
+    layer:SetAllPoints(canvas)
+    layer:SetFrameLevel(P.PinLevel(wm))
+    layer:SetScript("OnUpdate", onUpdate)
+    local host = wm.ScrollContainer or wm
+    button = CreateFrame("Button", "OMQPortMapButton", host)
+    button:SetSize(26, 26)
+    button:SetPoint("TOPRIGHT", host, "TOPRIGHT", -100, -4)
+    button:SetFrameLevel((host.GetFrameLevel and host:GetFrameLevel() or 1) + P.LEVEL + 20)
+    button.bg = button:CreateTexture(nil, "BACKGROUND")
+    button.bg:SetAllPoints()
+    button.bg:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+    button.bg:SetVertexColor(0.08, 0.086, 0.114, 0.85)
+    button.icon = button:CreateTexture(nil, "ARTWORK")
+    button.icon:SetPoint("TOPLEFT", 4, -4); button.icon:SetPoint("BOTTOMRIGHT", -4, 4)
+    button.icon:SetTexture(P.ICON)
+    button:SetScript("OnClick", function(self) P.Toggle(); buttonTip(self) end)
+    button:SetScript("OnEnter", buttonTip)
+    button:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    P.Update()
+    if wm.HookScript then wm:HookScript("OnShow", function() P.Refresh() end) end
+    P.Refresh()
+    return true
+end
+
+----------------------------------------------------------------------
+-- The port: asking, invite, summon, trade
+----------------------------------------------------------------------
+function P.NewId()
+    local letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+    local t = {}
+    for i = 1, 6 do local k = math.random(1, #letters); t[i] = letters:sub(k, k) end
+    return table.concat(t)
+end
+
+local function pdb()
+    if not OMQ.db then return {} end
+    OMQ.db.port = OMQ.db.port or {}
+    return OMQ.db.port
+end
+
+local function inGroup() return IsInGroup and IsInGroup() or false end
+
+-- the group unit of a player by key, nil when he is not in my group
+function P.UnitOf(key)
+    if not key then return nil end
+    local raid = IsInRaid and IsInRaid()
+    for i = 1, raid and 40 or 4 do
+        local u = (raid and "raid" or "party") .. i
+        if UnitExists and UnitExists(u) then
+            local n, s = UnitName(u)
+            if str(n) then
+                local full = (str(s) and s ~= "") and (n .. " " .. s) or n
+                if P.Key(full) == key or P.Key(n) == key then return u end
+            end
+        end
+    end
+    return nil
+end
+
+local function askNext()
+    local r = ride
+    if not r then return false end
+    r.i = r.i + 1
+    local d = r.cands[r.i]
+    if not d then return false end
+    r.key, r.addr, r.name, r.price, r.dest = d.key, d.addr, d.name, d.price, d.dest
+    r.id = P.NewId()
+    r.state, r.askAt, r.sentAt, r.sends, r.queue = "requesting", now(), now(), 1, nil
+    P.Whisper(r.addr, "R", r.id, d.dest, d.price, 0, pdb().rides or 0, P.WIRE_VERSION)
+    return true
+end
+
+local function card() if OMQ.Alerts and OMQ.Alerts.Evaluate then pcall(OMQ.Alerts.Evaluate, OMQ.Alerts) end end
+
+function P.End(why, quiet)
+    if not ride then return end
+    P.Log("end " .. tostring(why))
+    if not quiet then OMQ:Print("Port to " .. tostring(ride.dest) .. ": " .. why) end
+    ride = nil
+    P.HidePay()
+    card()
+    if not P.Enabled() and ticker and ticker.Cancel then ticker:Cancel(); ticker = nil end
+end
+
+-- the click on a dot: ask its warlocks one after another, open ones first, cheapest first
+function P.Book(m)
+    if not (m and m.drivers and #m.drivers > 0) then return false, "none" end
+    if P.WuberLoaded() then
+        OMQ:Print("Port: the Wuber addon is on and would cancel the summon. Turn it off to book with OMQ.")
+        return false, "wuber"
+    end
+    if ride then
+        OMQ:Print("Port: a port is already under way (" .. P.StatusText() .. "). /omq port cancel ends it.")
+        return false, "active"
+    end
+    local cands = {}
+    for _, d in ipairs(m.drivers) do
+        if #cands < P.BOOK_MAX and d.state ~= "paused" and not d.gone then cands[#cands + 1] = d end
+    end
+    if inGroup() then
+        local with = false
+        for _, d in ipairs(cands) do if P.UnitOf(d.key) then with = true end end
+        if not with then
+            OMQ:Print("Port: leave your group first, the warlock has to invite you.")
+            return false, "group"
+        end
+    end
+    ride = { cands = cands, i = 0, dest = m.dest }
+    askNext()
+    startTicker()
+    card()
+    return true
+end
+
+function P.Cancel()
+    if not ride then return false end
+    if ride.addr and ride.id then P.Whisper(ride.addr, "C", ride.id) end
+    P.End("cancelled", true)
+    return true
+end
+
+function P.Accepted(f)
+    local r = ride
+    local price = tonumber(f[2] or "")
+    if price then r.price = (price == 0) and 0 or math.max(P.MIN_PRICE, math.min(price, r.price)) end
+    r.eta = tonumber(f[3] or "") or 0
+    if r.state == "requesting" then r.state = "accepted" end
+    r.acceptedAt, r.heardAt = r.acceptedAt or now(), now()
+    card()
+end
+
+function P.Declined(reason)
+    local r = ride
+    P.Log("declined " .. tostring(reason))
+    if r.state ~= "requesting" and r.state ~= "accepted" then return end
+    if not askNext() then P.End("no warlock took it (" .. tostring(reason or "no") .. ")") end
+    card()
+end
+
+local STAGE = { invited = true, summoning = true, portal = true, arrived = true, paid = true, done = true, failed = true }
+function P.Stage(s)
+    local r = ride
+    if not STAGE[s or ""] then return end
+    r.stage, r.heardAt = s, now()
+    if s == "failed" then r.summoned = nil end
+    if s == "arrived" then r.summoned = true end
+    if (s == "paid" or s == "done") and r.paid then P.End("done", true) end
+    card()
+end
+
+-- the invite of the asked warlock: accepted at once (only his)
+function P.Invite(inviter)
+    local r = ride
+    if not r or not (r.state == "requesting" or r.state == "accepted") then return false end
+    if P.Key(inviter) ~= r.key then return false end
+    if not AcceptGroup then return false end
+    local ok = pcall(AcceptGroup)
+    if ok then
+        local function hide()
+            if StaticPopup_FindVisible then
+                local d = StaticPopup_FindVisible("PARTY_INVITE")
+                if d then pcall(function() d.inviteAccepted = 1 end) end
+            end
+            if StaticPopup_Hide then pcall(StaticPopup_Hide, "PARTY_INVITE") end
+        end
+        hide()
+        if C_Timer and C_Timer.After then C_Timer.After(0.2, hide) end
+        r.state, r.groupAt = "ingroup", now()
+        card()
+    end
+    P.Log("invite accepted " .. tostring(ok))
+    return ok
+end
+
+-- the warlock in trade range: open the trade
+function P.TryTrade()
+    local r = ride
+    if not (r and r.state == "arrived") or trading then return false end
+    local u = P.UnitOf(r.key)
+    if not u then return false end
+    if CheckInteractDistance then
+        local ok, near = pcall(CheckInteractDistance, u, 2)
+        if ok and near == false then return false end
+    end
+    if not InitiateTrade then return false end
+    r.tradeAsks = (r.tradeAsks or 0) + 1
+    local ok = pcall(InitiateTrade, u)
+    P.Log("trade asked " .. tostring(ok))
+    return ok
+end
+
+function P.Tick()
+    if P.pendingJoin and P.Enabled() then P.Start() end
+    local r = ride
+    if not r then return end
+    local t = now()
+    if r.state == "requesting" then
+        if t - r.askAt >= P.STEP then
+            if not askNext() then P.End("no warlock answered") end
+        elseif t - r.sentAt >= P.RESEND and r.sends < 2 then
+            r.sends, r.sentAt = r.sends + 1, t
+            P.Whisper(r.addr, "R", r.id, r.dest, r.price, 0, pdb().rides or 0, P.WIRE_VERSION)
+        end
+    elseif r.state == "accepted" then
+        if t - (r.heardAt or r.acceptedAt) >= P.WAIT_INVITE then P.End("no invite came") end
+    elseif r.state == "ingroup" then
+        if r.summoned and P.UnitOf(r.key) then
+            r.state, r.arrivedAt = "arrived", t
+            card()
+        elseif not P.UnitOf(r.key) and t - r.groupAt > 5 then P.End("the warlock left the group")
+        elseif t - r.groupAt >= P.WAIT_SUMMON then P.End("no summon came") end
+    end
+    if ride and ride.state == "arrived" and not trading then
+        if t - ride.arrivedAt > P.TRADE_FOR then
+            if not ride.owesShown then
+                ride.owesShown = true
+                OMQ:Print(string.format("Port: pay %s %s in a trade (left click on the port card opens it).", ride.name, P.Money(ride.price)))
+            end
+        elseif not ride.lastTrade or t - ride.lastTrade >= P.TRADE_EVERY then
+            ride.lastTrade = t
+            P.TryTrade()
+        end
+    end
+end
+
+----------------------------------------------------------------------
+-- The gold next to the trade window
+----------------------------------------------------------------------
+local function partner()
+    local n, s
+    if UnitName then n, s = UnitName("NPC") end
+    if str(n) then return (str(s) and s ~= "") and (n .. " " .. s) or n end
+    local t = _G.TradeFrameRecipientNameText
+    if t and t.GetText then return str(t:GetText()) end
+    return nil
+end
+
+function P.ShowPay()
+    local r = ride
+    if not r then return nil end
+    if not payFrame then
+        payFrame = CreateFrame("Frame", "OMQPortPay", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        payFrame:SetSize(170, 48)
+        if payFrame.SetBackdrop then
+            payFrame:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
+                insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+            payFrame:SetBackdropColor(0.08, 0.03, 0.14, 0.92)
+        end
+        payFrame.title = payFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        payFrame.title:SetPoint("TOPLEFT", 8, -7)
+        payFrame.gold = payFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
+        payFrame.gold:SetPoint("BOTTOMLEFT", 8, 7)
+    end
+    local tf = _G.TradeFrame
+    payFrame:ClearAllPoints()
+    if tf then payFrame:SetPoint("TOPLEFT", tf, "TOPRIGHT", 4, -20)
+    else payFrame:SetPoint("CENTER", UIParent, "CENTER", 260, 100) end
+    payFrame.title:SetText("Port: pay " .. tostring(r.name))
+    payFrame.gold:SetText(coins(r.price))
+    P.PayColor()
+    payFrame:Show()
+    return payFrame
+end
+function P.PayColor()
+    if not (payFrame and ride) then return end
+    local m = GetPlayerTradeMoney and GetPlayerTradeMoney()
+    if num(m) and m >= ride.price then payFrame.gold:SetTextColor(0.3, 1, 0.3) else payFrame.gold:SetTextColor(1, 1, 1) end
+end
+function P.HidePay() if payFrame then payFrame:Hide() end end
+function P.PayFrame() return payFrame end
+
+local function tradeShow()
+    local r = ride
+    local who = partner()
+    if not (r and who and P.Key(who) == r.key and (r.state == "ingroup" or r.state == "arrived")) then return end
+    trading = { key = r.key, money = GetMoney and GetMoney() or 0 }
+    if r.state == "ingroup" then r.state, r.arrivedAt = "arrived", now() end
+    P.ShowPay()
+end
+local function tradeClosed()
+    local tr = trading
+    trading = nil
+    P.HidePay()
+    if not (tr and ride) then return end
+    -- the money comes a moment after the window closes
+    local function look()
+        if not ride or ride.paid then return end
+        local m = GetMoney and GetMoney()
+        if num(m) and tr.money - m >= ride.price then
+            ride.paid = true
+            local d = pdb()
+            d.rides = (d.rides or 0) + 1
+            P.End("paid", true)
+        end
+    end
+    look()
+    if C_Timer and C_Timer.After then C_Timer.After(2, look) end
+end
+
+----------------------------------------------------------------------
+-- The status card
+----------------------------------------------------------------------
+function P.StatusText()
+    local r = ride
+    if not r then return "none" end
+    if r.state == "requesting" then return "asking " .. r.name end
+    if r.state == "accepted" then
+        if r.queue and r.queue > 0 then return r.name .. " took it, place " .. r.queue .. " in line" end
+        return r.name .. " took it, the invite comes"
+    end
+    if r.state == "ingroup" then
+        if r.stage == "summoning" or r.stage == "portal" then return r.name .. " summons you: accept in the game's box" end
+        return "in " .. r.name .. "'s group, the summon comes"
+    end
+    if r.state == "arrived" then return "pay " .. r.name .. " " .. P.Money(r.price) end
+    return r.state
+end
+
+function P.Card()
+    local r = ride
+    if not r then return nil end
+    local arrived = r.state == "arrived"
+    return {
+        key = P.KEY,
+        text = "Port to " .. r.dest .. ": " .. P.StatusText(),
+        title = "Port to " .. r.dest,
+        sub = arrived and "Left click: open the trade" or "Left click: cancel the port",
+        tag = "PORT", icon = P.ICON, color = P.COLOR,
+        open = function()
+            if arrived then
+                local u = P.UnitOf(r.key)
+                if u and InitiateTrade then pcall(InitiateTrade, u) end
+            else
+                P.Cancel()
+            end
+            return "keep"
+        end,
+    }
+end
+
+-- (the alert manager loads after the UI files: registered at READY)
+function P.RegisterCard()
+    local M = OMQ.Alerts
+    if P.cardDone or not (M and M.Register) then return false end
+    P.cardDone = true
+    M:Register({
+        id = "port", name = "Warlock summon under way",
+        check = function()
+            local c = P.Card()
+            return c and { c } or nil
+        end,
+    })
+    return true
+end
+
+----------------------------------------------------------------------
+-- Events and command
+----------------------------------------------------------------------
+function P.Ride() return ride end
+function P.List() return list end
+function P.Pins() return pins end
+function P.Button() return button end
+function P.Ours() return ours end
+function P.Trading() return trading end
+function P.Lines() return logLines end
+
+local ev = CreateFrame("Frame")
+for _, e in ipairs({ "ADDON_LOADED", "CHAT_MSG_ADDON", "PARTY_INVITE_REQUEST", "CONFIRM_SUMMON", "TRADE_SHOW",
+                     "TRADE_CLOSED", "TRADE_MONEY_CHANGED", "PLAYER_TRADE_MONEY", "CHAT_MSG_SYSTEM" }) do
+    pcall(ev.RegisterEvent, ev, e)
+end
+ev:SetScript("OnEvent", function(_, e, a, b, c, d)
+    if e == "CHAT_MSG_ADDON" then onAddon(a, b, c, d)
+    elseif e == "ADDON_LOADED" then
+        if a == "Blizzard_WorldMap" then P.Attach() end
+    elseif e == "PARTY_INVITE_REQUEST" then P.Invite(a)
+    elseif e == "CONFIRM_SUMMON" then
+        if ride and ride.state == "ingroup" then ride.summoned = true end
+    elseif e == "TRADE_SHOW" then tradeShow()
+    elseif e == "TRADE_CLOSED" then tradeClosed()
+    elseif e == "TRADE_MONEY_CHANGED" or e == "PLAYER_TRADE_MONEY" then P.PayColor()
+    elseif e == "CHAT_MSG_SYSTEM" then
+        -- "No player named 'X' is currently playing.": a warlock of another server type, my whispers never reach him
+        local who = str(a) and ERR_CHAT_PLAYER_NOT_FOUND_S and a:match((ERR_CHAT_PLAYER_NOT_FOUND_S:gsub("%%s", "(.-)"):gsub("'", "'?")))
+        local key = who and P.Key(who)
+        if key and drivers[key] then drivers[key].gone = true; P.dirty = true end
+        if key and ride and ride.key == key and ride.state == "requesting" then
+            if not askNext() then P.End("no warlock can be reached") end
+        end
+    end
+end)
+
+OMQ:On("READY", function()
+    loginAt = now()
+    P.RegisterCard()
+    P.Attach()
+    if P.Enabled() then P.Start() end
+end)
+
+OMQ:RegisterCommand("port", function(arg)
+    arg = (arg or ""):lower()
+    if arg == "on" or arg == "off" then
+        P.SetEnabled(arg == "on")
+        OMQ:Print("warlock summons on the map " .. arg)
+        return
+    end
+    if arg == "cancel" then
+        if not P.Cancel() then OMQ:Print("no port under way") end
+        return
+    end
+    if arg == "ask" then
+        OMQ:Print("asked the warlocks on " .. P.Ask() .. " channel(s)")
+        return
+    end
+    local out = { "Warlock summons: " .. (P.Enabled() and "on" or "off") .. ", channels " .. table.concat(P.Channels(), ", ") ..
+                  (P.WuberLoaded() and "  (Wuber addon loaded: no booking)" or "") }
+    for _, name in ipairs(P.Channels()) do
+        out[#out + 1] = string.format("  %s: %s%s", name, channelId(name) > 0 and ("joined /" .. channelId(name)) or "not joined",
+            ours[name] and " (by OMQ)" or "")
+    end
+    local ds = P.Drivers()
+    for _, d in ipairs(ds) do
+        out[#out + 1] = string.format("%s  %s  map %s %.1f %.1f  %s  %ds ago%s", P.DriverLine(d), d.dest, tostring(d.map),
+            (d.x or 0) * 100, (d.y or 0) * 100, d.whisper and "whisper" or "channel", now() - d.at, "")
+    end
+    if #ds == 0 then out[#out + 1] = "no warlock heard yet" end
+    out[#out + 1] = "port: " .. P.StatusText()
+    if arg == "log" then for _, l in ipairs(logLines) do out[#out + 1] = l end end
+    OMQ:ShowReport(out)
+end, "warlock summons on the world map: /omq port [on|off|cancel|ask|log]")
