@@ -171,6 +171,10 @@ function MG.Find(text, limit)
         local names = { d.names[npc] }
         local m = X and X.Mob and X.Mob(npc)
         if m then names[#names + 1] = m.en; names[#names + 1] = m.de end
+        -- fix 1011: the name the row shows (MG.Name: also the WoWkedex's seen name) is always searchable; a mob
+        -- that only came from another dad's sync and has no German name in the data was shown in German but
+        -- found only by its English name
+        names[#names + 1] = MG.Name(npc)
         for _, nm in ipairs(names) do
             if str(nm) and lower(nm):find(q, 1, true) then
                 local avg, n, who = MG.Get(npc)
@@ -610,7 +614,7 @@ local function onTooltip(tt)
     local npc = MG.NpcOf(g)
     if not npc then return end
     local n = call(UnitName, unit)
-    if str(n) and db().own[npc] then db().names[npc] = n end
+    if str(n) and (db().own[npc] or MG.Get(npc)) then db().names[npc] = n end   -- fix 1011: synced mobs too
     local line, ah = MG.Line(npc)
     if line then tt:AddLine(line, 1, 0.82, 0); tt:AddLine(ah, 1, 0.82, 0); tt:Show() end
 end
