@@ -129,7 +129,7 @@ end
 -- fix 759 (MadDadVibe): the Flip Helper's own options; the values are kept for all characters in OMQDB.flip.cfg
 local FLIP_DEFAULT = { minProfit = 5000, gap10 = 20, vendorPct = 125, maxBuy = 10000, maxBuyHigh = 15000, snackPct = 10,
     snackAdd = 500, maxHeld = 2, sell10 = 30, sellMinCap = 9900, sellMaxCap = 42000, jewelBonus = 10000, repostGain = 20, unsoldHours = 16,
-    expireHours = 48 }
+    notListed = 8 }
 local FLIP_SUFFIXES = {
     { "sorcerer", "of the Sorcerer" }, { "bandit", "of the Bandit" }, { "knight", "of the Knight" }, { "beast", "of the Beast" },
     { "elder", "of the Elder" }, { "channeler", "of the Channeler" }, { "hierophant", "of the Hierophant" },
@@ -177,7 +177,7 @@ local function flipItems(enabled)
         step("jewelBonus", "Limit surcharge rings / amulets", 0, 50000, 500, "Rings and amulets may be posted this much above the sell limit.", silver),
         step("repostGain", "Relist when price x% more than buy in", 0, 200, 5, "A flip back unsold is posted again when it still brings this much more than it cost.", nil, "%"),
         step("unsoldHours", "Unsold auction hours until vendor", 2, 96, 2, "The hours of all auctions of a flip that came back unsold are added up; at this many it goes to the vendor or is disenchanted (whichever brings more).", nil, "h"),
-        step("expireHours", "Expires after hours without relist", 6, 168, 6, "A flip not posted again for this many hours (real time) goes to the vendor or is disenchanted.", nil, "h"),
+        step("notListed", "Times not posted until vendor", 1, 30, 1, "Each time the auction helper keeps a flip in the bags (price too low, no price), it counts once - at most once every 2 hours. At this many it goes to the vendor or is disenchanted.", nil, "x"),   -- decision 998
     }
     for _, sx in ipairs(FLIP_SUFFIXES) do
         local key = sx[1]

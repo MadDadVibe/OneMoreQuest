@@ -376,7 +376,7 @@ local function ownsRec(x)
     if not x then return false end
     if stamp() - (x.t or 0) > F.KEEP_DAYS * 86400 then dropRec(x); return false end
     if x.released then return false end                     -- came back unsold too long: to the vendor (728)
-    if F.Expired(x) then return false end                   -- decision 745: not posted for 48 hours
+    if F.Expired(x) then return false end                   -- decision 745; 998: 8 times not posted
     return true
 end
 local function goneRec(x)
@@ -1307,7 +1307,7 @@ function F.Vendored(id, price, link)
     F.Stat(id, "v", price, name, paid)                     -- decision 743
     F.NameStat(id, "v", price, name, paid)                 -- decision 950
     F.Lost(paid - (tonumber(price) or 0))                  -- fix 754
-    if x.released or F.Expired(x) then F.NoteVendored(id, price, x, link or x.name) end   -- 5x unsold or 48 hours (decision 745); 933: the link
+    if x.released or F.Expired(x) then F.NoteVendored(id, price, x, link or x.name) end   -- unsold too long or 8x not posted (745, 998); 933: the link
     it = items()[id]
     it.cost = (it.cost or 0) + paid
     if x.ahHours and (x.n or 1) > 1 then x.ahHours = x.ahHours - x.ahHours / x.n end   -- fix 881: its share of the hours goes with it
@@ -1410,7 +1410,6 @@ function F.RecheckUnsold()
         local h = type(x) == "table" and F.PieceHours(x) or nil   -- fix 881: per piece (also brings back the ones done too early)
         if h and x.released and h < F.UNSOLD_HOURS then
             x.released, x.exit = nil, nil
-            if (stamp() - (x.t or 0)) > F.EXPIRE_HOURS * 3600 then x.t = stamp() end
             n = n + 1
         elseif h and not x.released and not x.dep and h >= F.UNSOLD_HOURS then
             x.released = true                              -- fix 797: a lowered limit (60 -> 40 h) makes it done now
@@ -2980,15 +2979,43 @@ end
 -- like one that came back unsold 5 times: it goes to the vendor or is disenchanted, whichever is worth more.
 -- Disenchanting only with an enchanter of mine on the realm (the disenchant category, UI/DisenchantSell.lua).
 ----------------------------------------------------------------------
-F.EXPIRE_HOURS = 48
+-- decision 998 (MadDadVibe): no longer "48 hours without a post" but "8 times not posted": each time the auction
+-- helper decides at the AH that a flip in the bags stays there (waits for +20 %, the vendor pays more, no price), its
+-- count goes up by one - at most once every 2 hours, per item + suffix (two pieces of it count once). At the limit
+-- the flip is done (vendor or disenchant). Skipped by hand does not count.
+F.NOT_LISTED = 8
+F.NOT_LISTED_GAP = 2 * 3600
+F.EXPIRE_HOURS = 48                                         -- only for the one-time move of the old rule (F.MigrateNotListed)
 function F.Expired(x)
-    return x and not x.released and (stamp() - (x.t or 0)) > F.EXPIRE_HOURS * 3600 or false
+    return x and not x.released and (tonumber(x.nl) or 0) >= F.NOT_LISTED or false
 end
-function F.Left(id, link)                                   -- seconds until it expires, nil when it is no flip of mine
+function F.NotListed(id, link)                              -- the auction helper keeps a flip in the bags; returns the count
+    if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return nil end
+    local x = F.Rec(id, link)
+    if not x or x.released or F.Expired(x) then return nil end
+    local nowT = stamp()
+    if x.nlT and nowT - x.nlT < F.NOT_LISTED_GAP then return x.nl or 0 end
+    x.nl, x.nlT = (tonumber(x.nl) or 0) + 1, nowT
+    return x.nl
+end
+function F.Left(id, link)                                   -- times not posted still allowed, nil when it is no flip of mine
     if not (OMQDB and OMQDB.flip and OMQDB.flip.owned) then return nil end
     local x = F.Rec(id, link)
     if not x or x.released then return nil end
-    return math.max(0, F.EXPIRE_HOURS * 3600 - (stamp() - (x.t or 0)))
+    return math.max(0, F.NOT_LISTED - (tonumber(x.nl) or 0))
+end
+-- decision 998: once, a flip that was done under the old rule (48 h without a post) stays done
+function F.MigrateNotListed()
+    local d = db()
+    if d.nl998 then return 0 end
+    d.nl998 = true
+    local n, nowT = 0, stamp()
+    for _, x in pairs(d.owned or {}) do
+        if type(x) == "table" and not x.released and nowT - (x.t or 0) > F.EXPIRE_HOURS * 3600 then
+            x.nl = math.max(tonumber(x.nl) or 0, F.NOT_LISTED); n = n + 1
+        end
+    end
+    return n
 end
 -- a flip that is done: still in the records, no protection any more
 -- decision 963: with a name or link exactly that item + suffix; with the item id alone: done, and no suffix of it a flip
@@ -3931,7 +3958,7 @@ F.CFG = {   -- key = { default in the options' unit, how it becomes the rule }
     jewelBonus = { 10000, function(v) F.JEWEL_BONUS = v end },
     repostGain = { 20, function(v) F.REPOST_GAIN = 1 + v / 100 end },
     unsoldHours = { 16, function(v) F.UNSOLD_HOURS = v; if F.RecheckUnsold then F.RecheckUnsold() end end },   -- decision 761; fix 790
-    expireHours = { 48, function(v) F.EXPIRE_HOURS = v end },
+    notListed = { 8, function(v) F.NOT_LISTED = v end },     -- decision 998 (was expireHours, 48 h)
 }
 F.SUFFIX_OFF = { channeler = true, hierophant = true, champion = true, defender = true, healer = true }   -- off by default
 local function cfg()
@@ -3999,8 +4026,8 @@ function F.DoneReason(id, link)
         end
         return string.format("Flip done: %d times unsold, bought for %s", x.unsold or 0, money(paid)), "flip done: unsold"
     end
-    return string.format("Flip done: not posted again for %d h, bought for %s", F.EXPIRE_HOURS, money(paid)),
-           string.format("flip done: %d h not posted", F.EXPIRE_HOURS)
+    return string.format("Flip done: %d times not posted at the AH, bought for %s", F.NOT_LISTED, money(paid)),
+           string.format("flip done: %dx not posted", F.NOT_LISTED)
 end
 -- the item tooltip: "6 of 16 h unsold, 30 h left to relist" while it is a flip; the done reason after
 function F.StatusText(id, link)                            -- decision 963: exactly this item + suffix
@@ -4010,11 +4037,11 @@ function F.StatusText(id, link)                            -- decision 963: exac
     if not F.Owns(id, link) then return nil end
     local x = F.Rec(id, link)
     if not x then return nil end
-    local left = math.floor((F.Left(id, link) or 0) / 3600)
+    local nl = string.format("%d of %d times not posted", tonumber(x.nl) or 0, F.NOT_LISTED)   -- decision 998
     if F.UNSOLD_HOURS then
-        return string.format("%d of %d h unsold, %d h left to relist", hoursOf(x), F.UNSOLD_HOURS, left)
+        return string.format("%d of %d h unsold, %s", hoursOf(x), F.UNSOLD_HOURS, nl)
     end
-    return string.format("%d of %d times unsold, %d h left to relist", x.unsold or 0, F.REPOSTS, left)
+    return string.format("%d of %d times unsold, %s", x.unsold or 0, F.REPOSTS, nl)
 end
 
 -- decision 765 (MadDadVibe): an alert card when done flips in the bags should go to the vendor (not posted for the
@@ -4248,7 +4275,7 @@ end
 local considerAt = nil
 ev:SetScript("OnEvent", function(_, event, a1)
     local ok, err = pcall(function()
-        if event == "PLAYER_LOGIN" then F.ApplyCfg(); F.MigrateHours(); F.FixRebought(); F.SplitOwned(); F.ClearAutoBlack(); F.RegisterAlert(); return       -- fix 759: the options
+        if event == "PLAYER_LOGIN" then F.ApplyCfg(); F.MigrateHours(); F.MigrateNotListed(); F.FixRebought(); F.SplitOwned(); F.ClearAutoBlack(); F.RegisterAlert(); return       -- fix 759: the options
         elseif event == "BAG_UPDATE_DELAYED" then F.CheckGone(); return   -- decision 745
         elseif event == "AUCTION_HOUSE_CLOSED" then
             F.loop, F.loopAt = nil, nil                    -- decision 794

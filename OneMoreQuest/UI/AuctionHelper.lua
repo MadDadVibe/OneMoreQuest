@@ -366,7 +366,9 @@ function AH.FlipVerdict(e)
     local F = OMQ.Flip
     if not (F and F.Verdict) then return end
     local code, text = AH.FlipVerdictText(e)
-    if code then F.Verdict(e.itemID, code, text) end
+    if code then F.Verdict(e.itemID, code, text, e.link) end
+    -- decision 998 (MadDadVibe): a flip the helper keeps in the bags counts once more (at most every 2 h)
+    if (code == "wait" or code == "low" or code == "noprice") and F.NotListed then F.NotListed(e.itemID, e.link) end
 end
 
 -- the lists the panel shows
