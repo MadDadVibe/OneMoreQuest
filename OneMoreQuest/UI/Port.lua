@@ -67,6 +67,7 @@ local layer, button, pins = nil, nil, {}
 local list, lastMap, lastScale, lastW, lastH = {}, nil, nil, nil, nil
 local ticker = nil
 local payFrame = nil
+local listFrame, listRows, listSig = nil, {}, nil   -- the list of all summons (right click on the button)
 local trading = nil           -- { name, key, money } while a trade window is open
 local reach = {}              -- [key] = { ok = true } | { asked = t } | { no = t }: can my whispers reach him
 local probes = {}             -- keys waiting for their reach question
@@ -514,10 +515,10 @@ function P.DriverLine(d)
     return string.format("%s  %s  (%s)", d.name, P.Money(d.price), s)
 end
 
-function P.Tooltip(pin)
+function P.Tooltip(pin, owner)
     local m = pin and pin.m
     if not (m and GameTooltip) then return end
-    GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
+    GameTooltip:SetOwner(owner or pin, "ANCHOR_RIGHT")
     GameTooltip:SetText("Summon to " .. m.dest, P.COLOR[1], P.COLOR[2], P.COLOR[3])
     for _, d in ipairs(m.drivers) do
         local open = d.state == "open"
@@ -602,6 +603,7 @@ end
 
 function P.Update()
     if not button then return end
+    if listFrame and not P.Enabled() then listFrame:Hide() end
     local on = P.Enabled()
     if button.icon.SetDesaturated then button.icon:SetDesaturated(not on) end
     button.icon:SetAlpha(on and 1 or 0.6)
@@ -627,7 +629,117 @@ local function buttonTip(self)
         GameTooltip:AddLine(n == 1 and "1 warlock heard" or (n .. " warlocks heard"), 0.8, 0.8, 0.8)
     end
     if P.WuberLoaded() then GameTooltip:AddLine("The Wuber addon is on: turn it off to book with OMQ.", 1, 0.3, 0.3, true) end
+    GameTooltip:AddLine("Left click: on / off" .. (P.Enabled() and ".  Right click: list of all summons" or ""), 0.5, 0.5, 0.5, true)
     GameTooltip:Show()
+end
+
+-- every place + price heard (all maps): { key, dest, price, drivers = { open first } }, by place, then cheapest
+function P.Tuples()
+    local out, by = {}, {}
+    if not P.Enabled() then return out end
+    for _, d in ipairs(P.Drivers()) do
+        if d.state ~= "paused" then
+            local k = d.dest .. "|" .. d.price
+            local m = by[k]
+            if not m then
+                m = { key = k, dest = d.dest, price = d.price, drivers = {} }
+                by[k] = m
+                out[#out + 1] = m
+            end
+            m.drivers[#m.drivers + 1] = d
+        end
+    end
+    for _, m in ipairs(out) do
+        table.sort(m.drivers, function(a, b)
+            if (a.state == "open") ~= (b.state == "open") then return a.state == "open" end
+            return a.key < b.key
+        end)
+    end
+    table.sort(out, function(a, b)
+        if a.dest ~= b.dest then return a.dest < b.dest end
+        return a.price < b.price
+    end)
+    return out
+end
+
+-- the list next to the button (right click): one row per place + price, a click books like a dot
+P.ROW_H = 18
+P.LIST_W = 190
+function P.ListFrame() return listFrame end
+function P.ListRows() return listRows end
+local function newRow(i)
+    local r = CreateFrame("Button", nil, listFrame)
+    r:SetSize(P.LIST_W - 12, P.ROW_H)
+    r:SetPoint("TOPLEFT", listFrame, "TOPLEFT", 6, -24 - (i - 1) * P.ROW_H)
+    if r.RegisterForClicks then r:RegisterForClicks("LeftButtonUp") end
+    r.hl = r:CreateTexture(nil, "HIGHLIGHT")
+    r.hl:SetAllPoints()
+    r.hl:SetColorTexture(P.COLOR[1], P.COLOR[2], P.COLOR[3], 0.25)
+    r.place = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    r.place:SetPoint("LEFT", 4, 0)
+    r.price = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    r.price:SetPoint("RIGHT", -4, 0)
+    r:SetScript("OnClick", function(self) if self.m then P.Book(self.m) end; leave() end)
+    r:SetScript("OnEnter", function(self) if self.m then P.Tooltip({ m = self.m, GetCenter = function() end }, self) end end)
+    r:SetScript("OnLeave", leave)
+    return r
+end
+function P.FillList()
+    if not (listFrame and listFrame:IsShown()) then return 0 end
+    local t = P.Tuples()
+    local parts = {}
+    for _, m in ipairs(t) do
+        local n = 0
+        for _, d in ipairs(m.drivers) do if d.state == "open" then n = n + 1 end end
+        parts[#parts + 1] = m.key .. ":" .. #m.drivers .. ":" .. n
+    end
+    local sig = table.concat(parts, ",")
+    if sig == listSig then return #t end
+    listSig = sig
+    for i, m in ipairs(t) do
+        local r = listRows[i] or newRow(i)
+        listRows[i] = r
+        r.m = m
+        local open = false
+        for _, d in ipairs(m.drivers) do if d.state == "open" then open = true end end
+        r.place:SetText(m.dest)
+        r.price:SetText(P.Money(m.price))
+        local c = open and 1 or 0.6
+        r.place:SetTextColor(c, c, c)
+        r.price:SetTextColor(c, c, c)
+        r:Show()
+    end
+    for i = #t + 1, #listRows do listRows[i]:Hide(); listRows[i].m = nil end
+    if #t == 0 then listFrame.empty:Show() else listFrame.empty:Hide() end
+    listFrame:SetHeight(30 + math.max(1, #t) * P.ROW_H)
+    return #t
+end
+function P.ToggleList()
+    if not (button and P.Enabled()) then return false end
+    if not listFrame then
+        listFrame = CreateFrame("Frame", "OMQPortList", button, BackdropTemplateMixin and "BackdropTemplate" or nil)
+        listFrame:SetWidth(P.LIST_W)
+        listFrame:SetPoint("TOPRIGHT", button, "BOTTOMRIGHT", 0, -4)
+        listFrame:SetFrameLevel((button:GetFrameLevel() or 1) + 5)
+        if listFrame.SetBackdrop then
+            listFrame:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+                edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12,
+                insets = { left = 3, right = 3, top = 3, bottom = 3 } })
+            listFrame:SetBackdropColor(0.08, 0.03, 0.14, 0.92)
+        end
+        listFrame.title = listFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        listFrame.title:SetPoint("TOPLEFT", 10, -8)
+        listFrame.title:SetText("Warlock summons")
+        listFrame.empty = listFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        listFrame.empty:SetPoint("TOPLEFT", 10, -26)
+        listFrame.empty:SetText("No warlock heard yet")
+        listFrame:Hide()
+    end
+    if listFrame:IsShown() then listFrame:Hide(); return false end
+    listSig = nil
+    listFrame:Show()
+    P.FillList()
+    return true
 end
 
 function P.Attach()
@@ -651,7 +763,11 @@ function P.Attach()
     button.icon = button:CreateTexture(nil, "ARTWORK")
     button.icon:SetPoint("TOPLEFT", 4, -4); button.icon:SetPoint("BOTTOMRIGHT", -4, 4)
     button.icon:SetTexture(P.ICON)
-    button:SetScript("OnClick", function(self) P.Toggle(); buttonTip(self) end)
+    if button.RegisterForClicks then button:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    button:SetScript("OnClick", function(self, which)
+        if which == "RightButton" then P.ToggleList(); return end
+        P.Toggle(); buttonTip(self)
+    end)
     button:SetScript("OnEnter", buttonTip)
     button:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     P.Update()
@@ -813,6 +929,7 @@ end
 function P.Tick()
     if P.pendingJoin and P.Enabled() then P.Start() end
     P.Probe()
+    P.FillList()
     local r = ride
     if not r then return end
     local t = now()
