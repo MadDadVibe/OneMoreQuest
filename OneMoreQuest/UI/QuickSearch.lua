@@ -4,6 +4,9 @@
 -- 10 matches with the current price behind each (the newest scan price, else the newest day of the history,
 -- H.PlanPrice). Without Enter the list only stands there; Enter (or a click on a row) opens the History Check with
 -- the marked item, the arrow keys move the mark. Esc closes everything.
+-- Mobs (decision 988): under the items up to 5 mobs whose name holds the text (OMQ.MobGold.Find: seen, German and
+-- English name), with their average copper per kill instead of a price; Enter / click opens the mob drops window
+-- (OMQ.MobDrops:Open(npc)) when it is there. The arrow keys walk over items and mobs alike.
 -- The key is an override binding (like the bag key, BagKey.lua): it clicks a hidden button, no protected action.
 -- Bindings cannot change in combat; the change waits until the fight is over. In a chat box Shift-Space stays a
 -- space (a focused text box takes the keys first). Switch: /omq qol search or the options window.
@@ -16,10 +19,13 @@ OMQ.QuickSearch = Q
 Q.KEY = "SHIFT-SPACE"
 Q.W = 380
 Q.ROW = 20
+Q.MOB_MAX = 5
+Q.MOB_GAP = 16           -- room for the "Mobs" heading above the first mob
+Q.SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
 Q.pending = false
 
 local GOLD = { 0.89, 0.71, 0.29 }
-local win, box, rows, hint
+local win, box, rows, hint, mobHead
 local hits, sel = {}, 1
 local applied = false
 local fresh = false          -- just opened: the space of the key press must not land in the box
@@ -76,6 +82,27 @@ function Q.PriceText(id)
     return "-"
 end
 
+-- the value behind a mob: average per kill and the kills it comes from
+function Q.MobText(hit)
+    local MG = OMQ.MobGold
+    if not (hit and hit.avg and MG and MG.Money) then return "-" end
+    return MG.Money(hit.avg) .. " |cff9d9d9d(" .. (hit.n or 0) .. ")|r"
+end
+-- items first, then up to Q.MOB_MAX mobs
+function Q.Search(text)
+    local h = H()
+    local out = (h and h.Search) and h.Search(text or "") or {}
+    local MG = OMQ.MobGold
+    if MG and MG.Find then
+        local ok, mobs = pcall(MG.Find, text or "", Q.MOB_MAX)
+        if ok and type(mobs) == "table" then
+            for _, m in ipairs(mobs) do
+                out[#out + 1] = { mob = true, npc = m.npc, name = m.name, avg = m.avg, n = m.n, who = m.who }
+            end
+        end
+    end
+    return out
+end
 function Q.Hits() return hits end
 function Q.Marked() return sel end
 
@@ -83,36 +110,55 @@ function Q.Render()
     if not rows then return end
     local h = H()
     Q._view = { rows = {} }
-    for i = 1, (h and h.MAX_HITS or 10) do
+    local y, mobs = -54, 0
+    if mobHead then mobHead:Hide() end
+    for i = 1, #rows do
         local r, hit = rows[i], hits[i]
-        if r then
+        if hit and (hit.id or hit.mob) then
             r.hit = hit
-            if hit and hit.id then
+            local label, price
+            if hit.mob then
+                mobs = mobs + 1
+                if mobs == 1 then
+                    if i > 1 then y = y - 4 end
+                    if mobHead then mobHead:ClearAllPoints(); mobHead:SetPoint("TOPLEFT", win, "TOPLEFT", 14, y - 2); mobHead:Show() end
+                    y = y - Q.MOB_GAP
+                end
+                r.icon:SetTexture(Q.SKULL)
+                label, price = hit.name or ("npc " .. tostring(hit.npc)), Q.MobText(hit)
+            else
                 local icon = GetItemIcon and GetItemIcon(hit.id)
                 if (not icon) and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(hit.id) end
                 r.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
-                local label = h and h.HitLabel and h.HitLabel(hit) or hit.name
-                local price = Q.PriceText(hit.id)
-                r.name:SetText(label)
-                r.price:SetText(price)
-                if i == sel then r.mark:Show() else r.mark:Hide() end
-                r:Show()
-                Q._view.rows[i] = { label = label, price = price, marked = i == sel }
-            else
-                r:Hide()
+                label = h and h.HitLabel and h.HitLabel(hit) or hit.name
+                price = Q.PriceText(hit.id)
             end
+            r:ClearAllPoints()
+            r:SetPoint("TOPLEFT", win, "TOPLEFT", 10, y)
+            y = y - Q.ROW
+            r.name:SetText(label)
+            r.price:SetText(price)
+            if i == sel then r.mark:Show() else r.mark:Hide() end
+            r:Show()
+            Q._view.rows[i] = { label = label, price = price, marked = i == sel, mob = hit.mob or false }
+        else
+            r.hit = nil
+            r:Hide()
         end
     end
+    Q._view.mobs = mobs
     local text = box and box.GetText and box:GetText() or ""
     local n = #hits
     local hintText
     if n == 0 then
         local t = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if #t < (h and h.MIN_CHARS or 2) then
-            hintText = "Type an item name (German or English) - Enter opens the History Check"
+            hintText = "Type an item or mob name (German or English) - Enter opens it"
         else
-            hintText = "No item with a price history found"
+            hintText = "No item with a price history and no mob found"
         end
+    elseif mobs > 0 then
+        hintText = "Enter: History Check / mob drops   Up/Down: pick   Esc: close"
     else
         hintText = "Enter: History Check   Up/Down: pick   Esc: close"
     end
@@ -120,15 +166,15 @@ function Q.Render()
     if hint then
         hint:SetText(hintText)
         hint:ClearAllPoints()
-        if n > 0 and rows[n] then hint:SetPoint("TOPLEFT", rows[n], "BOTTOMLEFT", 2, -6)
+        if n > 0 then hint:SetPoint("TOPLEFT", win, "TOPLEFT", 12, y - 6)
         else hint:SetPoint("TOPLEFT", box, "BOTTOMLEFT", -4, -8) end
     end
-    if win and win.SetHeight then win:SetHeight(58 + n * Q.ROW + 18) end
+    if win and win.SetHeight then win:SetHeight(-y + 24) end
 end
 
 function Q.Update(text)
     local h = H()
-    hits = (h and h.Search) and h.Search(text or "") or {}
+    hits = Q.Search(text)
     sel = 1
     Q.Render()
 end
@@ -141,9 +187,16 @@ function Q.Move(step)
     Q.Render()
 end
 
--- Enter / click: the History Check with the item, the quick search closes
+-- Enter / click: the History Check with the item (a mob: the mob drops window), the quick search closes
 function Q.Pick(i)
     local hit = hits[i or sel]
+    if hit and hit.mob then
+        local D = OMQ.MobDrops
+        if not (D and D.Open and hit.npc) then return false end
+        Q:Close()
+        D:Open(hit.npc)
+        return true
+    end
     if not (hit and hit.id) then return false end
     Q:Close()
     local h = H()
@@ -152,9 +205,23 @@ function Q.Pick(i)
 end
 
 local function rowTip(self)
-    if not (self.hit and self.hit.id and GameTooltip) then return end
+    local hit = self.hit
+    if not (hit and GameTooltip) then return end
+    if hit.mob then
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(hit.name or "")
+        local MG = OMQ.MobGold
+        local line = MG and MG.Line and MG.Line(hit.npc)
+        if line then GameTooltip:AddLine(line, 1, 1, 1) end
+        if hit.who and hit.who > 1 then GameTooltip:AddLine("Average over you and the other dads", 0.62, 0.62, 0.62) end
+        local D = OMQ.MobDrops
+        if D and D.Open then GameTooltip:AddLine("Enter / click: what it dropped", 0.62, 0.62, 0.62) end
+        GameTooltip:Show()
+        return
+    end
+    if not hit.id then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    if GameTooltip.SetItemByID then GameTooltip:SetItemByID(self.hit.id) end
+    if GameTooltip.SetItemByID then GameTooltip:SetItemByID(hit.id) end
     GameTooltip:Show()
 end
 
@@ -195,7 +262,7 @@ local function build()
     Q._box = box
 
     rows = {}
-    for i = 1, maxHits do
+    for i = 1, maxHits + Q.MOB_MAX do
         local r = CreateFrame("Button", nil, win)
         r:SetSize(Q.W - 20, Q.ROW)
         r:SetPoint("TOPLEFT", 10, -54 - (i - 1) * Q.ROW)
@@ -214,6 +281,9 @@ local function build()
         rows[i] = r
     end
     Q._rows = rows
+    mobHead = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    mobHead:SetText("Mobs - gold per kill")
+    mobHead:Hide()
     hint = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     hint:SetTextColor(0.55, 0.55, 0.55)
 
@@ -225,7 +295,11 @@ local function build()
         waiting = true
         C_Timer.After(0.5, function()
             waiting = false
-            if win:IsShown() and #hits < maxHits and box and box.GetText then Q.Update(box:GetText()) end
+            if win:IsShown() and box and box.GetText then
+                local items = 0
+                for _, x in ipairs(hits) do if not x.mob then items = items + 1 end end
+                if items < maxHits then local keep = sel; Q.Update(box:GetText()); if hits[keep] then sel = keep; Q.Render() end end
+            end
         end)
     end)
     if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestQuickSearch") end
@@ -254,5 +328,5 @@ end
 function Q:IsOpen() return win and win:IsShown() and true or false end
 function Q:Toggle() if Q:IsOpen() then Q:Close() else Q:Open() end end
 -- tests only
-function Q._Reset() win, box, rows, hint = nil, nil, nil, nil; hits, sel, applied = {}, 1, false end
+function Q._Reset() win, box, rows, hint, mobHead = nil, nil, nil, nil, nil; hits, sel, applied = {}, 1, false end
 function Q._Fresh(v) fresh = v and true or false end

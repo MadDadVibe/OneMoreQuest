@@ -574,7 +574,7 @@ local function allSections()
               set = function(v) OMQ.db.options.qol.reagentBag = v and true or false; if OMQ.BagKey then OMQ.BagKey.Apply() end end },
             -- decision 986
             { type = "check", label = "Shift-Space opens the item quick search",
-              tip = "Shift-Space opens a small search box in the middle of the screen: up to 10 items with a price history and their current price, German or English names. Enter opens the History Check, Esc closes.",
+              tip = "Shift-Space opens a small search box in the middle of the screen: up to 10 items with a price history and their current price, then up to 5 mobs with their gold per kill, German or English names. Enter opens the History Check (a mob: its drops), Esc closes.",
               get = function() return OMQ.db.options.qol.quickSearch ~= false end,
               set = function(v) OMQ.db.options.qol.quickSearch = v and true or false; if OMQ.QuickSearch then OMQ.QuickSearch.Apply() end end },
             -- decision 203: the role for the item score, as spec icons
