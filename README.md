@@ -75,7 +75,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - Elixirs, scrolls, buff food, stones and oils (never, always or in dungeons); buffs of the same value never stack.
 - Repair, drinks and a low-mana reminder (mages conjure water), low ammo.
 - Dungeon quests you could still take when you leave a town or flight master.
-- Pet basics: hunters call, revive and feed their pet; warlocks summon one of their last demons.
+- Pet basics: hunters call, revive and feed their pet; warlocks summon one of their last demons. Growl autocast is off in dungeons, raids, battlegrounds and arenas, and on in the open world.
 - Class cards: Soulstone request for healers, Ghost Wolf for shamans, Shadowform for priests, Find Minerals / Find Herbs, Battle Shout.
 - **Low life call:** a dad at low life shows healers a red card with a sound; one click casts the emergency heal.
 - **Enemy players nearby:** a warning card with name, level and class, a click targets and pings him for the group, a counter on the minimap icon.

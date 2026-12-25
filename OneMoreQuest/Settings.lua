@@ -21,6 +21,7 @@ local LABEL = {
     tracking = "Profession tracking (Find Minerals, Find Herbs)",
     groupdrink = "A dad is drinking (mana break)",
     pet = "Pet basics (call, revive, feed, summon)",
+    petgrowl = "Hunter pet: Growl autocast by location",
     flightfollow = "A dad took a flight: follow him",
     clickintro = "Shift-click heals: the introduction",
     welcome = "Welcome card (guided tour)",
@@ -41,6 +42,7 @@ local LABEL = {
 local HEALERS = { "PRIEST", "PALADIN", "DRUID", "SHAMAN" }
 local CLASS_RULES = {
     pet = { "HUNTER", "WARLOCK" },
+    petgrowl = { "HUNTER" },
     ammo = { "HUNTER" },
     ghostwolf = { "SHAMAN" },
     shadowform = { "PRIEST" },
@@ -244,6 +246,7 @@ local function classItems()
           set = function(v) OMQ.db.options.thornsTank = v and true or false; OMQ.Alerts:Evaluate() end },
     }))
     add(ruleItems("pet"))
+    add(ruleItems("petgrowl"))
     add(mark({ "HUNTER", "WARLOCK" }, {
       { type = "check", label = "Mute pet sounds while my pet is out",
           tip = "Switches off the game's pet sounds while your pet is out: its footsteps, but also all its other sounds, and those of other players' pets. Off by default. Your previous sound setting comes back when you switch this off, when your pet leaves or on logout, also after a game crash.",
