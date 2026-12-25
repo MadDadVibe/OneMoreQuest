@@ -91,9 +91,24 @@ end
 -- answer, under a name OMQ does not know. So the windows shown before the click are noted, and any window that
 -- shows up after it and is a UI panel or named like a who/friends/group window is closed again.
 local PANEL_WORDS = { "who", "friend", "social", "group", "lfg", "pve", "finder" }
+-- (a protected game frame refuses every call from addon code: asked only through IsForbidden, inside pcall)
+local function usable(f)
+    if type(f) ~= "table" then return false end
+    if f.IsForbidden then
+        local ok, forbidden = pcall(f.IsForbidden, f)
+        if not ok or forbidden then return false end
+    end
+    return true
+end
 local function named(f)
-    local n = f and f.GetName and f:GetName()
-    return str(n)
+    if not usable(f) or not f.GetName then return nil end
+    local ok, n = pcall(f.GetName, f)
+    return ok and str(n) or nil
+end
+local function shown(f)
+    if not usable(f) or not f.IsShown then return false end
+    local ok, v = pcall(f.IsShown, f)
+    return ok and v == true
 end
 local function panelLike(name)
     if UIPanelWindows and UIPanelWindows[name] then return true end
@@ -107,21 +122,17 @@ function M.OpenWindows()
     if UIParent and UIParent.GetChildren then
         for _, f in ipairs({ UIParent:GetChildren() }) do
             local n = named(f)
-            if n and f.IsShown and f:IsShown() then out[n] = true end
+            if n and shown(f) then out[n] = true end
         end
     end
     for name in pairs(UIPanelWindows or {}) do
-        local f = _G[name]
-        if type(f) == "table" and f.IsShown and f:IsShown() then out[name] = true end
+        if type(name) == "string" and shown(_G[name]) then out[name] = true end
     end
-    for _, name in ipairs({ "FriendsFrame" }) do
-        local f = _G[name]
-        if type(f) == "table" and f.IsShown and f:IsShown() then out[name] = true end
-    end
+    if shown(_G.FriendsFrame) then out.FriendsFrame = true end
     local w = _G.WhoFrame
-    if w and w.IsShown and w:IsShown() then
+    if shown(w) then
         local top = w
-        while top.GetParent and top:GetParent() and top:GetParent() ~= UIParent do top = top:GetParent() end
+        while usable(top) and top.GetParent and top:GetParent() and top:GetParent() ~= UIParent do top = top:GetParent() end
         local n = named(top)
         if n then out[n] = true end
     end
@@ -136,9 +147,9 @@ function M.CloseWho(before)
         if not before[name] then
             M.lastNew[name] = true
             local f = _G[name]
-            if type(f) == "table" and panelLike(name) then
+            if usable(f) and panelLike(name) then
                 if HideUIPanel then pcall(HideUIPanel, f) end
-                if f.IsShown and f:IsShown() and f.Hide then pcall(f.Hide, f) end
+                if shown(f) and f.Hide then pcall(f.Hide, f) end
                 closed = true
             end
         end
