@@ -316,7 +316,7 @@ local function handle(fields)
     u.life = v
     -- remember for the days this player is offline
     OMQDB.people = OMQDB.people or {}
-    OMQDB.people[guid] = { name = u.name, class = u.class, life = v, seen = time() }
+    OMQDB.people[guid] = { name = u.name, full = u.fullName, class = u.class, life = v, seen = time() }  -- full: fix 1005
 end
 OMQ:RegisterMessage("L", handle)
 
@@ -330,8 +330,8 @@ local function handle2(fields)
     for i, k in ipairs(KEYS2) do u.life[k] = tonumber(fields[i + 1]) end
     OMQDB.people = OMQDB.people or {}
     local p = OMQDB.people[guid]
-    if p then p.life = u.life else
-        OMQDB.people[guid] = { name = u.name, class = u.class, life = u.life, seen = time() }
+    if p then p.life = u.life; if u.fullName then p.full = u.fullName end else
+        OMQDB.people[guid] = { name = u.name, full = u.fullName, class = u.class, life = u.life, seen = time() }
     end
 end
 OMQ:RegisterMessage("L2", handle2)
@@ -388,9 +388,10 @@ local function togetherTick()
         local u = OMQ.users[guid]
         local p = OMQDB.people[guid]
         if not p then
-            OMQDB.people[guid] = { name = u.name, class = u.class, life = u.life or {}, seen = time() }
+            OMQDB.people[guid] = { name = u.name, full = u.fullName, class = u.class, life = u.life or {}, seen = time() }
         else
             p.seen = time()
+            if u.fullName then p.full = u.fullName end
         end
     end
 end

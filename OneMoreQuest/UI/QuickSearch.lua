@@ -274,13 +274,45 @@ end
 
 -- is a dad online? true / false, nil when neither my group, the guild nor the friends list knows him
 local function short(n) return type(n) == "string" and (n:match("^([^%-]+)") or n) or nil end
-function Q.DadOnline(name)
-    local k = short(name)
-    if not k then return nil end
+-- Forever names have two parts ("Vorname Nachname", fix 1005): invites, the friends list and the guild roster
+-- need the whole name; the first name alone finds nobody. Q.DadFull: the whole name from the hello of this session,
+-- else the one saved in OMQDB.people, else the first name (old entries).
+function Q.DadFull(guid, p)
+    local u = OMQ.users and guid and OMQ.users[guid]
+    local f = (u and type(u.fullName) == "string" and u.fullName ~= "" and u.fullName) or (type(p) == "table" and p.full) or nil
+    if type(f) == "string" and f ~= "" then return f end
+    return type(p) == "table" and p.name or nil
+end
+local function key(n)
+    local P = OMQ.Port
+    if P and P.Key then return P.Key(n) end
+    return type(n) == "string" and n:lower() or nil
+end
+-- does the name the game shows (roster, unit) belong to this dad: whole name when known, else the first name
+local function sameDad(full, raw)
+    if type(raw) ~= "string" or raw == "" then return false end
+    if type(full) == "string" and full:find(" ", 1, true) then
+        if key(raw) == key(full) then return true end
+        -- a roster name without the second part: the first names must match and the second must not differ
+        return short(raw) == full:match("^(%S+)") and not raw:find("[ %-]")
+    end
+    -- only the first name known (old entry): the first word of the shown name
+    return type(full) == "string" and raw:match("^([^%s%-]+)") == full:match("^([^%s%-]+)")
+end
+Q.SameDad = sameDad
+local function unitFull(u)
+    local f, l = UnitName(u)
+    if type(f) ~= "string" then return nil end
+    if type(l) == "string" and l ~= "" and not l:find("%d") then return f .. " " .. l end
+    return f
+end
+function Q.DadOnline(name, full)
+    full = full or name
+    if not short(full) then return nil end
     local raid = IsInRaid and IsInRaid()
     for i = 1, raid and 40 or 4 do
         local u = (raid and "raid" or "party") .. i
-        if UnitExists and UnitExists(u) and short(UnitName(u)) == k then
+        if UnitExists and UnitExists(u) and sameDad(full, unitFull(u)) then
             return not (UnitIsConnected and UnitIsConnected(u) == false)
         end
     end
@@ -288,23 +320,24 @@ function Q.DadOnline(name)
         local n = GetNumGuildMembers() or 0
         for i = 1, n do
             local gname, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
-            if short(gname) == k then return online and true or false end
+            if sameDad(full, gname) then return online and true or false end
         end
     end
     if C_FriendList and C_FriendList.GetFriendInfo then
-        local ok, f = pcall(C_FriendList.GetFriendInfo, k)
-        if ok and type(f) == "table" then return f.connected and true or false end
+        for _, n in ipairs({ full, name }) do
+            local ok, f = pcall(C_FriendList.GetFriendInfo, n)
+            if ok and type(f) == "table" then return f.connected and true or false end
+        end
     end
     return nil
 end
 -- "dads" (decision 996): one row that invites every dad who is online and not in my group yet
 Q.ALL_DADS_WORDS = { "dads", "alle dads", "all dads" }
 local function inGroup(name)
-    local k = short(name)
     local raid = IsInRaid and IsInRaid()
     for i = 1, raid and 40 or 4 do
         local u = (raid and "raid" or "party") .. i
-        if UnitExists and UnitExists(u) and short(UnitName(u)) == k then return true end
+        if UnitExists and UnitExists(u) and sameDad(name, unitFull(u)) then return true end
     end
     return false
 end
@@ -313,10 +346,11 @@ function Q.DadsToInvite()
     local me = OMQ.GetSelf and OMQ:GetSelf()
     local seen = {}
     for guid, p in pairs(OMQDB and OMQDB.people or {}) do
-        local k = type(p) == "table" and short(p.name)
-        if k and not seen[k] and not (me and me.guid == guid) and Q.DadOnline(p.name) == true and not inGroup(p.name) then
+        local full = type(p) == "table" and Q.DadFull(guid, p)
+        local k = full and key(full)
+        if k and not seen[k] and not (me and me.guid == guid) and Q.DadOnline(p.name, full) == true and not inGroup(full) then
             seen[k] = true
-            list[#list + 1] = p.name
+            list[#list + 1] = full
         end
     end
     table.sort(list)
@@ -328,10 +362,11 @@ function Q.FindDads(q)
     local me = OMQ.GetSelf and OMQ:GetSelf()
     for guid, p in pairs(OMQDB and OMQDB.people or {}) do
         if type(p) == "table" and type(p.name) == "string" and not (me and me.guid == guid) then
-            local at = match(q, { p.name })
+            local at = match(q, { p.name, Q.DadFull(guid, p) })
             if at then
-                local on = Q.DadOnline(p.name)
-                out[#out + 1] = { kind = "dad", guid = guid, name = p.name, class = p.class, online = on, start = at == 1 }
+                local full = Q.DadFull(guid, p)
+                local on = Q.DadOnline(p.name, full)
+                out[#out + 1] = { kind = "dad", guid = guid, name = p.name, full = full, class = p.class, online = on, start = at == 1 }
             end
         end
     end
@@ -891,12 +926,19 @@ function Q.Pick(i)
             local list = Q.DadsToInvite()
             if #list == 0 then OMQ:Print("no dad online to invite"); return false end
             Q:Close()
-            for _, n in ipairs(list) do pcall(fn, n) end
-            OMQ:Print("invited: " .. table.concat(list, ", "))
+            local done, bad = {}, nil
+            for _, n in ipairs(list) do
+                local ok, err = pcall(fn, n)
+                if ok then done[#done + 1] = n else bad = err end
+            end
+            if #done > 0 then OMQ:Print("invited: " .. table.concat(done, ", ")) end
+            if bad then OMQ:Print("invite failed: " .. tostring(bad)) end
             return true
         end
         Q:Close()
-        pcall(fn, hit.name)
+        local ok, err = pcall(fn, hit.full or hit.name)
+        if ok then OMQ:Print("invited: " .. tostring(hit.full or hit.name))
+        else OMQ:Print("invite failed: " .. tostring(err)) end
         return true
     end
     if hit and hit.mob then
