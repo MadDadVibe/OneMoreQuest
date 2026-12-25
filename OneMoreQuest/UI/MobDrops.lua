@@ -58,11 +58,14 @@ D.B36 = b36
 
 -- "o:c:l|id:times:pieces,..." -> { o, c, l, items = { [id] = { t, p } } }
 function D.Decode(s)
-    local e = { o = 0, c = 0, l = 0, items = {} }
+    local e = { o = 0, c = 0, l = 0, k = 0, n = 0, kc = 0, items = {} }
     if type(s) ~= "string" then return e end
     local head, rest = s:match("^([^|]*)|?(.*)$")
-    local o, c, l = (head or ""):match("^(%w*):?(%w*):?(%w*)$")
-    e.o, e.c, e.l = d36(o), d36(c), d36(l)
+    local f = {}
+    for v in ((head or "") .. ":"):gmatch("(%w*):") do f[#f + 1] = v end
+    e.o, e.c, e.l = d36(f[1]), d36(f[2]), d36(f[3])
+    -- since the coin row (MadDadVibe 2026-12-25): corpses with coins, corpses opened, coins (all counted from then on)
+    e.k, e.n, e.kc = d36(f[4]), d36(f[5]), d36(f[6])
     for id, t, p in (rest or ""):gmatch("(%w+):(%w+):(%w+)") do
         e.items[d36(id)] = { t = d36(t), p = d36(p) }
     end
@@ -77,7 +80,9 @@ function D.Encode(e)
         local it = e.items[id]
         parts[#parts + 1] = b36(id) .. ":" .. b36(it.t) .. ":" .. b36(it.p)
     end
-    return b36(e.o) .. ":" .. b36(e.c) .. ":" .. b36(e.l) .. "|" .. table.concat(parts, ",")
+    local head = b36(e.o) .. ":" .. b36(e.c) .. ":" .. b36(e.l)
+    if (e.n or 0) > 0 then head = head .. ":" .. b36(e.k or 0) .. ":" .. b36(e.n) .. ":" .. b36(e.kc or 0) end
+    return head .. "|" .. table.concat(parts, ",")
 end
 
 ----------------------------------------------------------------------
@@ -132,6 +137,7 @@ function D.OnOpened(npc)
     if not num(npc) then return end
     local e = entry(npc)
     e.o = e.o + 1
+    e.n = (e.n or 0) + 1
     e.l = stamp()
     save(npc)
 end
@@ -149,7 +155,9 @@ end
 function D.OnCoin(npc, c)
     if not (num(npc) and num(c)) or c <= 0 then return end
     local e = entry(npc)
-    e.c = e.c + math.floor(c + 0.5)
+    c = math.floor(c + 0.5)
+    e.c = e.c + c
+    if (e.n or 0) > 0 then e.k, e.kc = (e.k or 0) + 1, (e.kc or 0) + c end
     save(npc)
 end
 function D.Forget(npc)
@@ -423,12 +431,35 @@ function D.Drops(npc, key)
     end
     for id, it in pairs(e and e.items or {}) do add(id, it) end
     for id in pairs(isLoot) do if not (e and e.items[id]) then add(id, { t = 0, p = 0 }) end end
+    local coin = D.CoinRow(npc)
     table.sort(out, function(a, b)
         if (a.boss or false) ~= (b.boss or false) then return a.boss == true end
         if a.t ~= b.t then return a.t > b.t end
         return a.id < b.id
     end)
+    if coin then table.insert(out, 1, coin) end
     return out, loot ~= nil
+end
+
+-- the coins of a mob as the first drop row (MadDadVibe 2026-12-25: "Raw Currency Drops mit in die drops liste"):
+-- only my own corpses (the sync carries no coins). Seen / chance / per drop count from this version on (corpses
+-- with coins of the corpses opened since); older coins only give the average per corpse.
+D.COIN_ICON = "Interface\\Icons\\INV_Misc_Coin_01"
+function D.CoinRow(npc)
+    local e = D.Entry(npc)
+    if not (e and e.c > 0) then return nil end
+    local row = { id = 0, coin = true, kind = "coin", info = { name = "Coins", icon = D.COIN_ICON, q = 1 } }
+    if e.k > 0 and e.n > 0 then
+        row.t, row.p = e.k, e.kc
+        row.chance = math.min(1, e.k / e.n)
+        row.per = e.kc / e.k
+        row.vendor = row.per
+    else
+        row.t, row.p, row.chance, row.per = 0, 0, 0, 0
+        row.vendor = e.c / math.max(e.o, 1)
+        row.old = true
+    end
+    return row
 end
 
 function D.Select(npc)
@@ -476,8 +507,8 @@ end
 ----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
-local W, H = 940, 600
-local LIST_W, ROW_H, DROP_H = 300, 34, 22
+local W, H = 1040, 600
+local LIST_W, ROW_H, DROP_H = 400, 34, 22
 local win, box, listRows, dropRows, sortBtn, model, info, tiles, noteText, dropHead, emptyText
 
 local function rankText(rk) local X = dex(); return X and X.RANK_TEXT and X.RANK_TEXT[rk] or "" end
@@ -497,12 +528,19 @@ local function dropTip(self)
     local d = self.d
     if not (d and GameTooltip) then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    if d.coin then
+        GameTooltip:SetText("Coins")
+        GameTooltip:AddLine(d.old and "Average per corpse you opened. Seen and chance count from now on."
+            or "Corpses with coins of the corpses you opened, coins per corpse with coins.", 1, 1, 1, true)
+        GameTooltip:Show()
+        return
+    end
     if GameTooltip.SetItemByID then GameTooltip:SetItemByID(d.id) else GameTooltip:SetHyperlink("item:" .. d.id) end
     GameTooltip:Show()
 end
 local function dropClick(self)
     local d = self.d
-    if not d then return end
+    if not d or d.coin then return end
     local link = d.info and d.info.link
     if not link then local i = itemInfo(d.id); link = i and i.link end
     if link and HandleModifiedItemClick then call(HandleModifiedItemClick, link) end
@@ -619,9 +657,13 @@ local function build()
         r.sel = flat(r, "BACKGROUND", TGOLD[1], TGOLD[2], TGOLD[3], 0.13); r.sel:SetAllPoints()
         r.hl = flat(r, "HIGHLIGHT", 1, 1, 1, 0.05); r.hl:SetAllPoints()
         r.lvl = text(r, 11, DIM, 2, -11, 34); r.lvl:SetJustifyH("CENTER")
-        r.name = text(r, 12, SAND, 40, -4, 160)
-        r.sub = text(r, 10, DIM, 40, -19, 160)
-        r.val = text(r, 12, TGOLD, 200, -11, LIST_W - 214); r.val:SetJustifyH("RIGHT")
+        r.name = text(r, 12, SAND, 40, -4, 190)
+        r.sub = text(r, 10, DIM, 40, -19, 190)
+        -- value per kill (vendor) and (ah) side by side (MadDadVibe 2026-12-25), small caption below each
+        r.val = text(r, 12, TGOLD, 232, -4, 76); r.val:SetJustifyH("RIGHT")
+        r.ah = text(r, 12, { 0.5, 0.78, 1 }, 312, -4, 76); r.ah:SetJustifyH("RIGHT")
+        r.valK = text(r, 9, DIM, 232, -20, 76, nil); r.valK:SetJustifyH("RIGHT"); r.valK:SetText("vendor")
+        r.ahK = text(r, 9, DIM, 312, -20, 76, nil); r.ahK:SetJustifyH("RIGHT"); r.ahK:SetText("ah")
         r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
         r:SetScript("OnClick", function(self, btn)
             if not self.npc then return end
@@ -760,7 +802,8 @@ local function paintDetail(u)
         for _, d in ipairs(drops) do if d.boss then n = n + 1; if d.t > 0 then got = got + 1 end end end
         dropHead:SetText(string.format("Boss loot: %d possible, %d dropped so far", n, got))
     else
-        dropHead:SetText(#drops > 0 and string.format("Drops (%d %s)", #drops, #drops == 1 and "item" or "items") or "No drops seen yet")
+        local ni = #drops - ((drops[1] and drops[1].coin) and 1 or 0)
+        dropHead:SetText(#drops > 0 and string.format("Drops (%d %s)", ni, ni == 1 and "item" or "items") or "No drops seen yet")
     end
     u.doff = math.max(0, math.min(u.doff, math.max(0, #drops - D.DROP_ROWS)))
     for i, row in ipairs(dropRows) do
@@ -771,7 +814,14 @@ local function paintDetail(u)
             row.icon:SetTexture(inf and inf.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             row.name:SetText((inf and inf.name or ("Item " .. d.id)) .. (inf and inf.quest and "  |cffffd100Quest|r" or ""))
             row.name:SetTextColor(qualityColor(inf and inf.q or 1))
-            if d.t > 0 then
+            if d.coin and d.old then
+                row.seen:SetText("-"); row.bar:Hide(); row.pct:SetText("-"); row.per:SetText("")
+            elseif d.coin then
+                row.seen:SetText(d.t .. "x")
+                row.bar:SetWidth(math.max(1, math.floor(40 * d.chance + 0.5))); row.bar:Show()
+                row.pct:SetText(string.format("%.1f %%", d.chance * 100))
+                row.per:SetText("")
+            elseif d.t > 0 then
                 row.seen:SetText(d.t .. "x")
                 row.bar:SetWidth(math.max(1, math.floor(40 * d.chance + 0.5)))
                 row.bar:Show()
@@ -783,9 +833,11 @@ local function paintDetail(u)
                 row.pct:SetText("|cff8c8c8c-|r")
                 row.per:SetText("")
             end
-            if row.name.SetAlpha then row.name:SetAlpha(d.t > 0 and 1 or 0.6) end
+            if row.name.SetAlpha then row.name:SetAlpha((d.t > 0 or d.coin) and 1 or 0.6) end
             if d.kind == "quest" then
                 row.val:SetText("-"); row.ah:SetText("-")
+            elseif d.coin then
+                row.val:SetText(D.Money(d.vendor)); row.ah:SetText("-")
             else
                 row.val:SetText(d.vendor and D.Money(d.vendor) or "?")
                 row.ah:SetText(d.ah and D.Money(d.ah) or "-")
@@ -816,6 +868,8 @@ function D.Render()
             if MG and MG.Own then mine = select(2, call(MG.Own, r.npc)) or 0 end
             b.sub:SetText((r.zone ~= "" and (r.zone .. " - ") or "") .. string.format("%d / %d", r.kills, math.min(mine, r.kills)))
             b.val:SetText(r.avg and D.Money(r.avg) or "-")
+            local ah = MG and MG.GetAH and call(MG.GetAH, r.npc)
+            b.ah:SetText(num(ah) and D.Money(ah) or "-")
             if u.sel == r.npc then b.sel:Show() else b.sel:Hide() end
             b:Show()
         else
