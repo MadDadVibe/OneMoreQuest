@@ -831,7 +831,7 @@ end)
 --     a mob too long for one message goes on in the next as "+npc:items", "npc:0:" removes my mob (forgotten).
 --     MK|proto|account|"account=rev,..." = an ask. Guild and group, one message every 1.5 s, paused in combat.
 ----------------------------------------------------------------------
-D.SYNC_GAP = 15 * 60
+D.SYNC_GAP = 2 * 60      -- fix 1006: was 15 minutes
 D.ASK_GAP = 10 * 60      -- one answer per asking dad at most this often
 D.FIRST = 25
 D.TICK = 1.5
@@ -987,22 +987,30 @@ function D.OnAsk(fields, sender, channel)
     queueMsgs(mobs, known + 1, d.rev, "ask")
 end
 
-local function rawSend(text, ch)
-    if D.sim then D.sim[#D.sim + 1] = { text = text, channel = ch }; return end
-    if C_ChatInfo and C_ChatInfo.SendAddonMessage then pcall(C_ChatInfo.SendAddonMessage, "OMQ", text, ch) end
-end
+-- one message per tick through the Gold per mob sender (fix 1006): its messages go first, a throttled message is
+-- sent again (before it was lost), both share one pace so together they stay under the game's limit
 function D.Tick()
     if #D.queue == 0 then return end
-    if InCombatLockdown and call(InCombatLockdown) then return end
-    local item = table.remove(D.queue, 1)
+    local MG = OMQ.MobGold
+    if not (MG and MG.SendItem) or MG.Busy() or #MG.queue > 0 then return end
+    local item = D.queue[1]
     local text = OMQ.Encode(item.t, OMQ.protocol, unpack(item.f))
-    if not text then return end
-    if IsInGuild and call(IsInGuild) then rawSend(text, "GUILD") end
-    local n = GetNumGroupMembers and call(GetNumGroupMembers)
-    if num(n) and n > 0 then
-        local ch = OMQ.GetChannel and OMQ:GetChannel()
-        if ch and ch ~= "SIM" then rawSend(text, ch) end
+    if not text or MG.SendItem(item, text) then table.remove(D.queue, 1) end
+end
+function D.SyncLines()
+    local d = db()
+    local mine, chg = 0, 0
+    for _ in pairs(d.m) do mine = mine + 1 end
+    for _ in pairs(d.chg) do chg = chg + 1 end
+    local L = { string.format("drops sync %s: %d own mobs, revision %d, %d changed not sent yet, %d messages waiting",
+        D.Enabled() and "on" or "off", mine, d.rev, chg, #D.queue) }
+    for id, dad in pairs(d.dads) do
+        local n = 0
+        for _ in pairs(type(dad.m) == "table" and dad.m or {}) do n = n + 1 end
+        L[#L + 1] = string.format("  %s (%s): %d mobs, revision %d, last %s", tostring(dad.name), tostring(id), n,
+            dad.known or 0, date and date("%d.%m. %H:%M", dad.t or 0) or "")
     end
+    return L
 end
 function D.Periodic()
     if lastSync and nowS() - lastSync < D.SYNC_GAP then return end
@@ -1082,6 +1090,10 @@ OMQ:On("READY", function()
 end)
 
 OMQ:RegisterCommand("drops", function(arg)
+    if (arg or ""):lower():match("^%s*sync") then
+        for _, l in ipairs(D.SyncLines()) do print("  " .. l) end
+        return
+    end
     local id = tonumber(arg or "")
     D:Open(id)
 end, "Mob Drops: what every mob dropped for me (saved only on this PC)")

@@ -37,7 +37,9 @@ MG.AH_OVER = 1.1         -- decision 991: the AH price counts when it is at leas
 MG.GATHER = { 8613, 8617, 8618, 10768, 2366, 2368, 3570, 11993, 2575, 2576, 3564, 10248, 921 }
 MG.LOOT_TTL = 10         -- seconds: a "You receive loot" line belongs to an open of the last 10 s
 MG.SEEN_TTL = 1800       -- seconds a corpse is remembered as counted
-MG.SYNC_GAP = 15 * 60    -- seconds between two sends of what changed
+MG.SYNC_GAP = 2 * 60     -- seconds between two sends of what changed (fix 1006: was 15 minutes)
+MG.RETRY_GAP = 3         -- seconds to wait after the game throttled a message (fix 1006)
+MG.MAX_TRIES = 30
 MG.FULL_GAP = 10 * 60    -- an ask (GQ) is answered with everything at most this often
 MG.FIRST = 20            -- seconds after login: first send + ask
 MG.TICK = 1.5            -- seconds between two sync messages
@@ -473,24 +475,68 @@ function MG.Ask()
 end
 
 local function inGuild() local g = call(IsInGuild); return g == true end
+-- "ok", "retry" (the game throttled it: send again later) or "drop" (fix 1006: a throttled message was lost before
+-- and still counted as sent, so a dad never got those mobs until they changed again)
+MG.stats = { ok = 0, retry = 0, drop = 0 }
 local function rawSend(text, channel)
-    if MG.sim then MG.sim[#MG.sim + 1] = { text = text, channel = channel }; return true end
-    if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return false end
+    if MG.sim then
+        if MG.simRefuse and MG.simRefuse > 0 then MG.simRefuse = MG.simRefuse - 1; return "retry" end
+        MG.sim[#MG.sim + 1] = { text = text, channel = channel }
+        return "ok"
+    end
+    if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return "drop" end
     local ok, res = pcall(C_ChatInfo.SendAddonMessage, PREFIX, text, channel)
-    return ok and res ~= false and (type(res) ~= "number" or res == 0)
+    if not ok then return "drop" end
+    if res == false then return "retry" end
+    if type(res) == "number" and res ~= 0 then
+        local E = Enum and Enum.SendAddonMessageResult
+        if (E and (res == E.AddonMessageThrottle or res == E.ChannelThrottle)) or (not E and (res == 3 or res == 8)) then
+            return "retry"
+        end
+        return "drop"
+    end
+    return "ok"
 end
--- one message per tick, to the guild and, in a group, to the group
-function MG.Tick()
-    if #MG.queue == 0 then return end
-    if InCombatLockdown and InCombatLockdown() then return end
-    local item = table.remove(MG.queue, 1)
-    local text = item.t == "GK" and OMQ.Encode("GK", OMQ.protocol, item.a, item.b) or OMQ.Encode("GQ", OMQ.protocol, item.a)
-    if not text then return end
-    if inGuild() then rawSend(text, "GUILD") end
+MG.RawSend = rawSend
+local waitUntil = 0
+-- one queued message out to the guild and, in a group, to the group; a throttled one stays first in the queue and
+-- only the channel that refused it is tried again. Returns true when the item is done.
+function MG.SendItem(item, text)
+    item.done = item.done or {}
+    local chans = {}
+    if inGuild() then chans[#chans + 1] = "GUILD" end
     if inGroup() then
         local ch = OMQ.GetChannel and OMQ:GetChannel()
-        if ch and ch ~= "SIM" then rawSend(text, ch) end
+        if ch and ch ~= "SIM" then chans[#chans + 1] = ch end
     end
+    for _, ch in ipairs(chans) do
+        if not item.done[ch] then
+            local r = rawSend(text, ch)
+            if r == "retry" then
+                item.tries = (item.tries or 0) + 1
+                MG.stats.retry = MG.stats.retry + 1
+                if item.tries == 1 then MG.Log("throttled on %s, sending again", ch) end
+                waitUntil = now() + MG.RETRY_GAP
+                if item.tries < MG.MAX_TRIES then return false end
+                MG.stats.drop = MG.stats.drop + 1
+                MG.Log("dropped a %s message after %d tries", tostring(text:match("^(%w+)")), item.tries)
+            elseif r == "ok" then MG.stats.ok = MG.stats.ok + 1
+            else
+                MG.stats.drop = MG.stats.drop + 1
+                MG.Log("the game refused a %s message on %s", tostring(text:match("^(%w+)")), ch)
+            end
+            item.done[ch] = true
+        end
+    end
+    return true
+end
+function MG.Busy() return now() < waitUntil or (InCombatLockdown and InCombatLockdown()) or false end
+-- one message per tick
+function MG.Tick()
+    if #MG.queue == 0 or MG.Busy() then return end
+    local item = MG.queue[1]
+    local text = item.t == "GK" and OMQ.Encode("GK", OMQ.protocol, item.a, item.b) or OMQ.Encode("GQ", OMQ.protocol, item.a)
+    if not text or MG.SendItem(item, text) then table.remove(MG.queue, 1) end
 end
 
 local function senderName(sender) return tostring(sender or "?") end
@@ -577,6 +623,8 @@ function MG.StatusLines()
     for _, dad in pairs(d.dads) do dads = dads + 1; for _ in pairs(dad.m or {}) do dmobs = dmobs + 1 end end
     local L = { string.format("own: %d mobs, %d kills; dads: %d with %d mob values; sharing %s", mobs, kills, dads, dmobs,
         MG.Enabled() and "on" or "off") }
+    L[#L + 1] = string.format("sent %d, throttled %d (sent again), lost %d; waiting %d", MG.stats.ok, MG.stats.retry,
+        MG.stats.drop, #MG.queue)
     for _, dad in pairs(d.dads) do
         local n = 0
         for _ in pairs(dad.m or {}) do n = n + 1 end
