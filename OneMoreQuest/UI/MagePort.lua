@@ -87,74 +87,21 @@ local function inMyGroup(k)
     return false
 end
 
--- the game's /who window: Forever opens its own group window ("Looking for Group", tab "Who list") for a long
--- answer, under a name OMQ does not know. So the windows shown before the click are noted, and any window that
--- shows up after it and is a UI panel or named like a who/friends/group window is closed again.
-local PANEL_WORDS = { "who", "friend", "social", "group", "lfg", "pve", "finder" }
--- (a protected game frame refuses every call from addon code: asked only through IsForbidden, inside pcall)
-local function usable(f)
-    if type(f) ~= "table" then return false end
-    if f.IsForbidden then
-        local ok, forbidden = pcall(f.IsForbidden, f)
-        if not ok or forbidden then return false end
-    end
-    return true
-end
-local function named(f)
-    if not usable(f) or not f.GetName then return nil end
-    local ok, n = pcall(f.GetName, f)
-    return ok and str(n) or nil
-end
-local function shown(f)
-    if not usable(f) or not f.IsShown then return false end
+-- the game's /who window: Forever shows a long answer in its group window LFGParentFrame (tab "Who list").
+-- It is closed again when it was closed before the click (not in a fight).
+local function whoShown()
+    local f = _G.LFGParentFrame
+    if type(f) ~= "table" or not f.IsShown then return false end
     local ok, v = pcall(f.IsShown, f)
     return ok and v == true
 end
-local function panelLike(name)
-    if UIPanelWindows and UIPanelWindows[name] then return true end
-    local l = name:lower()
-    for _, w in ipairs(PANEL_WORDS) do if l:find(w, 1, true) then return true end end
-    return false
-end
--- the names of the windows shown now: UIParent's named children and the registered UI panels
-function M.OpenWindows()
-    local out = {}
-    if UIParent and UIParent.GetChildren then
-        for _, f in ipairs({ UIParent:GetChildren() }) do
-            local n = named(f)
-            if n and shown(f) then out[n] = true end
-        end
-    end
-    for name in pairs(UIPanelWindows or {}) do
-        if type(name) == "string" and shown(_G[name]) then out[name] = true end
-    end
-    if shown(_G.FriendsFrame) then out.FriendsFrame = true end
-    local w = _G.WhoFrame
-    if shown(w) then
-        local top = w
-        while usable(top) and top.GetParent and top:GetParent() and top:GetParent() ~= UIParent do top = top:GetParent() end
-        local n = named(top)
-        if n then out[n] = true end
-    end
-    return out
-end
-M.lastNew = {}
--- closes the windows that opened since the click (never in a fight)
-function M.CloseWho(before)
-    if type(before) ~= "table" or (InCombatLockdown and InCombatLockdown()) then return false end
-    local closed = false
-    for name in pairs(M.OpenWindows()) do
-        if not before[name] then
-            M.lastNew[name] = true
-            local f = _G[name]
-            if usable(f) and panelLike(name) then
-                if HideUIPanel then pcall(HideUIPanel, f) end
-                if shown(f) and f.Hide then pcall(f.Hide, f) end
-                closed = true
-            end
-        end
-    end
-    return closed
+M.WhoShown = whoShown
+-- closes the who window when it was closed before the click
+function M.CloseWho(wasOpen)
+    if wasOpen ~= false or (InCombatLockdown and InCombatLockdown()) then return false end
+    if not whoShown() then return false end
+    if HideUIPanel then pcall(HideUIPanel, _G.LFGParentFrame) end
+    return true
 end
 
 -- a click on a city icon
@@ -170,7 +117,7 @@ function M.Ask(city)
     if z == "" then return false, "zone" end
     lastWho = t
     M.answered = nil
-    search = { city = city, t = t, zone = z, sub = (s ~= "" and s) or z, before = M.OpenWindows() }
+    search = { city = city, t = t, zone = z, sub = (s ~= "" and s) or z, before = whoShown() }
     local origin = Enum and Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Chat
     local ok = pcall(C_FriendList.SendWho, M.Query(city), origin)
     if not ok then search = nil; return false, "who" end
@@ -191,7 +138,6 @@ function M.Answer(final)
     if n == 0 and not final then return 0 end
     search = nil
     -- (the game opens its window in the same event, maybe after us: closed now and a moment later)
-    M.lastNew = {}
     M.CloseWho(s.before)
     if C_Timer and C_Timer.After then
         M.answered = s
@@ -300,12 +246,3 @@ OMQ:On("READY", function()
     if add then pcall(add, "CHAT_MSG_SYSTEM", M.SystemFilter) end
     M.Attach()
 end)
-
--- /omq mages: the windows the last search opened (to find Forever's window name)
-OMQ:RegisterCommand("mages", function()
-    local t = {}
-    for n in pairs(M.lastNew) do t[#t + 1] = n .. (panelLike(n) and " (closed)" or "") end
-    table.sort(t)
-    OMQ:Print("Mage portals: windows opened by the last search: " .. (#t > 0 and table.concat(t, ", ") or "none"))
-end, "mage portals: which windows the last /who opened")
-
