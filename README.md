@@ -62,7 +62,8 @@ All runs live in the run bar above the check bar; one run at a time, with a smal
 ### Finding your way
 - **Arrows** to class and profession trainers, vendors, repair, flight masters, mailboxes, inns, banks, auction houses, map pins, the meeting point, your corpse and map coordinates (`/omq 24.1 65.1`). The arrow follows a route over the walkable ground and names flights ("fly from A to B"); Shift at the flight master flies there.
 - **Quest givers on the world map:** a "!" for every quest you can take right now, with level, XP and rewards on hover.
-- **Warlock summons on the world map:** a button on the world map shows purple dots where warlocks offer summons, with their prices on hover; a click asks the cheapest one, accepts his invite, opens the trade after the summon and shows the gold to pay next to the trade window.
+- **Warlock summons on the world map:** a button on the world map shows purple dots where warlocks offer summons, with their prices on hover; a click asks the cheapest one and accepts his invite, a card shows while he summons you, and the gold to pay shows next to his trade window. Right click on the button lists all places and prices.
+- **Mage portals from the world map:** three city icons next to the summon button whisper the first 3 mages of the portal level in your subzone; a second click asks 3 more.
 - **Learned places:** places the dads visit are learned and shared, also in the new Forever zones.
 - **Ore and herb glow** for miners and herbalists: a glow, sparkles or a beam of light when you come near.
 
