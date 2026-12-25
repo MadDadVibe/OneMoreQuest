@@ -1006,8 +1006,10 @@ function P.TooltipLines(id, count, shift, link)
     local flipLast = fl and F.Owns and F.Owns(id, fl) and F.VerdictText and F.VerdictText(id, fl) or nil   -- decision 780: its last decision
     local histSold, histVend                                -- decision 846: the flip history, only while the flipper is on
     if fl and F.HistoryText then histSold, histVend = F.HistoryText(id, sell, fl) end
+    local SK = OMQ.Stock                                    -- decision 985: what my characters have of it
+    local owned = SK and SK.TooltipLines and SK.TooltipLines(id, P.PadLabels) or nil
     if not a and not sell and not deText and not vendor and not paidIn and not flipNow and not flipLast
-        and not histSold and not histVend then return nil end
+        and not histSold and not histVend and not owned then return nil end
     local head = "OMQ"
     if a then
         local live = store().items[id] and store().items[id].t
@@ -1043,6 +1045,7 @@ function P.TooltipLines(id, count, shift, link)
     for i, r in ipairs(rows) do lines[#lines + 1] = { labels[i] .. r[2], r[3][1], r[3][2], r[3][3] } end
     if vendor then lines[#lines + 1] = { "  " .. P.VendorText(vendor, vLimited), C.where[1], C.where[2], C.where[3] } end
     for _, l in ipairs(deMore or {}) do lines[#lines + 1] = l end
+    for _, l in ipairs(owned or {}) do lines[#lines + 1] = l end
     return lines
 end
 local function onTip(tt, data)

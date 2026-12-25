@@ -100,6 +100,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 
 ### Auction house, vendor and gold
 - **Price scan** of the whole auction house every 4 hours, plus the vendor prices you have seen; every tooltip shows the stack price, the auction, vendor and disenchant value, and with Shift the nearest vendor that sells it.
+- **Owned by your characters:** every item tooltip lists how many pieces each of your characters on this realm has in its bags and bank (bank as of its last bank visit), with a total.
 - **Scan sharing:** a full auction scan goes to the other dads over the guild, slowly in the background, to everyone whose prices are older than 2 hours; the tooltip says whose scan a price is from. A **Scan** button at the bottom right of the auction house window starts a scan by hand and shows when the newest scan is from and whose it is.
 - **Price history:** 14 days of day prices from the scans; the tooltip shows the growth of the last week, the **History Check** (check bar or Alt + click an item) draws the price, the quantity on offer and the vendor price of the last 14 days.
 - **Auction helper:** everything worth more on the auction house, posted with one click each.
