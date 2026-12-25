@@ -33,11 +33,16 @@ local Q = {}
 OMQ.QuickSearch = Q
 
 Q.KEY = "SHIFT-SPACE"
+-- window (decision 997): only the search box, top edge fixed at 2/3 of the screen height (movable, kept in
+-- OMQDB.quickSearchPos), grows downward with the hits, scrolls when they reach the bottom of the screen
+Q.MIN_CHARS = 3
+Q.BOX_H = 34
+Q.BOTTOM_GAP = 40
 Q.W = 380
 Q.ROW = 20
 Q.MOB_MAX = 5
 Q.MOB_GAP = 16           -- room for a heading above the first row of a kind
-Q.CAP = { mob = 5, boss = 5, dungeon = 5, area = 5, quest = 5, place = 4, city = 3, dad = 5 }
+Q.CAP = { mob = 5, boss = 5, dungeon = 5, area = 5, quest = 5, place = 40, city = 3, dad = 5 }  -- navigator: no limit (decision 997)
 Q.QUEST_ASK = 40         -- quest matches whose state is asked before the 5 are picked
 -- capitals first (decision 995): "orgrimmar" + Enter asks the mages for a portal
 Q.ORDER = { "city", "item", "mob", "boss", "dungeon", "area", "quest", "place", "dad" }
@@ -93,7 +98,7 @@ Q.SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
 Q.pending = false
 
 local GOLD = { 0.89, 0.71, 0.29 }
-local win, box, rows, hint
+local win, box, rows, hint, scroll, child
 local heads = {}
 local hits, sel = {}, 1
 local applied = false
@@ -292,8 +297,34 @@ function Q.DadOnline(name)
     end
     return nil
 end
+-- "dads" (decision 996): one row that invites every dad who is online and not in my group yet
+Q.ALL_DADS_WORDS = { "dads", "alle dads", "all dads" }
+local function inGroup(name)
+    local k = short(name)
+    local raid = IsInRaid and IsInRaid()
+    for i = 1, raid and 40 or 4 do
+        local u = (raid and "raid" or "party") .. i
+        if UnitExists and UnitExists(u) and short(UnitName(u)) == k then return true end
+    end
+    return false
+end
+function Q.DadsToInvite()
+    local list = {}
+    local me = OMQ.GetSelf and OMQ:GetSelf()
+    local seen = {}
+    for guid, p in pairs(OMQDB and OMQDB.people or {}) do
+        local k = type(p) == "table" and short(p.name)
+        if k and not seen[k] and not (me and me.guid == guid) and Q.DadOnline(p.name) == true and not inGroup(p.name) then
+            seen[k] = true
+            list[#list + 1] = p.name
+        end
+    end
+    table.sort(list)
+    return list
+end
 function Q.FindDads(q)
     local out = {}
+    local all = match(q, Q.ALL_DADS_WORDS) == 1 and #q >= 4
     local me = OMQ.GetSelf and OMQ:GetSelf()
     for guid, p in pairs(OMQDB and OMQDB.people or {}) do
         if type(p) == "table" and type(p.name) == "string" and not (me and me.guid == guid) then
@@ -310,7 +341,9 @@ function Q.FindDads(q)
         if a.start ~= b.start then return a.start end
         return a.name < b.name
     end)
-    return cap(out, Q.CAP.dad)
+    cap(out, Q.CAP.dad - (all and 1 or 0))
+    if all then table.insert(out, 1, { kind = "dad", all = true, name = german() and "Alle Dads" or "All dads", list = Q.DadsToInvite(), start = true }) end
+    return out
 end
 
 -- quests: English titles from the quest data, German ones from Data/QuestNames.lua (read once)
@@ -524,6 +557,16 @@ function Q.AreaTarget(hit)
     local w = G.WorldOf({ nil, nil, hit.map, 50, 50 })
     return w, "middle of the zone"
 end
+-- the zone of a quest's start (decision 996): "open, Brachland"
+function Q.QuestZone(qid)
+    local d = OMQ.QuestPlaces and OMQ.QuestPlaces[qid]
+    local spot = d and d[7] and d[7][1]
+    local map = spot and spot[1]
+    if not map then return nil end
+    local en
+    for _, e in ipairs(Q.AreaIndex()) do if e.map == map and not e.x then en = e.en; break end end
+    return zoneName(map, en)
+end
 local function placeIcon(spec)
     local G = OMQ.Guide
     local kind, arg = tostring(spec):match("^([^:]+):?(.*)$")
@@ -537,10 +580,10 @@ end
 -- items first, then mobs, bosses, dungeons, capitals and dads
 function Q.Search(text)
     local h = H()
+    local q = query(text)
+    if #q < Q.MIN_CHARS then return {} end
     local items = (h and h.Search) and h.Search(text or "") or {}
     for _, x in ipairs(items) do x.kind = "item" end
-    local q = query(text)
-    if #q < (h and h.MIN_CHARS or 2) then return items end
     -- capitals of my faction on top, then the items
     local out = {}
     local okC, cl = pcall(Q.FindCities, q)
@@ -586,15 +629,22 @@ function Q.RightText(hit)
         return "|cff9d9d9d" .. tostring(hit.zoneName or "") .. "|r"
     end
     if k == "quest" then
-        if hit.state == "done" then return "|cff9d9d9ddone|r" end
-        if hit.state == "log" then return "|cffffffffin log|r" end
-        return "|cffffd100open|r"
+        local z = Q.QuestZone(hit.qid)
+        z = z and (", " .. z) or ""
+        if hit.state == "done" then return "|cff9d9d9ddone" .. z .. "|r" end
+        if hit.state == "log" then return "|cffffffffin log|r" .. z end
+        return "|cffffd100open|r" .. z
     end
     if k == "place" then
         local d = Q.PlaceDistance(hit.spec)
         if d then return string.format("%d yd", math.floor(d + 0.5)) end
         if d == false then return "|cff9d9d9dother continent|r" end
         return "|cff9d9d9dnot known yet|r"
+    end
+    if k == "dad" and hit.all then
+        local n = #(hit.list or {})
+        if n == 0 then return "|cff9d9d9dnobody to invite|r" end
+        return "|cff40ff40" .. n .. " online|r"
     end
     if k == "dad" then
         if hit.online == true then return "|cff40ff40online|r" end
@@ -610,7 +660,7 @@ local function headOf(kind)
     if not win then return nil end
     local f = heads[kind]
     if not f then
-        f = win:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        f = (child or win):CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         f:SetText(Q.HEAD[kind] or kind)
         heads[kind] = f
     end
@@ -641,7 +691,8 @@ function Q.Render()
     if not rows then return end
     local h = H()
     Q._view = { rows = {}, heads = {} }
-    local y, mobs, last = -54, 0, "item"
+    local y, mobs, last = 0, 0, "item"
+    Q._view.rowY = {}
     for _, f in pairs(heads) do f:Hide() end
     for i = 1, #rows do
         local r, hit = rows[i], hits[i]
@@ -653,7 +704,7 @@ function Q.Render()
             if kind ~= last and (kind ~= "item" or i > 1) then
                 if i > 1 then y = y - 4 end
                 local f = headOf(kind)
-                if f then f:ClearAllPoints(); f:SetPoint("TOPLEFT", win, "TOPLEFT", 14, y - 2); f:Show() end
+                if f then f:ClearAllPoints(); f:SetPoint("TOPLEFT", child or win, "TOPLEFT", 4, y - 2); f:Show() end
                 Q._view.heads[#Q._view.heads + 1] = kind
                 y = y - Q.MOB_GAP
             end
@@ -661,7 +712,8 @@ function Q.Render()
             r.icon:SetTexture(iconOf(hit))
             local label, price = labelOf(hit), Q.RightText(hit)
             r:ClearAllPoints()
-            r:SetPoint("TOPLEFT", win, "TOPLEFT", 10, y)
+            r:SetPoint("TOPLEFT", child or win, "TOPLEFT", 0, y)
+            Q._view.rowY[i] = -y
             y = y - Q.ROW
             r.name:SetText(label)
             r.price:SetText(price)
@@ -679,7 +731,7 @@ function Q.Render()
     local hintText
     if n == 0 then
         local t = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
-        if #t < (h and h.MIN_CHARS or 2) then
+        if #t < Q.MIN_CHARS then
             hintText = "Type an item, mob, boss, dungeon, place, quest, capital or dad (German or English) - Enter opens it"
         else
             hintText = "Nothing found"
@@ -689,20 +741,73 @@ function Q.Render()
     else
         hintText = "Enter: History Check   Up/Down: pick   Esc: close"
     end
-    Q._view.hint = hintText
-    if hint then
-        hint:SetText(hintText)
-        hint:ClearAllPoints()
-        if n > 0 then hint:SetPoint("TOPLEFT", win, "TOPLEFT", 12, y - 6)
-        else hint:SetPoint("TOPLEFT", box, "BOTTOMLEFT", -4, -8) end
+    Q._view.hint = hintText          -- kept for the tests; the window shows no help text (decision 997)
+    if hint then hint:Hide() end
+    Q.Layout(-y)
+end
+
+-- window height and scrolling: the list shows as much as fits above the bottom of the screen
+local off = 0
+local function screenH()
+    local h = UIParent and UIParent.GetHeight and UIParent:GetHeight()
+    return (type(h) == "number" and h > 0) and h or 768
+end
+function Q.MaxList()
+    local top = win and win.GetTop and win:GetTop()
+    if type(top) ~= "number" then top = screenH() * 2 / 3 end
+    return math.max(Q.ROW * 3, top - Q.BOX_H - Q.BOTTOM_GAP)
+end
+function Q.Layout(contentH)
+    contentH = contentH or (Q._view and Q._view.content) or 0
+    local visible = math.min(contentH, Q.MaxList())
+    off = math.max(0, math.min(off, contentH - visible))
+    -- keep the marked row in view
+    local ry = Q._view and Q._view.rowY and Q._view.rowY[sel]
+    if ry then
+        if ry < off then off = (sel == 1) and 0 or ry end
+        if ry + Q.ROW > off + visible then off = ry + Q.ROW - visible end
     end
-    if win and win.SetHeight then win:SetHeight(-y + 24) end
+    if Q._view then Q._view.content, Q._view.visible, Q._view.offset = contentH, visible, off end
+    if child and child.SetHeight then child:SetHeight(math.max(1, contentH)) end
+    if scroll then
+        if scroll.SetHeight then scroll:SetHeight(math.max(1, visible)) end
+        if scroll.SetVerticalScroll then scroll:SetVerticalScroll(off) end
+        if visible > 0 then scroll:Show() else scroll:Hide() end
+    end
+    if win and win.SetHeight then win:SetHeight(Q.BOX_H + (visible > 0 and visible + 6 or 0)) end
+end
+function Q.Scroll(delta)
+    off = off - delta * Q.ROW * 3
+    local v = Q._view or {}
+    off = math.max(0, math.min(off, (v.content or 0) - (v.visible or 0)))
+    if v then v.offset = off end
+    if scroll and scroll.SetVerticalScroll then scroll:SetVerticalScroll(off) end
+end
+-- position: saved top-left corner, else top edge at 2/3 of the screen height, centred
+function Q.Place()
+    if not win then return end
+    win:ClearAllPoints()
+    local p = OMQDB and OMQDB.quickSearchPos
+    if type(p) == "table" and type(p[1]) == "number" and type(p[2]) == "number" then
+        win:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p[1], p[2])
+    else
+        win:SetPoint("TOP", UIParent, "TOP", 0, -math.floor(screenH() / 3))
+    end
+end
+function Q.SavePos()
+    if not win then return end
+    local l, t = win.GetLeft and win:GetLeft(), win.GetTop and win:GetTop()
+    if type(l) == "number" and type(t) == "number" and OMQDB then
+        OMQDB.quickSearchPos = { math.floor(l + 0.5), math.floor(t + 0.5) }
+    end
+    Q.Place()
 end
 
 function Q.Update(text)
     local h = H()
     hits = Q.Search(text)
     sel = 1
+    off = 0
     Q.Render()
 end
 
@@ -782,6 +887,14 @@ function Q.Pick(i)
     if kind == "dad" then
         local fn = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
         if not fn then return false end
+        if hit.all then
+            local list = Q.DadsToInvite()
+            if #list == 0 then OMQ:Print("no dad online to invite"); return false end
+            Q:Close()
+            for _, n in ipairs(list) do pcall(fn, n) end
+            OMQ:Print("invited: " .. table.concat(list, ", "))
+            return true
+        end
         Q:Close()
         pcall(fn, hit.name)
         return true
@@ -807,12 +920,13 @@ local function rowTip(self)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(hit.name or "")
         local line = ({ boss = "Enter / click: drops and loot of the boss", dungeon = "Enter / click: Dungeon Check",
-                        city = "Enter / click: ask the mages around for a portal", dad = "Enter / click: invite into the group",
+                        city = "Enter / click: ask the mages around for a portal", dad = hit.all and "Enter / click: invite all of them" or "Enter / click: invite into the group",
                         quest = hit.state == "log" and "Enter / click: the quest log" or (hit.state == "done" and "Already done" or "Enter / click: arrow to the quest giver"),
                         place = "Enter / click: navigator arrow to the nearest one",
                         area = hit.zone and "Enter / click: arrow to the zone (its flight master)" or "Enter / click: arrow to this place" })[hit.kind]
         if hit.kind == "area" and not hit.zone and hit.zoneName then GameTooltip:AddLine(hit.zoneName, 1, 1, 1) end
         if hit.kind == "quest" and hit.state == "open" then local g = Q.QuestGiver(hit.qid); if g then GameTooltip:AddLine("Quest giver: " .. g, 1, 1, 1) end end
+        if hit.kind == "dad" and hit.all then for _, n in ipairs(hit.list or {}) do GameTooltip:AddLine(n, 1, 1, 1) end end
         if hit.kind == "dungeon" then local z = Q.DungeonZone(hit.key); if z then GameTooltip:AddLine("Entrance: " .. z, 1, 1, 1) end end
         if hit.kind == "boss" then GameTooltip:AddLine(tostring(dungeonAbbr(hit.key)), 1, 1, 1) end
         GameTooltip:AddLine(line, 0.62, 0.62, 0.62)
@@ -842,24 +956,24 @@ local function build()
     local h = H()
     local maxHits = h and h.MAX_HITS or 10
     win = CreateFrame("Frame", "OneMoreQuestQuickSearch", UIParent)
-    win:SetSize(Q.W, 76)
-    win:SetPoint("CENTER", UIParent, "CENTER", 0, 120)
+    win:SetSize(Q.W, Q.BOX_H)
     win:SetFrameStrata("DIALOG")
     win:SetClampedToScreen(true)
     win:EnableMouse(true)
+    win:SetMovable(true)
+    win:RegisterForDrag("LeftButton")
+    win:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing(); Q.SavePos() end)
+    Q.Place()
     local border = win:CreateTexture(nil, "BACKGROUND", nil, -2)
     border:SetPoint("TOPLEFT", -2, 2); border:SetPoint("BOTTOMRIGHT", 2, -2)
     border:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
     local bg = win:CreateTexture(nil, "BACKGROUND", nil, -1)
     bg:SetAllPoints()
     bg:SetColorTexture(0.08, 0.086, 0.114, 0.97)
-    local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOPLEFT", 12, -9)
-    title:SetText("Item search")
-
     box = CreateFrame("EditBox", "OneMoreQuestQuickSearchBox", win, "InputBoxTemplate")
     box:SetSize(Q.W - 34, 20)
-    box:SetPoint("TOPLEFT", 20, -28)
+    box:SetPoint("TOPLEFT", 20, -7)
     box:SetAutoFocus(false)
     box:SetScript("OnTextChanged", function(self, user)
         local t = self:GetText() or ""
@@ -873,13 +987,29 @@ local function build()
     end)
     Q._box = box
 
+    scroll = CreateFrame("ScrollFrame", nil, win)
+    scroll:SetPoint("TOPLEFT", 10, -Q.BOX_H)
+    scroll:SetSize(Q.W - 20, 1)
+    scroll:EnableMouseWheel(true)
+    scroll:SetScript("OnMouseWheel", function(_, delta) Q.Scroll(delta) end)
+    child = CreateFrame("Frame", nil, scroll)
+    child:SetSize(Q.W - 20, 1)
+    scroll:SetScrollChild(child)
+    scroll:Hide()
+    Q._scroll, Q._child = scroll, child
+
     rows = {}
     local total = maxHits
     for _, k in ipairs(Q.ORDER) do total = total + (Q.CAP[k] or 0) end
     for i = 1, total do
-        local r = CreateFrame("Button", nil, win)
+        local r = CreateFrame("Button", nil, child)
         r:SetSize(Q.W - 20, Q.ROW)
-        r:SetPoint("TOPLEFT", 10, -54 - (i - 1) * Q.ROW)
+        r:SetPoint("TOPLEFT", 0, -(i - 1) * Q.ROW)
+        r:RegisterForDrag("LeftButton")
+        r:SetScript("OnDragStart", function() win:StartMoving() end)
+        r:SetScript("OnDragStop", function() win:StopMovingOrSizing(); Q.SavePos() end)
+        r:EnableMouseWheel(true)
+        r:SetScript("OnMouseWheel", function(_, delta) Q.Scroll(delta) end)
         r.hl = r:CreateTexture(nil, "HIGHLIGHT"); r.hl:SetAllPoints(); r.hl:SetColorTexture(1, 1, 1, 0.1)
         r.mark = r:CreateTexture(nil, "BACKGROUND"); r.mark:SetAllPoints(); r.mark:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.22)
         r.mark:Hide()
@@ -939,5 +1069,5 @@ end
 function Q:IsOpen() return win and win:IsShown() and true or false end
 function Q:Toggle() if Q:IsOpen() then Q:Close() else Q:Open() end end
 -- tests only
-function Q._Reset() win, box, rows, hint = nil, nil, nil, nil; heads = {}; bossIndex = nil; questIdx = nil; areaIdx = nil; hits, sel, applied = {}, 1, false end
+function Q._Reset() win, box, rows, hint, scroll, child = nil, nil, nil, nil, nil, nil; off = 0; heads = {}; bossIndex = nil; questIdx = nil; areaIdx = nil; hits, sel, applied = {}, 1, false end
 function Q._Fresh(v) fresh = v and true or false end
