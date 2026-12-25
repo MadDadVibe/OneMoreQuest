@@ -761,6 +761,60 @@ OMQ:On("READY", function()
     if not fine then OMQ:Error("drops backfill", err) end
 end)
 
+----------------------------------------------------------------------
+-- Alt + left click (decision 1001): on the target portrait, on a corpse or on a living mob in the world, opens the
+-- window for that mob. A left click in the world targets the mob or corpse (PLAYER_TARGET_CHANGED with Alt held);
+-- a click on the mob that is already the target only reaches WorldFrame's OnMouseUp (the mouseover unit). Only
+-- creatures I can attack or that are dead, so Alt on quest givers and vendors stays with the quest Alt loop.
+----------------------------------------------------------------------
+D.ALT_GAP = 0.4
+local lastAlt, lastAltAt = nil, -10
+local function altDown() return IsAltKeyDown and call(IsAltKeyDown) and true or false end
+local function nowT() return GetTime and call(GetTime) or 0 end
+function D.UnitNpc(unit)
+    if not (UnitExists and call(UnitExists, unit)) then return nil end
+    if UnitIsPlayer and call(UnitIsPlayer, unit) then return nil end
+    local MG = OMQ.MobGold
+    local npc = MG and MG.NpcOf and MG.NpcOf(call(UnitGUID, unit))
+    if not num(npc) then return nil end
+    local dead = UnitIsDead and call(UnitIsDead, unit)
+    local foe = UnitCanAttack and call(UnitCanAttack, "player", unit)
+    if not (dead or foe) then return nil end
+    return npc
+end
+function D.AltOpen(unit)
+    if not altDown() then return false end
+    local npc = D.UnitNpc(unit)
+    if not npc then return false end
+    local t = nowT()
+    if npc == lastAlt and t - lastAltAt < D.ALT_GAP then return false end
+    lastAlt, lastAltAt = npc, t
+    local n = call(UnitName, unit)
+    local MG = OMQ.MobGold
+    local names = MG and MG.DB and MG.DB().names
+    if str(n) and type(names) == "table" and not names[npc] then names[npc] = n end
+    D:Open(npc)
+    return true
+end
+function D.HookAltClicks()
+    if D._altHooked then return end
+    D._altHooked = true
+    if TargetFrame and TargetFrame.HookScript then
+        TargetFrame:HookScript("OnMouseUp", function(_, btn) if btn == "LeftButton" then D.AltOpen("target") end end)
+    end
+    if WorldFrame and WorldFrame.HookScript then
+        WorldFrame:HookScript("OnMouseUp", function(_, btn) if btn == "LeftButton" then D.AltOpen("mouseover") end end)
+    end
+    local f = CreateFrame("Frame")
+    f:RegisterEvent("PLAYER_TARGET_CHANGED")
+    f:SetScript("OnEvent", function() D.AltOpen("target") end)
+    D._altFrame = f
+end
+OMQ:On("READY", function()
+    local fine, err = pcall(D.HookAltClicks)
+    if not fine then OMQ:Error("drops alt click", err) end
+end)
+
 OMQ:RegisterCommand("drops", function(arg)
     local id = tonumber(arg or "")
     D:Open(id)
