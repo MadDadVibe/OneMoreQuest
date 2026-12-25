@@ -6,8 +6,8 @@
 --   /who only from a click) and whispers the first 3 who stand in my subzone (the /who answer names the subzone,
 --   e.g. Rog'Mar): "Can you please port me to <city>". The next click on the same icon asks 3 more, never one asked
 --   for that city in the last 10 minutes. One chat line says whom OMQ asked, or that no mage is there.
---   Nobody new in my subzone: one line says so, and the next clicks take mages anywhere in the zone, 3 more each
---   (back to the subzone in another zone or after 10 minutes).
+--   Nobody new in my subzone: the same click asks 3 mages anywhere in the zone at once (the /who answer covers the
+--   whole zone), the next clicks 3 more each (fix 999; before, a second click was needed for the zone).
 --   The game opens its /who window for a long answer: closed again when it was closed before the click (not in a fight).
 local OMQ = OneMoreQuest
 local M = {}
@@ -39,7 +39,6 @@ local function num(v) return type(v) == "number" and not isSecret(v) end
 local function now() return GetTime and GetTime() or 0 end
 
 local asked = {}          -- [city key][player key] = when
-local wide = {}           -- [city key] = { zone, t }: nobody new in my subzone, the next clicks take the whole zone
 local search = nil        -- the /who under way: { city, t, zone, sub }
 local lastWho = -100
 local buttons = {}
@@ -58,7 +57,6 @@ function M.Cities() return M.CITIES[M.Faction()] end
 function M.Buttons() return buttons end
 function M.Search() return search end
 function M.Asked() return asked end
-function M.Wide() return wide end
 
 local function zoneTexts()
     local z = GetZoneText and str(GetZoneText()) or ""
@@ -128,7 +126,8 @@ function M.Ask(city)
     return true
 end
 
--- the /who answer: the first 3 mages in my subzone not asked for this city lately
+-- the /who answer: the first 3 mages in my subzone not asked for this city lately; nobody new there: the first 3
+-- anywhere in the zone (fix 999)
 function M.Answer(final)
     local s = search
     if not s then return 0 end
@@ -148,21 +147,24 @@ function M.Answer(final)
     asked[city.key] = seen
     for k, at in pairs(seen) do if t - at >= M.FORGET then seen[k] = nil end end
     local me = key(UnitName and UnitName("player"))
-    local w = wide[city.key]
-    if w and (w.zone ~= s.zone or t - w.t >= M.FORGET) then wide[city.key] = nil; w = nil end
-    local picked, here = {}, 0
+    local near, far, inZone = {}, {}, 0
     for i = 1, n do
         local okI, info = pcall(C_FriendList.GetWhoInfo, i)
         if okI and type(info) == "table" then
             local name, area, lvl = str(info.fullName), str(info.area), info.level
             local mage = info.filename == "MAGE" or str(info.classStr) == className()
             local k = key(name)
-            if name and k and k ~= me and mage and num(lvl) and lvl >= city.level and (w or area == s.sub) and not inMyGroup(k) then
-                here = here + 1
-                if not seen[k] and #picked < M.ASK then picked[#picked + 1] = name end
+            if name and k and k ~= me and mage and num(lvl) and lvl >= city.level and not inMyGroup(k) then
+                inZone = inZone + 1
+                if not seen[k] then
+                    local list = (area == s.sub) and near or far
+                    if #list < M.ASK then list[#list + 1] = name end
+                end
             end
         end
     end
+    local wideNow = #near == 0 and #far > 0 and s.sub ~= s.zone
+    local picked = #near > 0 and near or far
     local text = "Can you please port me to " .. city.name
     local names = {}
     for _, name in ipairs(picked) do
@@ -170,20 +172,14 @@ function M.Answer(final)
         seen[key(name)] = t
         names[#names + 1] = (name:gsub("%-.*$", ""))
     end
-    if #picked > 0 then
+    if #picked > 0 and wideNow then
+        OMQ:Print(string.format("Portal to %s: nobody new in %s, asked %s in %s.", city.name, s.sub, table.concat(names, ", "), s.zone))
+    elseif #picked > 0 then
         OMQ:Print(string.format("Portal to %s: asked %s.", city.name, table.concat(names, ", ")))
-    elseif w then
-        OMQ:Print(string.format(here > 0 and "Portal to %s: every mage in %s was asked already (again in 10 min)."
-            or "Portal to %s: no mage of level %d+ in %s.", city.name, here > 0 and s.zone or city.level, s.zone))
-    elseif s.sub ~= s.zone then
-        -- nobody new in my subzone: the next click asks in the whole zone
-        wide[city.key] = { zone = s.zone, t = t }
-        OMQ:Print(string.format("Portal to %s: %s in %s. Click again for mages anywhere in %s.", city.name,
-            here > 0 and "every mage was asked already" or ("no mage of level " .. city.level .. "+"), s.sub, s.zone))
-    elseif here > 0 then
-        OMQ:Print(string.format("Portal to %s: every mage in %s was asked already (again in 10 min).", city.name, s.sub))
+    elseif inZone > 0 then
+        OMQ:Print(string.format("Portal to %s: every mage in %s was asked already (again in 10 min).", city.name, s.zone))
     else
-        OMQ:Print(string.format("Portal to %s: no mage of level %d+ in %s.", city.name, city.level, s.sub))
+        OMQ:Print(string.format("Portal to %s: no mage of level %d+ in %s.", city.name, city.level, s.zone))
     end
     return #picked
 end
@@ -201,7 +197,7 @@ local function tip(self)
     local _, sub = zoneTexts()
     GameTooltip:SetOwner(self, "ANCHOR_LEFT")
     GameTooltip:SetText("Portal to " .. c.name, 0.41, 0.8, 0.94)
-    GameTooltip:AddLine(string.format("Left click: whisper the first %d mages of level %d+ in %s: \"Can you please port me to %s\". Click again: %d more.",
+    GameTooltip:AddLine(string.format("Left click: whisper the first %d mages of level %d+ in %s (nobody new there: anywhere in the zone): \"Can you please port me to %s\". Click again: %d more.",
         M.ASK, c.level, sub ~= "" and sub or "your area", c.name, M.ASK), 1, 1, 1, true)
     GameTooltip:Show()
 end
