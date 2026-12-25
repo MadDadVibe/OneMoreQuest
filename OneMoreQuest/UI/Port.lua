@@ -55,7 +55,10 @@ P.WAIT_INVITE = 180           -- accepted, but no invite this long: given up
 P.WAIT_SUMMON = 600           -- in his group, but no summon this long: given up
 P.PAY_WAIT = 300              -- summoned, but no trade with the warlock this long: the port ends quietly
 P.REACH_WAIT = 4              -- a whisper to a warlock that did not bounce this long: he can be reached
-P.BOUNCE_KEEP = 1800          -- a warlock my whispers never reach (another server) stays off the map this long
+P.BOUNCE_KEEP = 1800          -- a warlock my whispers never reach (another server type) stays off the map this long at most
+-- as in Wuber (NETK.REACH_AGAIN): a bounced warlock is asked again on his next word after 45 s, after a second bounce 5 min,
+-- from the third on 30 min (he may only have been offline); a whisper that gets there starts the count again
+P.BOUNCE_AGAIN = { 45, 300, 1800 }
 P.PROBE_EVERY = 1             -- at most one reach question per this many seconds
 P.JOIN_WAIT = 60              -- at login the game's own channels (General, Trade) come first, at most this long
 P.SIZE = 14                   -- a dot on the map
@@ -87,6 +90,7 @@ local payFrame = nil
 local listFrame, listRows, listSig = nil, {}, nil   -- the list of all summons (right click on the button)
 local trading = nil           -- { name, key, money } while a trade window is open
 local reach = {}              -- [key] = { ok = true } | { asked = t } | { no = t }: can my whispers reach him
+local bounces = {}            -- [key] = bounces in a row (P.BOUNCE_AGAIN)
 local probes = {}             -- keys waiting for their reach question
 local tells = {}              -- { key, addr }: names passed on or known, waiting for their whispered question
 local toldAt = {}             -- [key] = when that question went
@@ -376,7 +380,8 @@ function P.Reach(key, d, chan, tag)
     local r, t = reach[key], now()
     if chan == "WHISPER" or myServer(tag) then
         reach[key] = { ok = true }
-    elseif r and r.no and t - r.no >= P.BOUNCE_KEEP then
+        bounces[key] = nil
+    elseif r and r.no and t - r.no >= P.BounceWait(key) then
         reach[key] = nil
         r = nil
     end
@@ -386,6 +391,11 @@ function P.Reach(key, d, chan, tag)
         reach[key] = { queued = t }
         probes[#probes + 1] = key
     end
+end
+-- how long a bounced warlock waits for his next question
+function P.BounceWait(key)
+    local n = math.max(1, math.min(bounces[key] or 1, #P.BOUNCE_AGAIN))
+    return P.BOUNCE_AGAIN[n]
 end
 -- whether a warlock's dot may show: my whispers reach him
 function P.Reachable(d)
@@ -427,7 +437,7 @@ function P.Tell(name)
     local key = name and P.Key(name)
     if not key or key == P.Key(P.Me()) then return false end
     local t, r, d = now(), reach[key], drivers[key]
-    if r and r.no and t - r.no < P.BOUNCE_KEEP then return false end
+    if r and r.no and t - r.no < P.BounceWait(key) then return false end
     if toldAt[key] and t - toldAt[key] < P.TELL_GAP then return false end
     if d and d.whisper and t - d.at < 60 then return false end
     for _, e in ipairs(tells) do if e.key == key then return false end end
@@ -484,6 +494,7 @@ function P.Bounced(who)
     if not key then return nil end
     if not (drivers[key] or reach[key] or whispered[key]) then return nil end
     reach[key] = { no = now() }
+    bounces[key] = (bounces[key] or 0) + 1
     if drivers[key] then drivers[key].gone = true; P.dirty = true end
     local known = OMQ.db and OMQ.db.port and OMQ.db.port.known
     if known then known[key] = nil end
