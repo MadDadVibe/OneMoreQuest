@@ -633,7 +633,7 @@ local function allSections()
               end },
             -- decision 974: warlock summons on the world map
             { type = "check", label = "Warlock summons on the world map",
-              tip = "Purple dots on the world map where warlocks offer summons (they use the Wuber addon). Hover: place and price. Left click: OMQ asks the cheapest open warlock, accepts his invite, opens the trade after the summon and shows the gold to pay. Also the summon button at the top right of the world map and /omq port.",
+              tip = "Purple dots on the world map where warlocks offer summons (they use the Wuber addon). Hover: place and price. Left click: OMQ asks the cheapest open warlock, accepts his invite, shows a card while he summons you and the gold to pay next to his trade. Only warlocks your whispers reach are shown. Also the summon button at the top right of the world map and /omq port.",
               get = function() return OMQ.db.guide.port == true end,
               set = function(v)
                   if OMQ.Port then OMQ.Port.SetEnabled(v) else OMQ.db.guide.port = v and true or false end

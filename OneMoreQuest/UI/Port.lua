@@ -5,10 +5,12 @@
 --   warlock there with his price and whether he is open or busy (riders in line). Left click: OMQ asks the cheapest
 --   open warlock of the dot for a summon; no answer within 20 s or a no: the next one (3 at most). The invite of
 --   the asked warlock is accepted at once (only his). The summon itself is accepted in the game's own box.
---   After the summon, as soon as the warlock is in trade range, OMQ opens the trade with him; a small panel next to
---   the trade window shows the agreed gold until the trade is over. Putting gold into a trade is forbidden for
---   addons on Forever, so the gold is typed in by hand and the trade accepted with a click.
---   While a port is under way an alert card shows how it stands (left click: cancel; at the goal: open the trade).
+--   While the warlock casts the summon (his stage message, or the game's summon box) a card says "Summon ongoing -
+--   please wait". After the summon the warlock opens the trade; a small panel next to the trade window shows the
+--   agreed gold until the trade is over. Putting gold into a trade is forbidden for addons on Forever, so the gold is
+--   typed in by hand and the trade accepted with a click.
+--   Channels cross servers, whispers do not: a warlock is asked once by whisper before his dot shows, and one whose
+--   whisper bounces ("No player named ...") stays off the map for 30 minutes (the bounce line is hidden).
 --
 --   The warlocks run the Wuber addon (https://github.com/WuberAddon/wuber, by Anita Lift, GPL-3.0-only). OMQ speaks
 --   its open network protocol as a rider: addon messages with the prefix WUBER, "kind~1~field~field...", on the
@@ -37,8 +39,10 @@ P.STEP = 20                   -- no answer this long: the next warlock
 P.BOOK_MAX = 3                -- warlocks asked one after another
 P.WAIT_INVITE = 180           -- accepted, but no invite this long: given up
 P.WAIT_SUMMON = 600           -- in his group, but no summon this long: given up
-P.TRADE_FOR = 120             -- seconds OMQ tries to open the trade after the summon
-P.TRADE_EVERY = 3             -- ... once every this many seconds
+P.PAY_WAIT = 300              -- summoned, but no trade with the warlock this long: the port ends quietly
+P.REACH_WAIT = 4              -- a whisper to a warlock that did not bounce this long: he can be reached
+P.BOUNCE_KEEP = 1800          -- a warlock my whispers never reach (another server) stays off the map this long
+P.PROBE_EVERY = 1             -- at most one reach question per this many seconds
 P.JOIN_WAIT = 60              -- at login the game's own channels (General, Trade) come first, at most this long
 P.SIZE = 14                   -- a dot on the map
 P.COLOR = { 0.66, 0.33, 0.97 }
@@ -64,6 +68,9 @@ local list, lastMap, lastScale, lastW, lastH = {}, nil, nil, nil, nil
 local ticker = nil
 local payFrame = nil
 local trading = nil           -- { name, key, money } while a trade window is open
+local reach = {}              -- [key] = { ok = true } | { asked = t } | { no = t }: can my whispers reach him
+local probes = {}             -- keys waiting for their reach question
+local whispered = {}          -- [key] = when OMQ last whispered him (his "No player named" line is hidden)
 
 function P.Log(text)
     logLines[#logLines + 1] = string.format("%.0f %s", now(), tostring(text))
@@ -186,7 +193,11 @@ local function send(kind, chan, target, ...)
     P.Log("out " .. chan .. " " .. tostring(target) .. " " .. text)
     return ok and res ~= false
 end
-function P.Whisper(addr, kind, ...) return send(kind, "WHISPER", addr, ...) end
+function P.Whisper(addr, kind, ...)
+    local key = P.Key(addr)
+    if key then whispered[key] = now() end
+    return send(kind, "WHISPER", addr, ...)
+end
 
 ----------------------------------------------------------------------
 -- The channels
@@ -286,10 +297,88 @@ function P.HeardBeacon(sender, f, chan)
     d.queue = tonumber(f[13] or "")
     d.at = now()
     d.whisper = chan == "WHISPER"
-    d.gone = nil
     drivers[key] = d
+    P.Reach(key, d, chan, f[32])
     P.dirty = true
     return d
+end
+
+-- Channels cross servers, whispers do not: a warlock on another server is in the channel but every whisper to him
+-- bounces ("No player named ..."). A beacon by whisper, or one that names my own server (field 32 "<letter><server id>"),
+-- says he can be reached; any other is asked once by whisper (Q, he answers with his beacon) before his dot shows.
+function P.ServerId()
+    if not UnitGUID then return nil end
+    local ok, g = pcall(UnitGUID, "player")
+    g = ok and str(g) or nil
+    local id = g and g:match("^Player%-(%d+)%-%x+$")
+    return id and tonumber(id) or nil
+end
+local function myServer(tag)
+    local id = str(tag) and #tag <= 9 and tonumber(tag:match("^%u(%d+)$")) or nil
+    return id ~= nil and id == P.ServerId()
+end
+function P.Reach(key, d, chan, tag)
+    local r, t = reach[key], now()
+    if chan == "WHISPER" or myServer(tag) then
+        reach[key] = { ok = true }
+    elseif r and r.no and t - r.no >= P.BOUNCE_KEEP then
+        reach[key] = nil
+        r = nil
+    end
+    r = reach[key]
+    d.gone = (r and r.no) and true or nil
+    if not r then
+        reach[key] = { queued = t }
+        probes[#probes + 1] = key
+    end
+end
+-- whether a warlock's dot may show: my whispers reach him
+function P.Reachable(d)
+    local r = d and reach[d.key]
+    if not r or r.no then return false end
+    if r.ok then return true end
+    return r.asked ~= nil and now() - r.asked >= P.REACH_WAIT
+end
+-- one reach question a second, from the tick
+function P.Probe()
+    local t = now()
+    if P.lastProbe and t - P.lastProbe < P.PROBE_EVERY then return false end
+    while #probes > 0 do
+        local key = table.remove(probes, 1)
+        local d, r = drivers[key], reach[key]
+        if d and r and r.queued then
+            reach[key] = { asked = t }
+            P.lastProbe = t
+            P.Whisper(d.addr, "Q", "", "", "", "", "", "", P.WIRE_VERSION)
+            P.dirty = true
+            return true
+        end
+    end
+    return false
+end
+-- "No player named X": my whisper to X bounced
+function P.Bounced(who)
+    local key = who and P.Key(who)
+    if not key then return nil end
+    if not (drivers[key] or reach[key] or whispered[key]) then return nil end
+    reach[key] = { no = now() }
+    if drivers[key] then drivers[key].gone = true; P.dirty = true end
+    P.Log("bounced " .. key)
+    return key
+end
+-- the bounce line in the chat: hidden for warlocks and anyone OMQ whispered in the last 10 s
+function P.SystemFilter(_, _, text)
+    local ok, hide = pcall(function()
+        local who = P.NotFound(text)
+        local key = who and P.Key(who)
+        if not key then return false end
+        return drivers[key] ~= nil or (whispered[key] ~= nil and now() - whispered[key] < 10)
+    end)
+    return (ok and hide) and true or false
+end
+function P.NotFound(text)
+    if not (str(text) and ERR_CHAT_PLAYER_NOT_FOUND_S) then return nil end
+    return text:match((ERR_CHAT_PLAYER_NOT_FOUND_S:gsub("%%s", "(.-)"):gsub("'", "'?")))
 end
 
 function P.Me()
@@ -304,7 +393,7 @@ function P.Drivers()
     local out, t = {}, now()
     for key, d in pairs(drivers) do
         if t - d.at > (d.whisper and P.TTL_WHISPER or P.TTL) then drivers[key] = nil
-        elseif not d.gone then out[#out + 1] = d end
+        elseif not d.gone and P.Reachable(d) then out[#out + 1] = d end
     end
     table.sort(out, function(a, b)
         if a.price ~= b.price then return a.price < b.price end
@@ -693,7 +782,7 @@ function P.Stage(s)
     r.stage, r.heardAt = s, now()
     if s == "failed" then r.summoned = nil end
     if s == "arrived" then r.summoned = true end
-    if (s == "paid" or s == "done") and r.paid then P.End("done", true) end
+    if s == "done" or (s == "paid" and r.paid) then P.End("done", true) end
     card()
 end
 
@@ -721,25 +810,9 @@ function P.Invite(inviter)
     return ok
 end
 
--- the warlock in trade range: open the trade
-function P.TryTrade()
-    local r = ride
-    if not (r and r.state == "arrived") or trading then return false end
-    local u = P.UnitOf(r.key)
-    if not u then return false end
-    if CheckInteractDistance then
-        local ok, near = pcall(CheckInteractDistance, u, 2)
-        if ok and near == false then return false end
-    end
-    if not InitiateTrade then return false end
-    r.tradeAsks = (r.tradeAsks or 0) + 1
-    local ok = pcall(InitiateTrade, u)
-    P.Log("trade asked " .. tostring(ok))
-    return ok
-end
-
 function P.Tick()
     if P.pendingJoin and P.Enabled() then P.Start() end
+    P.Probe()
     local r = ride
     if not r then return end
     local t = now()
@@ -753,22 +826,14 @@ function P.Tick()
     elseif r.state == "accepted" then
         if t - (r.heardAt or r.acceptedAt) >= P.WAIT_INVITE then P.End("no invite came") end
     elseif r.state == "ingroup" then
-        if r.summoned and P.UnitOf(r.key) then
+        if (r.summoned or (r.box and not P.BoxUp())) and P.UnitOf(r.key) then
             r.state, r.arrivedAt = "arrived", t
             card()
         elseif not P.UnitOf(r.key) and t - r.groupAt > 5 then P.End("the warlock left the group")
         elseif t - r.groupAt >= P.WAIT_SUMMON then P.End("no summon came") end
     end
-    if ride and ride.state == "arrived" and not trading then
-        if t - ride.arrivedAt > P.TRADE_FOR then
-            if not ride.owesShown then
-                ride.owesShown = true
-                OMQ:Print(string.format("Port: pay %s %s in a trade (left click on the port card opens it).", ride.name, P.Money(ride.price)))
-            end
-        elseif not ride.lastTrade or t - ride.lastTrade >= P.TRADE_EVERY then
-            ride.lastTrade = t
-            P.TryTrade()
-        end
+    if ride and ride.state == "arrived" and not trading and t - ride.arrivedAt > P.PAY_WAIT then
+        P.End("no trade came", true)
     end
 end
 
@@ -859,32 +924,35 @@ function P.StatusText()
         return r.name .. " took it, the invite comes"
     end
     if r.state == "ingroup" then
-        if r.stage == "summoning" or r.stage == "portal" then return r.name .. " summons you: accept in the game's box" end
+        if P.Summoning() then return "summon ongoing - please wait" end
         return "in " .. r.name .. "'s group, the summon comes"
     end
     if r.state == "arrived" then return "pay " .. r.name .. " " .. P.Money(r.price) end
     return r.state
 end
 
+-- the game's summon box still waits for my answer
+function P.BoxUp()
+    local f = C_SummonInfo and C_SummonInfo.GetSummonConfirmTimeLeft or GetSummonConfirmTimeLeft
+    if not f then return false end
+    local ok, left = pcall(f)
+    return ok and num(left) and left > 0 or false
+end
+-- the warlock casts the summon (his S summoning / portal, or the game's summon box): the one card of a port
+function P.Summoning()
+    local r = ride
+    return r ~= nil and r.state == "ingroup" and (r.stage == "summoning" or r.stage == "portal" or r.box == true)
+end
 function P.Card()
     local r = ride
-    if not r then return nil end
-    local arrived = r.state == "arrived"
+    if not (r and P.Summoning()) then return nil end
     return {
         key = P.KEY,
-        text = "Port to " .. r.dest .. ": " .. P.StatusText(),
+        text = "Summon ongoing - please wait",
         title = "Port to " .. r.dest,
-        sub = arrived and "Left click: open the trade" or "Left click: cancel the port",
+        sub = r.name .. " is summoning you to " .. r.dest,
         tag = "PORT", icon = P.ICON, color = P.COLOR,
-        open = function()
-            if arrived then
-                local u = P.UnitOf(r.key)
-                if u and InitiateTrade then pcall(InitiateTrade, u) end
-            else
-                P.Cancel()
-            end
-            return "keep"
-        end,
+        open = function() return "keep" end,
     }
 end
 
@@ -925,23 +993,28 @@ ev:SetScript("OnEvent", function(_, e, a, b, c, d)
         if a == "Blizzard_WorldMap" then P.Attach() end
     elseif e == "PARTY_INVITE_REQUEST" then P.Invite(a)
     elseif e == "CONFIRM_SUMMON" then
-        if ride and ride.state == "ingroup" then ride.summoned = true end
+        if ride and ride.state == "ingroup" then ride.box = true; card() end
     elseif e == "TRADE_SHOW" then tradeShow()
     elseif e == "TRADE_CLOSED" then tradeClosed()
     elseif e == "TRADE_MONEY_CHANGED" or e == "PLAYER_TRADE_MONEY" then P.PayColor()
     elseif e == "CHAT_MSG_SYSTEM" then
-        -- "No player named 'X' is currently playing.": a warlock of another server type, my whispers never reach him
-        local who = str(a) and ERR_CHAT_PLAYER_NOT_FOUND_S and a:match((ERR_CHAT_PLAYER_NOT_FOUND_S:gsub("%%s", "(.-)"):gsub("'", "'?")))
-        local key = who and P.Key(who)
-        if key and drivers[key] then drivers[key].gone = true; P.dirty = true end
+        -- "No player named 'X' is currently playing.": a warlock of another server, my whispers never reach him
+        local key = P.Bounced(P.NotFound(a))
         if key and ride and ride.key == key and ride.state == "requesting" then
             if not askNext() then P.End("no warlock can be reached") end
         end
     end
 end)
 
+local function addFilter()
+    local add = ChatFrame_AddMessageEventFilter
+        or (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter and function(e, fn) return ChatFrameUtil.AddMessageEventFilter(e, fn) end)
+    if add then pcall(add, "CHAT_MSG_SYSTEM", P.SystemFilter) end
+end
+
 OMQ:On("READY", function()
     loginAt = now()
+    addFilter()
     P.RegisterCard()
     P.Attach()
     if P.Enabled() then P.Start() end
