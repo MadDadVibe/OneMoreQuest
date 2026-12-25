@@ -37,14 +37,16 @@ Q.W = 380
 Q.ROW = 20
 Q.MOB_MAX = 5
 Q.MOB_GAP = 16           -- room for a heading above the first row of a kind
-Q.CAP = { mob = 5, boss = 5, dungeon = 5, quest = 5, place = 4, city = 3, dad = 5 }
+Q.CAP = { mob = 5, boss = 5, dungeon = 5, area = 5, quest = 5, place = 4, city = 3, dad = 5 }
 Q.QUEST_ASK = 40         -- quest matches whose state is asked before the 5 are picked
-Q.ORDER = { "item", "mob", "boss", "dungeon", "quest", "place", "city", "dad" }
+Q.ORDER = { "item", "mob", "boss", "dungeon", "area", "quest", "place", "city", "dad" }
 Q.HEAD = { mob = "Mobs - gold per kill", boss = "Bosses - level", dungeon = "Dungeons - entrance",
            city = "Capitals - Enter asks mages for a portal", dad = "Dads - Enter invites",
-           quest = "Quests", place = "Navigator - Enter sets the arrow" }
+           quest = "Quests", place = "Navigator - Enter sets the arrow", area = "Places - Enter sets the arrow" }
 Q.ICON = { boss = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull", dungeon = "Interface\\Icons\\INV_Misc_Key_14",
-           dad = "Interface\\Icons\\INV_Misc_GroupNeedMore", quest = "Interface\\GossipFrame\\AvailableQuestIcon" }
+           dad = "Interface\\Icons\\INV_Misc_GroupNeedMore", quest = "Interface\\GossipFrame\\AvailableQuestIcon",
+           area = "Interface\\Icons\\INV_Misc_Map02" }
+Q.AREA_RADIUS = 40      -- yards: arrived at a place
 -- the navigator's targets: spec for OMQ.Guide:Start, English + German words
 Q.PLACES = {
     { spec = "trainer", words = { "Class trainer", "Klassenlehrer", "Trainer", "Lehrer" } },
@@ -426,6 +428,89 @@ function Q.FindPlaces(q)
     sortHits(out)
     return cap(out, Q.CAP.place)
 end
+
+-- places (decision 993): every zone and explorable sub area from Data/AreaPlaces.lua (read once), English + German
+-- name plus the name the client shows (C_Map.GetAreaInfo). { map, x, y (nil = whole zone), area, en, de, names }
+local areaIdx
+local function clientArea(id)
+    if not (C_Map and C_Map.GetAreaInfo and id and id > 0) then return nil end
+    local ok, n = pcall(C_Map.GetAreaInfo, id)
+    if ok and type(n) == "string" and n ~= "" and not (issecretvalue and issecretvalue(n)) then return n end
+end
+function Q.AreaIndex()
+    if areaIdx then return areaIdx end
+    areaIdx = {}
+    local txt = OMQ.AreaPlaces
+    if type(txt) ~= "string" then return areaIdx end
+    for line in txt:gmatch("[^\n]+") do
+        local m, x, y, a, en, de = line:match("^(%d+)\t([%d%.]*)\t([%d%.]*)\t(%d+)\t([^\t]+)\t?(.*)$")
+        if m then
+            local e = { map = tonumber(m), x = tonumber(x), y = tonumber(y), area = tonumber(a), en = en, de = de ~= "" and de or nil }
+            e.names = { e.en }
+            if e.de then e.names[#e.names + 1] = e.de end
+            areaIdx[#areaIdx + 1] = e
+        end
+    end
+    OMQ.AreaPlaces = nil
+    return areaIdx
+end
+local function zoneName(map, fallback)
+    if C_Map and C_Map.GetMapInfo then
+        local ok, i = pcall(C_Map.GetMapInfo, map)
+        if ok and type(i) == "table" and type(i.name) == "string" and i.name ~= "" and not (issecretvalue and issecretvalue(i.name)) then return i.name end
+    end
+    return fallback
+end
+Q.ZoneName = zoneName
+function Q.FindAreas(q)
+    local out = {}
+    local zoneEn = {}
+    local idx = Q.AreaIndex()
+    for _, e in ipairs(idx) do if not e.x then zoneEn[e.map] = e.en end end
+    local de = german()
+    for _, e in ipairs(idx) do
+        local shown = clientArea(e.area) or (de and e.de) or e.en
+        local at = match(q, { shown, e.en, e.de })
+        if at then
+            out[#out + 1] = { kind = "area", name = shown, map = e.map, x = e.x, y = e.y, zone = not e.x,
+                              zoneName = zoneName(e.map, zoneEn[e.map]), start = at == 1 }
+        end
+    end
+    -- whole zones before their sub areas when both fit equally well
+    table.sort(out, function(a, b)
+        if (a.start and 1 or 0) ~= (b.start and 1 or 0) then return a.start == true end
+        if (a.zone and 1 or 0) ~= (b.zone and 1 or 0) then return a.zone == true end
+        if #a.name ~= #b.name then return #a.name < #b.name end
+        return a.name < b.name
+    end)
+    return cap(out, Q.CAP.area)
+end
+-- where the arrow goes: a sub area's middle; a whole zone: its nearest flight master of my faction, else its middle
+function Q.AreaTarget(hit)
+    local G = OMQ.Guide
+    if not (G and G.WorldOf) then return nil end
+    if not hit.zone then
+        local w = G.WorldOf({ nil, nil, hit.map, hit.x, hit.y })
+        if w then return w, hit.zoneName end
+        return nil
+    end
+    local fac = UnitFactionGroup and UnitFactionGroup("player")
+    fac = fac == "Horde" and "H" or (fac == "Alliance" and "A" or nil)
+    local a, b, inst = myPos()
+    local best, bd, who
+    for _, p in ipairs(OMQ.fixedPlaces or {}) do
+        if p[1] == "flight" and p[3] == hit.map and (not fac or not p[6] or tostring(p[6]):find(fac, 1, true)) then
+            local w = G.WorldOf({ nil, nil, p[3], p[4], p[5] })
+            if w then
+                local d = (a and w[3] == inst) and ((w[1] - a) ^ 2 + (w[2] - b) ^ 2) or math.huge
+                if not best or d < bd then best, bd, who = w, d, p[7] end
+            end
+        end
+    end
+    if best then return best, who and ("flight master " .. who) or "flight master" end
+    local w = G.WorldOf({ nil, nil, hit.map, 50, 50 })
+    return w, "middle of the zone"
+end
 local function placeIcon(spec)
     local G = OMQ.Guide
     local kind, arg = tostring(spec):match("^([^:]+):?(.*)$")
@@ -462,7 +547,7 @@ function Q.Search(text)
         end
     end
     for _, b in ipairs(bosses) do out[#out + 1] = b end
-    for _, f in ipairs({ Q.FindDungeons, Q.FindQuests, Q.FindPlaces, Q.FindCities, Q.FindDads }) do
+    for _, f in ipairs({ Q.FindDungeons, Q.FindAreas, Q.FindQuests, Q.FindPlaces, Q.FindCities, Q.FindDads }) do
         local ok, l = pcall(f, q)
         if ok then for _, x in ipairs(l) do out[#out + 1] = x end end
     end
@@ -478,6 +563,10 @@ function Q.RightText(hit)
     end
     if k == "dungeon" then return Q.DungeonZone(hit.key) or "-" end
     if k == "city" then return "" end
+    if k == "area" then
+        if hit.zone then return "|cff9d9d9dzone|r" end
+        return "|cff9d9d9d" .. tostring(hit.zoneName or "") .. "|r"
+    end
     if k == "quest" then
         if hit.state == "done" then return "|cff9d9d9ddone|r" end
         if hit.state == "log" then return "|cffffffffin log|r" end
@@ -573,7 +662,7 @@ function Q.Render()
     if n == 0 then
         local t = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
         if #t < (h and h.MIN_CHARS or 2) then
-            hintText = "Type an item, mob, boss, dungeon, capital or dad (German or English) - Enter opens it"
+            hintText = "Type an item, mob, boss, dungeon, place, quest, capital or dad (German or English) - Enter opens it"
         else
             hintText = "Nothing found"
         end
@@ -660,6 +749,18 @@ function Q.Pick(i)
         G:Start(hit.spec)
         return true
     end
+    if kind == "area" then
+        local G = OMQ.Guide
+        if not (G and G.StartAt) then return false end
+        local w, sub = Q.AreaTarget(hit)
+        if not w then
+            OMQ:Print((hit.name or "Place") .. ": no position known")
+            return false
+        end
+        Q:Close()
+        G:StartAt(hit.name or "Place", w[1], w[2], w[3], "place", nil, { name = sub, radius = Q.AREA_RADIUS })
+        return true
+    end
     if kind == "dad" then
         local fn = (C_PartyInfo and C_PartyInfo.InviteUnit) or InviteUnit
         if not fn then return false end
@@ -684,13 +785,15 @@ end
 local function rowTip(self)
     local hit = self.hit
     if not (hit and GameTooltip) then return end
-    if hit.kind == "boss" or hit.kind == "dungeon" or hit.kind == "city" or hit.kind == "dad" or hit.kind == "quest" or hit.kind == "place" then
+    if hit.kind == "boss" or hit.kind == "dungeon" or hit.kind == "city" or hit.kind == "dad" or hit.kind == "quest" or hit.kind == "place" or hit.kind == "area" then
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(hit.name or "")
         local line = ({ boss = "Enter / click: drops and loot of the boss", dungeon = "Enter / click: Dungeon Check",
                         city = "Enter / click: ask the mages around for a portal", dad = "Enter / click: invite into the group",
                         quest = hit.state == "log" and "Enter / click: the quest log" or (hit.state == "done" and "Already done" or "Enter / click: arrow to the quest giver"),
-                        place = "Enter / click: navigator arrow to the nearest one" })[hit.kind]
+                        place = "Enter / click: navigator arrow to the nearest one",
+                        area = hit.zone and "Enter / click: arrow to the zone (its flight master)" or "Enter / click: arrow to this place" })[hit.kind]
+        if hit.kind == "area" and not hit.zone and hit.zoneName then GameTooltip:AddLine(hit.zoneName, 1, 1, 1) end
         if hit.kind == "quest" and hit.state == "open" then local g = Q.QuestGiver(hit.qid); if g then GameTooltip:AddLine("Quest giver: " .. g, 1, 1, 1) end end
         if hit.kind == "dungeon" then local z = Q.DungeonZone(hit.key); if z then GameTooltip:AddLine("Entrance: " .. z, 1, 1, 1) end end
         if hit.kind == "boss" then GameTooltip:AddLine(tostring(dungeonAbbr(hit.key)), 1, 1, 1) end
@@ -818,5 +921,5 @@ end
 function Q:IsOpen() return win and win:IsShown() and true or false end
 function Q:Toggle() if Q:IsOpen() then Q:Close() else Q:Open() end end
 -- tests only
-function Q._Reset() win, box, rows, hint = nil, nil, nil, nil; heads = {}; bossIndex = nil; questIdx = nil; hits, sel, applied = {}, 1, false end
+function Q._Reset() win, box, rows, hint = nil, nil, nil, nil; heads = {}; bossIndex = nil; questIdx = nil; areaIdx = nil; hits, sel, applied = {}, 1, false end
 function Q._Fresh(v) fresh = v and true or false end
