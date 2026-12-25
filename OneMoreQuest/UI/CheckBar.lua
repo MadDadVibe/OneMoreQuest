@@ -39,6 +39,8 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Enchant" },
     { id = "dex", label = "WoWkedex", tip = "Click: every mob of WoW Forever by zone and dungeon - unknown, seen or killed",   -- decision 818
       icon = MEDIA .. "Icon_Dex" },
+    { id = "drops", label = "Mob Drops", tip = "Click: what every mob dropped for you and the dads, with chance and value (or Alt + left click a mob)",   -- decision 1008
+      icon = MEDIA .. "Icon_Drops" },
     { id = "hist", label = "History Check", tip = "Click: the auction price of an item over the last 14 days (or Alt + click an item)",   -- decision 819
       icon = MEDIA .. "Icon_History" },
     { id = "report", label = "Report Check", tip = "Click: the End-of-Dungeon Reports of this character (switch top left: all characters) - a click on a run shows it again",   -- decision 850
@@ -151,6 +153,8 @@ local function click(item)
         if OMQ.EnchantCheck then OMQ.EnchantCheck:Toggle() end
     elseif item.id == "dex" then
         if OMQ.Dex then OMQ.Dex:Toggle() end
+    elseif item.id == "drops" then
+        if OMQ.MobDrops then OMQ.MobDrops:Toggle() end
     elseif item.id == "hist" then
         if OMQ.PriceHistory then OMQ.PriceHistory:Toggle() end
     elseif item.id == "report" then
