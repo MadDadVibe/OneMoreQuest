@@ -30,7 +30,13 @@ OMQ.Port = P
 P.PREFIX = "WUBER"
 P.PROTO = 1
 P.WIRE_VERSION = "2.9.14"     -- the Wuber version OMQ names on the wire (older ones are treated as old clients)
-P.WORDS = { "Ride", "Lift" }  -- the first two names of the faction's channel walk
+-- the names of the faction's channel walk (Wuber Net.Channels CHK.WORDS); OMQ starts on the first P.BASE and, while no
+-- warlock speaks there, takes one more every P.WIDEN_WAIT s, up to P.BASE + P.EXTRA_MAX names (since Wuber 2.9.17 a warlock
+-- whom the game turns away from a full name goes on to the next one)
+P.WORDS = { "Ride", "Lift", "Road", "Trip", "Fare", "Route", "Wheel", "Lane", "Mile", "Path", "Hop", "Way" }
+P.BASE = 2
+P.EXTRA_MAX = 3
+P.WIDEN_WAIT = 30
 P.MIN_PRICE = 5000            -- 50s: the lowest fare of the network
 P.TTL = 150                   -- a warlock heard on the channel stays this long after his last beacon
 P.TTL_WHISPER = 660           -- ... heard by whisper
@@ -61,6 +67,9 @@ local function now() return GetTime and GetTime() or 0 end
 local drivers = {}            -- [key] = { key, name, addr, dest, map, x, y, price, state, queue, at, whisper }
 local ride = nil              -- the port under way
 local ours = {}               -- [channel name] = true: joined by OMQ (left again when switched off)
+local extra = 0              -- names of the walk taken past the first P.BASE
+local widenAt                -- when the last name was taken (nil: not on the channels)
+local chanHeardAt            -- when a warlock's D last came on a channel
 local logLines = {}
 local loginAt = nil
 local layer, button, pins = nil, nil, {}
@@ -178,7 +187,7 @@ function P.Faction()
 end
 function P.Channels()
     local out = {}
-    for i, w in ipairs(P.WORDS) do out[i] = "Wuber" .. w .. P.Faction() end
+    for i = 1, math.min(#P.WORDS, P.BASE + extra) do out[i] = "Wuber" .. P.WORDS[i] .. P.Faction() end
     return out
 end
 local function channelId(name)
@@ -261,6 +270,7 @@ function P.Start()
     end
     P.pendingJoin = nil
     P.Join()
+    widenAt = now()
     if C_Timer and C_Timer.After then C_Timer.After(3, function() if P.Enabled() then P.Ask() end end) end
     return true
 end
@@ -272,6 +282,7 @@ function P.Stop()
     end
     ours = {}
     drivers = {}
+    extra, widenAt, chanHeardAt = 0, nil, nil
     if not ride and ticker and ticker.Cancel then ticker:Cancel(); ticker = nil end
 end
 
@@ -408,7 +419,9 @@ local function onAddon(prefix, text, chan, sender)
     local kind, f = P.Decode(text)
     if not kind then return end
     if kind == "D" then
-        if chan == "CHANNEL" or chan == "WHISPER" then P.HeardBeacon(sender, f, chan) end
+        if chan == "CHANNEL" or chan == "WHISPER" then
+            if P.HeardBeacon(sender, f, chan) and chan == "CHANNEL" then chanHeardAt = now() end
+        end
         return
     end
     local key = P.Key(sender)
@@ -928,8 +941,29 @@ function P.Invite(inviter)
     return ok
 end
 
+-- no warlock spoke on our names for P.WIDEN_WAIT s: one name of the walk more, and a question there
+function P.Widen()
+    if not (widenAt and P.Enabled()) or extra >= P.EXTRA_MAX then return false end
+    local t = now()
+    if chanHeardAt and t - chanHeardAt < P.WIDEN_WAIT * 4 then return false end
+    if t - widenAt < P.WIDEN_WAIT then return false end
+    extra, widenAt = extra + 1, t
+    local name = P.Channels()[P.BASE + extra]
+    P.Join()
+    P.Log("widened to " .. tostring(name))
+    if C_Timer and C_Timer.After then
+        C_Timer.After(3, function()
+            local id = channelId(name)
+            if P.Enabled() and id > 0 then send("Q", "CHANNEL", id, "", "", "", "", "", "", P.WIRE_VERSION) end
+        end)
+    end
+    return true
+end
+function P.Extra() return extra end
+
 function P.Tick()
     if P.pendingJoin and P.Enabled() then P.Start() end
+    P.Widen()
     P.Probe()
     P.FillList()
     local r = ride
