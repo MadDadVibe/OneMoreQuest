@@ -16,6 +16,9 @@
 -- (one list per character, UI/Shopping.lua S.AddItem): left click +1, Shift + left click +1 stack; right click -1,
 -- Shift + right click -1 stack; at 0 the item leaves the list. The plan price is the scan price of the click. The
 -- tooltip says how many are on the list, a short green note under the icon answers each click (no chat line).
+-- German and English (decision 986): the search also finds the name in the other language (UI/ItemNames.lua), such a
+-- match shows the game's name with the other one grey behind it. The quick search (Shift-Space, UI/QuickSearch.lua)
+-- uses the same search.
 -- Storage: OMQDB.priceHist[realm][itemID] = "day:avg:n:qty,..." (base 36, days ascending), compact because a scan
 -- holds about 14,000 items. The neutral auction houses are never scanned, so they never enter the history.
 local ADDON, OMQ = ...
@@ -240,18 +243,31 @@ end
 ----------------------------------------------------------------------
 -- Search
 ----------------------------------------------------------------------
-local function lower(s) return (string.lower(s or "")) end
--- items with a history whose name contains the text (case-insensitive), best first: names starting with it, shorter
+local function lower(s)
+    local N = OMQ.ItemNames
+    if N and N.Lower then return N.Lower(s) end
+    return (string.lower(s or ""))
+end
+-- items with a history whose name contains the text (case-insensitive), best first: names starting with it, shorter.
+-- The name in the other language counts too (decision 986, UI/ItemNames.lua): such a hit keeps the game's name and
+-- carries the other one in alt ("Zauberöl (Wizard Oil)"); without a game name the other name is shown.
 function H.Search(text)
     text = lower(text):gsub("^%s+", ""):gsub("%s+$", "")
     if #text < H.MIN_CHARS then return {} end
     local hits = {}
+    local N = OMQ.ItemNames
     for id in pairs(H.Store()) do
         local name = H.Names()[id] or itemName(id)
-        if name then
-            local l = lower(name)
-            local at = l:find(text, 1, true)
-            if at then hits[#hits + 1] = { id = id, name = name, start = at == 1 } end
+        local at = name and lower(name):find(text, 1, true)
+        if at then
+            hits[#hits + 1] = { id = id, name = name, start = at == 1 }
+        elseif N and N.OtherLower then
+            local o = N.OtherLower(id)
+            local oat = o and o:find(text, 1, true)
+            if oat then
+                local other = N.Other(id)
+                hits[#hits + 1] = { id = id, name = name or other, alt = name and other or nil, start = oat == 1 }
+            end
         end
     end
     table.sort(hits, function(a, b)
@@ -266,7 +282,8 @@ end
 -- names of history items the game has not told yet are asked for a few per second while the window is open
 local nameTicker
 local function askNames()
-    if not (H.IsOpen and H:IsOpen()) then nameTicker = nil; return end
+    local Q = OMQ.QuickSearch
+    if not ((H.IsOpen and H:IsOpen()) or (Q and Q.IsOpen and Q:IsOpen())) then nameTicker = nil; return end
     local n, names = 0, H.Names()
     local req = C_Item and C_Item.RequestLoadItemDataByID
     for id in pairs(H.Store()) do
@@ -277,6 +294,14 @@ local function askNames()
         end
     end
     if n > 0 and C_Timer and C_Timer.After then C_Timer.After(1, askNames) else nameTicker = nil end
+end
+-- the quick search asks the names too while it is open (decision 986)
+function H.AskNames() if not nameTicker then nameTicker = true; askNames() end end
+-- the text of a match row: the game's name, the other language's name grey behind it
+function H.HitLabel(h)
+    if not h then return "" end
+    if h.alt then return h.name .. " |cff9d9d9d(" .. h.alt .. ")|r" end
+    return h.name or ""
 end
 
 ----------------------------------------------------------------------
@@ -453,9 +478,9 @@ function H.RenderHits()
             local icon = h.id and GetItemIcon and GetItemIcon(h.id)
             if (not icon) and h.id and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(h.id) end
             if h.id then r.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark"); r.icon:Show() else r.icon:Hide() end
-            r.name:SetText(h.name)
+            r.name:SetText(H.HitLabel(h))
             r:Show()
-            H._view.hits[i] = h.name
+            H._view.hits[i] = H.HitLabel(h)
         else
             r:Hide()
         end

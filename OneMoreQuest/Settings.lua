@@ -572,6 +572,11 @@ local function allSections()
               tip = "The bag key (B) opens all bags together with the reagent bag, like Shift-B. Switched off, B opens only the normal bags again.",
               get = function() return OMQ.db.options.qol.reagentBag ~= false end,
               set = function(v) OMQ.db.options.qol.reagentBag = v and true or false; if OMQ.BagKey then OMQ.BagKey.Apply() end end },
+            -- decision 986
+            { type = "check", label = "Shift-Space opens the item quick search",
+              tip = "Shift-Space opens a small search box in the middle of the screen: up to 10 items with a price history and their current price, German or English names. Enter opens the History Check, Esc closes.",
+              get = function() return OMQ.db.options.qol.quickSearch ~= false end,
+              set = function(v) OMQ.db.options.qol.quickSearch = v and true or false; if OMQ.QuickSearch then OMQ.QuickSearch.Apply() end end },
             -- decision 203: the role for the item score, as spec icons
             { type = "choice", label = "Preferred Role", names = true,
               tip = "Your role for the item score the other dads see on Alt. The stats of an item are weighted for your class and this role. With Dual Spec each spec keeps its own role; without a choice the role follows the spec of your talents (or your choice in the BiS Check).",

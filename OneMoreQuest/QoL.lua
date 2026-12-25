@@ -453,8 +453,14 @@ OMQ:RegisterCommand("qol", function(arg)
         OMQ:Print("qol bags (bag key opens the reagent bag too): " .. (o.reagentBag and "on" or "off"))
         return
     end
-    OMQ:Print(string.format("repair %s, sell grey items %s, buy water %s, buy ammo %s, follow group flights %s, bag key opens the reagent bag %s",
+    if part == "search" then
+        o.quickSearch = not (o.quickSearch ~= false)
+        if OMQ.QuickSearch then OMQ.QuickSearch.Apply() end
+        OMQ:Print("qol search (Shift-Space opens the item quick search): " .. (o.quickSearch and "on" or "off"))
+        return
+    end
+    OMQ:Print(string.format("repair %s, sell grey items %s, buy water %s, buy ammo %s, follow group flights %s, bag key opens the reagent bag %s, Shift-Space item search %s",
         on("repair") and "on" or "off", on("junk") and "on" or "off", on("water") and "on" or "off", on("ammo") and "on" or "off",
-        on("flight") and "on" or "off", o.reagentBag ~= false and "on" or "off"))
-    print("  /omq qol repair | junk | water | ammo | flight | bags  (toggle)")
-end, "vendor helpers: auto repair, sell grey items, buy water, buy ammo, follow group flights, reagent bag with the bag key")
+        on("flight") and "on" or "off", o.reagentBag ~= false and "on" or "off", o.quickSearch ~= false and "on" or "off"))
+    print("  /omq qol repair | junk | water | ammo | flight | bags | search  (toggle)")
+end, "vendor helpers: auto repair, sell grey items, buy water, buy ammo, follow group flights, reagent bag with the bag key, Shift-Space item search")

@@ -2,7 +2,7 @@
 ## Title: One More Quest
 ## Notes: Group stats, distance arrow, alerts and quest sync for a leveling party. Type /omq
 ## Author: MadDadVibe
-## Version: 1.101.0
+## Version: 1.102.0
 ## SavedVariables: OMQDB
 
 Core.lua
@@ -99,7 +99,10 @@ UI\AuctionBuy.lua
 UI\AuctionUpgrades.lua
 UI\Shopping.lua
 UI\CraftPrices.lua
+Data\ItemNames.lua
+UI\ItemNames.lua
 UI\PriceHistory.lua
+UI\QuickSearch.lua
 UI\DisenchantValue.lua
 UI\FlipScan.lua
 UI\FairFlip.lua
