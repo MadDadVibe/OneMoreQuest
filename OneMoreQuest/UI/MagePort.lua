@@ -6,6 +6,8 @@
 --   /who only from a click) and whispers the first 3 who stand in my subzone (the /who answer names the subzone,
 --   e.g. Rog'Mar): "Can you please port me to <city>". The next click on the same icon asks 3 more, never one asked
 --   for that city in the last 10 minutes. One chat line says whom OMQ asked, or that no mage is there.
+--   Nobody new in my subzone: one line says so, and the next clicks take mages anywhere in the zone, 3 more each
+--   (back to the subzone in another zone or after 10 minutes).
 --   The game opens its /who window for a long answer: closed again when it was closed before the click (not in a fight).
 local OMQ = OneMoreQuest
 local M = {}
@@ -37,6 +39,7 @@ local function num(v) return type(v) == "number" and not isSecret(v) end
 local function now() return GetTime and GetTime() or 0 end
 
 local asked = {}          -- [city key][player key] = when
+local wide = {}           -- [city key] = { zone, t }: nobody new in my subzone, the next clicks take the whole zone
 local search = nil        -- the /who under way: { city, t, zone, sub }
 local lastWho = -100
 local buttons = {}
@@ -55,6 +58,7 @@ function M.Cities() return M.CITIES[M.Faction()] end
 function M.Buttons() return buttons end
 function M.Search() return search end
 function M.Asked() return asked end
+function M.Wide() return wide end
 
 local function zoneTexts()
     local z = GetZoneText and str(GetZoneText()) or ""
@@ -83,26 +87,63 @@ local function inMyGroup(k)
     return false
 end
 
--- the game's /who window (FriendsFrame, or the top frame holding WhoFrame): opened by the game for a long answer
-function M.WhoWindow()
+-- the game's /who window: Forever opens its own group window ("Looking for Group", tab "Who list") for a long
+-- answer, under a name OMQ does not know. So the windows shown before the click are noted, and any window that
+-- shows up after it and is a UI panel or named like a who/friends/group window is closed again.
+local PANEL_WORDS = { "who", "friend", "social", "group", "lfg", "pve", "finder" }
+local function named(f)
+    local n = f and f.GetName and f:GetName()
+    return str(n)
+end
+local function panelLike(name)
+    if UIPanelWindows and UIPanelWindows[name] then return true end
+    local l = name:lower()
+    for _, w in ipairs(PANEL_WORDS) do if l:find(w, 1, true) then return true end end
+    return false
+end
+-- the names of the windows shown now: UIParent's named children and the registered UI panels
+function M.OpenWindows()
+    local out = {}
+    if UIParent and UIParent.GetChildren then
+        for _, f in ipairs({ UIParent:GetChildren() }) do
+            local n = named(f)
+            if n and f.IsShown and f:IsShown() then out[n] = true end
+        end
+    end
+    for name in pairs(UIPanelWindows or {}) do
+        local f = _G[name]
+        if type(f) == "table" and f.IsShown and f:IsShown() then out[name] = true end
+    end
+    for _, name in ipairs({ "FriendsFrame" }) do
+        local f = _G[name]
+        if type(f) == "table" and f.IsShown and f:IsShown() then out[name] = true end
+    end
     local w = _G.WhoFrame
     if w and w.IsShown and w:IsShown() then
         local top = w
         while top.GetParent and top:GetParent() and top:GetParent() ~= UIParent do top = top:GetParent() end
-        return top
+        local n = named(top)
+        if n then out[n] = true end
     end
-    local f = _G.FriendsFrame
-    if f and f.IsShown and f:IsShown() then return f end
-    return nil
+    return out
 end
--- closed again when it was closed before the click (never in a fight)
-function M.CloseWho(wasOpen)
-    if wasOpen or (InCombatLockdown and InCombatLockdown()) then return false end
-    local w = M.WhoWindow()
-    if not w then return false end
-    if HideUIPanel then pcall(HideUIPanel, w) end
-    if w.IsShown and w:IsShown() and w.Hide then pcall(w.Hide, w) end
-    return true
+M.lastNew = {}
+-- closes the windows that opened since the click (never in a fight)
+function M.CloseWho(before)
+    if type(before) ~= "table" or (InCombatLockdown and InCombatLockdown()) then return false end
+    local closed = false
+    for name in pairs(M.OpenWindows()) do
+        if not before[name] then
+            M.lastNew[name] = true
+            local f = _G[name]
+            if type(f) == "table" and panelLike(name) then
+                if HideUIPanel then pcall(HideUIPanel, f) end
+                if f.IsShown and f:IsShown() and f.Hide then pcall(f.Hide, f) end
+                closed = true
+            end
+        end
+    end
+    return closed
 end
 
 -- a click on a city icon
@@ -117,7 +158,8 @@ function M.Ask(city)
     local z, s = zoneTexts()
     if z == "" then return false, "zone" end
     lastWho = t
-    search = { city = city, t = t, zone = z, sub = (s ~= "" and s) or z, wasOpen = M.WhoWindow() ~= nil }
+    M.answered = nil
+    search = { city = city, t = t, zone = z, sub = (s ~= "" and s) or z, before = M.OpenWindows() }
     local origin = Enum and Enum.SocialWhoOrigin and Enum.SocialWhoOrigin.Chat
     local ok = pcall(C_FriendList.SendWho, M.Query(city), origin)
     if not ok then search = nil; return false, "who" end
@@ -138,16 +180,19 @@ function M.Answer(final)
     if n == 0 and not final then return 0 end
     search = nil
     -- (the game opens its window in the same event, maybe after us: closed now and a moment later)
-    M.CloseWho(s.wasOpen)
+    M.lastNew = {}
+    M.CloseWho(s.before)
     if C_Timer and C_Timer.After then
-        C_Timer.After(0.1, function() M.CloseWho(s.wasOpen) end)
-        C_Timer.After(0.5, function() M.CloseWho(s.wasOpen) end)
+        M.answered = s
+        for _, d in ipairs({ 0.1, 0.5, 1, 2 }) do C_Timer.After(d, function() if M.answered == s then M.CloseWho(s.before) end end) end
     end
     local city, t = s.city, now()
     local seen = asked[city.key] or {}
     asked[city.key] = seen
     for k, at in pairs(seen) do if t - at >= M.FORGET then seen[k] = nil end end
     local me = key(UnitName and UnitName("player"))
+    local w = wide[city.key]
+    if w and (w.zone ~= s.zone or t - w.t >= M.FORGET) then wide[city.key] = nil; w = nil end
     local picked, here = {}, 0
     for i = 1, n do
         local okI, info = pcall(C_FriendList.GetWhoInfo, i)
@@ -155,7 +200,7 @@ function M.Answer(final)
             local name, area, lvl = str(info.fullName), str(info.area), info.level
             local mage = info.filename == "MAGE" or str(info.classStr) == className()
             local k = key(name)
-            if name and k and k ~= me and mage and num(lvl) and lvl >= city.level and area == s.sub and not inMyGroup(k) then
+            if name and k and k ~= me and mage and num(lvl) and lvl >= city.level and (w or area == s.sub) and not inMyGroup(k) then
                 here = here + 1
                 if not seen[k] and #picked < M.ASK then picked[#picked + 1] = name end
             end
@@ -170,6 +215,14 @@ function M.Answer(final)
     end
     if #picked > 0 then
         OMQ:Print(string.format("Portal to %s: asked %s.", city.name, table.concat(names, ", ")))
+    elseif w then
+        OMQ:Print(string.format(here > 0 and "Portal to %s: every mage in %s was asked already (again in 10 min)."
+            or "Portal to %s: no mage of level %d+ in %s.", city.name, here > 0 and s.zone or city.level, s.zone))
+    elseif s.sub ~= s.zone then
+        -- nobody new in my subzone: the next click asks in the whole zone
+        wide[city.key] = { zone = s.zone, t = t }
+        OMQ:Print(string.format("Portal to %s: %s in %s. Click again for mages anywhere in %s.", city.name,
+            here > 0 and "every mage was asked already" or ("no mage of level " .. city.level .. "+"), s.sub, s.zone))
     elseif here > 0 then
         OMQ:Print(string.format("Portal to %s: every mage in %s was asked already (again in 10 min).", city.name, s.sub))
     else
@@ -236,3 +289,12 @@ OMQ:On("READY", function()
     if add then pcall(add, "CHAT_MSG_SYSTEM", M.SystemFilter) end
     M.Attach()
 end)
+
+-- /omq mages: the windows the last search opened (to find Forever's window name)
+OMQ:RegisterCommand("mages", function()
+    local t = {}
+    for n in pairs(M.lastNew) do t[#t + 1] = n .. (panelLike(n) and " (closed)" or "") end
+    table.sort(t)
+    OMQ:Print("Mage portals: windows opened by the last search: " .. (#t > 0 and table.concat(t, ", ") or "none"))
+end, "mage portals: which windows the last /who opened")
+
