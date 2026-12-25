@@ -39,8 +39,9 @@ Q.MOB_MAX = 5
 Q.MOB_GAP = 16           -- room for a heading above the first row of a kind
 Q.CAP = { mob = 5, boss = 5, dungeon = 5, area = 5, quest = 5, place = 4, city = 3, dad = 5 }
 Q.QUEST_ASK = 40         -- quest matches whose state is asked before the 5 are picked
-Q.ORDER = { "item", "mob", "boss", "dungeon", "area", "quest", "place", "city", "dad" }
-Q.HEAD = { mob = "Mobs - gold per kill", boss = "Bosses - level", dungeon = "Dungeons - entrance",
+-- capitals first (decision 995): "orgrimmar" + Enter asks the mages for a portal
+Q.ORDER = { "city", "item", "mob", "boss", "dungeon", "area", "quest", "place", "dad" }
+Q.HEAD = { item = "Items - current price", mob = "Mobs - gold per kill", boss = "Bosses - level", dungeon = "Dungeons - entrance",
            city = "Capitals - Enter asks mages for a portal", dad = "Dads - Enter invites",
            quest = "Quests", place = "Navigator - Enter sets the arrow", area = "Places - Enter sets the arrow" }
 Q.ICON = { boss = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull", dungeon = "Interface\\Icons\\INV_Misc_Key_14",
@@ -462,6 +463,18 @@ local function zoneName(map, fallback)
     return fallback
 end
 Q.ZoneName = zoneName
+-- capitals are no places (decision 995): their zones and every place named like a capital stay out
+Q.CAPITAL_MAPS = { [1453] = true, [1454] = true, [1455] = true, [1456] = true, [1457] = true, [1458] = true }
+Q.CAPITAL_NAMES = { orgrimmar = true, undercity = true, unterstadt = true, ["thunder bluff"] = true, donnerfels = true,
+    stormwind = true, ["stormwind city"] = true, sturmwind = true, eisenschmiede = true, ironforge = true, darnassus = true }
+local function isCapital(e, shown)
+    if Q.CAPITAL_MAPS[e.map] and not e.x then return true end
+    for _, n in ipairs({ shown, e.en, e.de }) do
+        if type(n) == "string" and Q.CAPITAL_NAMES[low(n)] then return true end
+    end
+    return false
+end
+Q.IsCapital = isCapital
 function Q.FindAreas(q)
     local out = {}
     local zoneEn = {}
@@ -471,7 +484,7 @@ function Q.FindAreas(q)
     for _, e in ipairs(idx) do
         local shown = clientArea(e.area) or (de and e.de) or e.en
         local at = match(q, { shown, e.en, e.de })
-        if at then
+        if at and not isCapital(e, shown) then
             out[#out + 1] = { kind = "area", name = shown, map = e.map, x = e.x, y = e.y, zone = not e.x,
                               zoneName = zoneName(e.map, zoneEn[e.map]), start = at == 1 }
         end
@@ -524,10 +537,15 @@ end
 -- items first, then mobs, bosses, dungeons, capitals and dads
 function Q.Search(text)
     local h = H()
-    local out = (h and h.Search) and h.Search(text or "") or {}
-    for _, x in ipairs(out) do x.kind = "item" end
+    local items = (h and h.Search) and h.Search(text or "") or {}
+    for _, x in ipairs(items) do x.kind = "item" end
     local q = query(text)
-    if #q < (h and h.MIN_CHARS or 2) then return out end
+    if #q < (h and h.MIN_CHARS or 2) then return items end
+    -- capitals of my faction on top, then the items
+    local out = {}
+    local okC, cl = pcall(Q.FindCities, q)
+    if okC then for _, x in ipairs(cl) do out[#out + 1] = x end end
+    for _, x in ipairs(items) do out[#out + 1] = x end
     local bosses = {}
     local okB, bl = pcall(Q.FindBosses, q)
     if okB then bosses = bl end
@@ -547,7 +565,7 @@ function Q.Search(text)
         end
     end
     for _, b in ipairs(bosses) do out[#out + 1] = b end
-    for _, f in ipairs({ Q.FindDungeons, Q.FindAreas, Q.FindQuests, Q.FindPlaces, Q.FindCities, Q.FindDads }) do
+    for _, f in ipairs({ Q.FindDungeons, Q.FindAreas, Q.FindQuests, Q.FindPlaces, Q.FindDads }) do
         local ok, l = pcall(f, q)
         if ok then for _, x in ipairs(l) do out[#out + 1] = x end end
     end
@@ -632,7 +650,7 @@ function Q.Render()
             hit.kind = kind
             r.hit = hit
             if kind == "mob" then mobs = mobs + 1 end
-            if kind ~= last and kind ~= "item" then
+            if kind ~= last and (kind ~= "item" or i > 1) then
                 if i > 1 then y = y - 4 end
                 local f = headOf(kind)
                 if f then f:ClearAllPoints(); f:SetPoint("TOPLEFT", win, "TOPLEFT", 14, y - 2); f:Show() end
