@@ -128,7 +128,7 @@ end
 function MG.Name(npc)
     local seen = db().names[npc]
     if str(seen) then return seen end
-    local X = OMQ.Wowkedex
+    local X = OMQ.Dex
     local m = X and X.Mob and X.Mob(npc)
     if m and X.Name then local n = X.Name(m); if str(n) then return n end end
     return nil
@@ -139,7 +139,7 @@ function MG.Find(text, limit)
     local q = lower(text):gsub("^%s+", ""):gsub("%s+$", "")
     local out = {}
     if #q < 2 then return out end
-    local d, X = db(), OMQ.Wowkedex
+    local d, X = db(), OMQ.Dex
     local done = {}
     local function try(npc)
         if done[npc] then return end
