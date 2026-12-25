@@ -468,6 +468,7 @@ function X.FillTooltip(tt, m)
         tt:AddLine("Not seen yet", 0.55, 0.55, 0.55)
     end
     if m.extra then tt:AddLine("Found in the game (not in the data)", 0.55, 0.55, 0.55) end
+    if OMQ.MobDrops then tt:AddLine("Click: what it dropped (Mob Drops)", 0.62, 0.62, 0.62) end
     tt:Show()
 end
 
@@ -595,6 +596,8 @@ local function build()
         t.info:SetPoint("TOPLEFT", 3, -83); t.info:SetWidth(TILE_W - 6); t.info:SetJustifyH("CENTER")
         t:SetScript("OnEnter", tileTip)
         t:SetScript("OnLeave", untip)
+        -- decision 989: a click opens the Mob Drops window at this mob
+        t:SetScript("OnClick", function(self) if self.m and OMQ.MobDrops then OMQ.MobDrops:Open(self.m.id) end end)
         if t.EnableMouseWheel then t:EnableMouseWheel(true) end
         t:SetScript("OnMouseWheel", function(_, d) X.Page(-d) end)
         tiles[i] = t
