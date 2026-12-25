@@ -176,6 +176,42 @@ local function itemName(id)
 end
 H.ItemName = itemName
 
+-- the item quality (0 grey .. 5 orange), nil while the game does not know the item yet
+function H.Quality(id)
+    if not id then return nil end
+    local q
+    if C_Item and C_Item.GetItemQualityByID then
+        local ok, v = pcall(C_Item.GetItemQualityByID, id)
+        if ok then q = v end
+    end
+    if q == nil then
+        local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        if get then
+            local ok, _, _, v = pcall(get, id)
+            if ok then q = v end
+        end
+    end
+    q = tonumber(q)
+    if not q or isSecret(q) then return nil end
+    return q
+end
+-- the name colour of an item in the game's quality colours (white while unknown)
+function H.QualityRGB(id)
+    local q = H.Quality(id)
+    local c = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+    if c and c.r then return c.r, c.g, c.b, q end
+    return 1, 1, 1, q
+end
+-- the game's item tooltip over the item name of the history view
+function H.HeadTip(self)
+    local id = H.Selected and H.Selected()
+    if not (GameTooltip and id) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+    if GameTooltip.SetItemByID then GameTooltip:SetItemByID(id)
+    else GameTooltip:SetHyperlink("item:" .. id) end
+    GameTooltip:Show()
+end
+
 local function work()
     if not queue then return end
     local st = H.Store()
@@ -345,7 +381,7 @@ end
 ----------------------------------------------------------------------
 local W, GH = 560, 230                 -- window width, graph height
 local GX, GW = 60, W - 80              -- graph left and width
-local win, box, hitRows, graph, sub, head, info, emptyFs, recentBtn, shopBtn, shopNote
+local win, box, hitRows, graph, sub, head, headBtn, info, emptyFs, recentBtn, shopBtn, shopNote
 local selected, hits, recentMode = nil, {}, false
 local pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {} }
 H._view = {}
@@ -607,6 +643,16 @@ local function build()
     head = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     head:SetPoint("TOPLEFT", 14, -70)
     head:SetWidth(W - 220); head:SetJustifyH("LEFT")
+    -- hover area over the item name: shows the game's item tooltip (only the history view, not the match list)
+    headBtn = CreateFrame("Frame", nil, win)
+    headBtn:SetPoint("TOPLEFT", head, "TOPLEFT", -2, 2)
+    headBtn:SetSize(W - 220, 18)
+    if headBtn.EnableMouse then headBtn:EnableMouse(true) end
+    headBtn:SetScript("OnEnter", H.HeadTip)
+    headBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    headBtn:Hide()
+    H._headBtn = headBtn
+    H._head = head
     -- the bag icon right of the item name (decision 868)
     shopBtn = CreateFrame("Button", "OneMoreQuestHistoryShop", win)
     shopBtn:SetSize(22, 22)
@@ -697,6 +743,7 @@ function H.Render()
     if shopBtn then if selected then shopBtn:Show() else shopBtn:Hide() end end
     if not selected then
         head:SetText(""); info:SetText("")
+        if headBtn then headBtn:Hide() end
         v.empty = n == 0 and "No history yet - it starts with the next auction scan." or "Pick an item above."
         emptyFs:SetText(v.empty); emptyFs:Show()
         return
@@ -712,6 +759,15 @@ function H.Render()
     end
     v.name, v.growth, v.days, v.low, v.high, v.series = name, g, days, lo, hi, series
     head:SetText(name)
+    local qr, qg, qb, q = H.QualityRGB(selected)
+    head:SetTextColor(qr, qg, qb)
+    v.quality, v.nameColor = q, { qr, qg, qb }
+    if headBtn then
+        local w = head.GetStringWidth and head:GetStringWidth() or 0
+        if type(w) ~= "number" or w <= 0 then w = W - 220 end
+        headBtn:SetSize(math.min(w, W - 220) + 4, 18)
+        headBtn:Show()
+    end
     local parts = {}
     if g then
         parts[#parts + 1] = string.format("Last week: |cff%s%s%d%%|r", g > 0 and "40ff40" or (g < 0 and "ff4040" or "9d9d9d"), g > 0 and "+" or "", g)
