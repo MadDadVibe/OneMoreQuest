@@ -37,6 +37,14 @@ P.WORDS = { "Ride", "Lift", "Road", "Trip", "Fare", "Route", "Wheel", "Lane", "M
 P.BASE = 2
 P.EXTRA_MAX = 3
 P.WIDEN_WAIT = 30
+-- Wuber 2.9.x finds warlocks by whisper: a channel question with a request id (field 8) is answered by a few warlocks with a
+-- whispered beacon and the names of other warlocks (K); those are whispered one by one, and so is every warlock heard before
+P.COLD_AGAIN = 6              -- s: the second try of a channel question that nothing answered
+P.COLD_EVERY = 120            -- s between channel questions while no warlock is listed
+P.TELL_AGE = 10               -- a name passed on as seen this many minutes ago or longer is not asked
+P.TELL_GAP = 60               -- s: one name is whispered once in this time
+P.KNOWN_MAX = 40              -- warlocks kept over a reload and a logout (OMQDB.port.known)
+P.KNOWN_DAYS = 1              -- ... and whispered at the start when heard in this many days
 P.MIN_PRICE = 5000            -- 50s: the lowest fare of the network
 P.TTL = 150                   -- a warlock heard on the channel stays this long after his last beacon
 P.TTL_WHISPER = 660           -- ... heard by whisper
@@ -80,6 +88,10 @@ local listFrame, listRows, listSig = nil, {}, nil   -- the list of all summons (
 local trading = nil           -- { name, key, money } while a trade window is open
 local reach = {}              -- [key] = { ok = true } | { asked = t } | { no = t }: can my whispers reach him
 local probes = {}             -- keys waiting for their reach question
+local tells = {}              -- { key, addr }: names passed on or known, waiting for their whispered question
+local toldAt = {}             -- [key] = when that question went
+local cold                    -- the channel question: { id, at, tries }
+local whisperDAt              -- when a beacon last came by whisper
 local whispered = {}          -- [key] = when OMQ last whispered him (his "No player named" line is hidden)
 
 function P.Log(text)
@@ -247,13 +259,38 @@ function P.Join()
 end
 
 -- asks every warlock on the channels to send his beacon now
-function P.Ask()
+local COLD_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+local function coldId()
+    local t = {}
+    for i = 1, 4 do local k = math.random(1, #COLD_DIGITS); t[i] = COLD_DIGITS:sub(k, k) end
+    return table.concat(t)
+end
+-- the question on one channel (the id says Wuber 2.9.x: a few warlocks answer by whisper)
+local function askOn(name, id)
+    local cid = channelId(name)
+    return cid > 0 and send("Q", "CHANNEL", cid, "", "", "", "", "", "", P.WIRE_VERSION, id) or false
+end
+function P.Ask(again)
+    local t = now()
+    if not (again and cold) then cold = { id = coldId(), at = t, tries = 0 } end
+    cold.tries, cold.at = cold.tries + 1, t
+    local id = cold.tries > 1 and (cold.id .. "2") or cold.id
     local n = 0
     for _, name in ipairs(P.Channels()) do
-        local id = channelId(name)
-        if id > 0 and send("Q", "CHANNEL", id, "", "", "", "", "", "", P.WIRE_VERSION) then n = n + 1 end
+        if askOn(name, id) then n = n + 1 end
     end
     return n
+end
+function P.Cold() return cold end
+-- the next channel question: once more after P.COLD_AGAIN s when no beacon came by whisper, then every P.COLD_EVERY s while
+-- no warlock is listed
+function P.ColdTick()
+    if not (cold and P.Enabled()) then return false end
+    local t = now()
+    local answered = whisperDAt and whisperDAt >= cold.at
+    if cold.tries == 1 and not answered and t - cold.at >= P.COLD_AGAIN then return P.Ask(true) > 0 end
+    if t - cold.at >= P.COLD_EVERY and #P.Drivers() == 0 then return P.Ask() > 0 end
+    return false
 end
 
 local function tick() P.Tick() end
@@ -272,6 +309,7 @@ function P.Start()
     P.Join()
     widenAt = now()
     if C_Timer and C_Timer.After then C_Timer.After(3, function() if P.Enabled() then P.Ask() end end) end
+    P.TellKnown()
     return true
 end
 
@@ -283,6 +321,7 @@ function P.Stop()
     ours = {}
     drivers = {}
     extra, widenAt, chanHeardAt = 0, nil, nil
+    tells, cold = {}, nil
     if not ride and ticker and ticker.Cancel then ticker:Cancel(); ticker = nil end
 end
 
@@ -311,6 +350,10 @@ function P.HeardBeacon(sender, f, chan)
     d.whisper = chan == "WHISPER"
     drivers[key] = d
     P.Reach(key, d, chan, f[32])
+    if d.whisper then
+        whisperDAt = d.at
+        P.Remember(key, sender)
+    end
     P.dirty = true
     return d
 end
@@ -366,7 +409,74 @@ function P.Probe()
             return true
         end
     end
+    while #tells > 0 do
+        local e = table.remove(tells, 1)
+        local d = drivers[e.key]
+        if not (d and d.whisper and t - d.at < 60) then
+            toldAt[e.key], P.lastProbe = t, t
+            P.Whisper(e.addr, "Q", "", "", "", "", "", "", P.WIRE_VERSION)
+            return true
+        end
+    end
     return false
+end
+
+-- a warlock's name to whisper a question to (passed on by another warlock, or known from before)
+function P.Tell(name)
+    name = str(name)
+    local key = name and P.Key(name)
+    if not key or key == P.Key(P.Me()) then return false end
+    local t, r, d = now(), reach[key], drivers[key]
+    if r and r.no and t - r.no < P.BOUNCE_KEEP then return false end
+    if toldAt[key] and t - toldAt[key] < P.TELL_GAP then return false end
+    if d and d.whisper and t - d.at < 60 then return false end
+    for _, e in ipairs(tells) do if e.key == key then return false end end
+    toldAt[key] = t
+    tells[#tells + 1] = { key = key, addr = name }
+    return true
+end
+function P.Tells() return tells end
+-- K: names of other warlocks ("Name Surname", or "Name Surname:minutes" for one seen that long ago)
+function P.HeardNames(f)
+    local n = 0
+    for i = 1, math.min(#f, 8) do
+        local raw, base, mins = str(f[i]), nil, nil
+        if raw then base, mins = raw:match("^(.-):(%d+)$") end
+        if base then raw = base end
+        if raw and not (mins and tonumber(mins) >= P.TELL_AGE) and P.Tell(raw) then n = n + 1 end
+    end
+    return n
+end
+-- the warlocks who answered by whisper, kept over a reload and a logout
+local function knownDb()
+    if not OMQ.db then return nil end
+    OMQ.db.port = OMQ.db.port or {}
+    OMQ.db.port.known = OMQ.db.port.known or {}
+    return OMQ.db.port.known
+end
+local function clock() return (time and time()) or 0 end
+function P.Remember(key, addr)
+    local k = knownDb()
+    if not (k and key and str(addr)) then return end
+    k[key] = { addr = addr, at = clock() }
+    local n, oldest, ok = 0, nil, nil
+    for kk, e in pairs(k) do
+        n = n + 1
+        if not oldest or (e.at or 0) < oldest then oldest, ok = e.at or 0, kk end
+    end
+    if n > P.KNOWN_MAX and ok then k[ok] = nil end
+end
+function P.TellKnown()
+    local k = knownDb()
+    if not k then return 0 end
+    local list, t = {}, clock()
+    for key, e in pairs(k) do
+        if type(e) == "table" and str(e.addr) and t - (e.at or 0) < P.KNOWN_DAYS * 86400 then list[#list + 1] = e end
+    end
+    table.sort(list, function(a, b) return (a.at or 0) > (b.at or 0) end)
+    local n = 0
+    for _, e in ipairs(list) do if P.Tell(e.addr) then n = n + 1 end end
+    return n
 end
 -- "No player named X": my whisper to X bounced
 function P.Bounced(who)
@@ -375,6 +485,8 @@ function P.Bounced(who)
     if not (drivers[key] or reach[key] or whispered[key]) then return nil end
     reach[key] = { no = now() }
     if drivers[key] then drivers[key].gone = true; P.dirty = true end
+    local known = OMQ.db and OMQ.db.port and OMQ.db.port.known
+    if known then known[key] = nil end
     P.Log("bounced " .. key)
     return key
 end
@@ -430,6 +542,10 @@ local function onAddon(prefix, text, chan, sender)
         return
     end
     if chan ~= "WHISPER" then return end
+    if kind == "K" then
+        P.Log("names from " .. tostring(sender) .. ": " .. P.HeardNames(f) .. " new")
+        return
+    end
     P.Log("in " .. tostring(sender) .. " " .. tostring(text))
     if not (ride and key == ride.key and f[1] == ride.id) then return end
     if kind == "A" then P.Accepted(f)
@@ -954,7 +1070,7 @@ function P.Widen()
     if C_Timer and C_Timer.After then
         C_Timer.After(3, function()
             local id = channelId(name)
-            if P.Enabled() and id > 0 then send("Q", "CHANNEL", id, "", "", "", "", "", "", P.WIRE_VERSION) end
+            if P.Enabled() and id > 0 then askOn(name, cold and cold.id or coldId()) end
         end)
     end
     return true
@@ -964,6 +1080,7 @@ function P.Extra() return extra end
 function P.Tick()
     if P.pendingJoin and P.Enabled() then P.Start() end
     P.Widen()
+    P.ColdTick()
     P.Probe()
     P.FillList()
     local r = ride
