@@ -110,7 +110,7 @@ Small cards that act with one click; right click hides a card until solved, Shif
 - **Disenchant** as a third way next to vendor and auction house: send to your enchanter or disenchant with one click.
 - **Vendor helper:** automatic repair, selling of grey and worthless items, buying water and ammo; bought-back items and crafting materials are never sold automatically.
 - **Your characters on the XP bar:** level, gold and place of every character with the gold total.
-- **Mob Drops** (`/omq drops`, Enter on a mob in the Shift-Space quick search, or a click on a WoWkedex tile): what every mob dropped for you, with chance, pieces per drop and value, plus its value per kill, coins per corpse, kills and corpses opened; search by German or English name, filters and sorting. Saved only on your PC.
+- **Mob Drops** (`/omq drops`, Enter on a mob in the Shift-Space quick search, or a click on a WoWkedex tile): what every mob dropped for you, with chance, pieces per drop and value, plus its value per kill, coins per corpse, kills and corpses opened; search by German or English name, filters and sorting; bosses also list their possible loot, greyed until it dropped for you. Saved only on your PC.
 
 ### Healing and click casting
 - Shift-click heals for healers on the party frames, click bindings keep their exact rank.

@@ -13,6 +13,8 @@
 --     (AH price where scanned, else vendor price). Greys are always listed (MadDadVibe), no database drops.
 --     Hover = item tooltip, Shift + click = link, Alt + click = History Check (HandleModifiedItemClick); right click
 --     on a mob twice within 3 s forgets its drops.
+--   * Bosses (decision 992): the same table lists the boss's possible loot first (OMQ.DungeonLoot, the data of the
+--     Dungeon Check), loot it never dropped for me greyed with "never", then everything else it dropped.
 -- Storage: OMQDB.drops = { m = { [npc] = "o:c:l|id:times:pieces,..." (base 36) }, grind = true once backfilled,
 --   ui = { sort, filter, only } }.
 local ADDON, OMQ = ...
@@ -318,25 +320,60 @@ function D.Rows()
     return out
 end
 
--- the drops of a mob, most often first: { id, t, p, chance, per, value, kind, info }
-function D.Drops(npc)
+-- the possible loot of a boss (decision 992): its row in OMQ.DungeonLoot ({ npc, item, item, ... } per boss and
+-- dungeon key), found by the boss id or its alias (OMQ.BossNpc); the dungeon key of the quick search is tried first
+local function canon(id) return OMQ.BossNpc and OMQ.BossNpc(id) or id end
+function D.BossLoot(npc, key)
+    local all = OMQ.DungeonLoot
+    if not (num(npc) and type(all) == "table") then return nil end
+    local want = canon(npc)
+    local function look(list)
+        for _, b in ipairs(type(list) == "table" and list or {}) do
+            if type(b) == "table" and num(b[1]) and (b[1] == npc or canon(b[1]) == want) then
+                local items = {}
+                for i = 2, #b do if num(b[i]) then items[#items + 1] = b[i] end end
+                return items
+            end
+        end
+    end
+    local hit = key and look(all[key])
+    if hit then return hit end
+    for _, list in pairs(all) do
+        hit = look(list)
+        if hit then return hit end
+    end
+    return nil
+end
+
+-- the drops of a mob: { id, t, p, chance, per, value, kind, info, boss }. A boss lists its possible loot first
+-- (never dropped: t = 0, "never"), then the rest of what it dropped; inside each part most often first.
+function D.Drops(npc, key)
     local e = D.Entry(npc)
     local out = {}
-    if not e then return out end
-    local o = math.max(e.o, 1)
-    for id, it in pairs(e.items) do
+    local loot = D.BossLoot(npc, key or uiState().key)
+    local isLoot = {}
+    for _, id in ipairs(loot or {}) do isLoot[id] = true end
+    local o = math.max(e and e.o or 0, 1)
+    local function add(id, it)
         local info = itemInfo(id)
         local v, kind = D.Value(id, info)
         out[#out + 1] = { id = id, t = it.t, p = it.p, chance = math.min(1, it.t / o), per = it.t > 0 and it.p / it.t or 0,
-                          value = v, kind = kind, info = info }
+                          value = v, kind = kind, info = info, boss = isLoot[id] or nil }
     end
-    table.sort(out, function(a, b) if a.t ~= b.t then return a.t > b.t end return a.id < b.id end)
-    return out
+    for id, it in pairs(e and e.items or {}) do add(id, it) end
+    for id in pairs(isLoot) do if not (e and e.items[id]) then add(id, { t = 0, p = 0 }) end end
+    table.sort(out, function(a, b)
+        if (a.boss or false) ~= (b.boss or false) then return a.boss == true end
+        if a.t ~= b.t then return a.t > b.t end
+        return a.id < b.id
+    end)
+    return out, loot ~= nil
 end
 
 function D.Select(npc)
     local u = uiState()
     u.sel = npc
+    u.key = nil
     u.doff = 0
     D.forgetAt = nil
     D.Render()
@@ -581,7 +618,8 @@ local HINT = "Hover: item tooltip   Shift + click: link   Alt + click: History C
 local function paintDetail(u)
     local npc = u.sel
     local r = npc and D.Row(npc)
-    local drops = npc and D.Drops(npc) or {}
+    local drops, boss = {}, false
+    if npc then drops, boss = D.Drops(npc) end
     D._drops = drops
     if not r then
         call(model.ClearModel, model)
@@ -616,7 +654,13 @@ local function paintDetail(u)
     else
         info.last:SetText("No corpse of it opened yet - chance = drops / corpses I opened")
     end
-    dropHead:SetText(#drops > 0 and string.format("Drops (%d %s)", #drops, #drops == 1 and "item" or "items") or "No drops seen yet")
+    if boss then
+        local n, got = 0, 0
+        for _, d in ipairs(drops) do if d.boss then n = n + 1; if d.t > 0 then got = got + 1 end end end
+        dropHead:SetText(string.format("Boss loot: %d possible, %d dropped for you", n, got))
+    else
+        dropHead:SetText(#drops > 0 and string.format("Drops (%d %s)", #drops, #drops == 1 and "item" or "items") or "No drops seen yet")
+    end
     u.doff = math.max(0, math.min(u.doff, math.max(0, #drops - D.DROP_ROWS)))
     for i, row in ipairs(dropRows) do
         local d = drops[u.doff + i]
@@ -626,10 +670,19 @@ local function paintDetail(u)
             row.icon:SetTexture(inf and inf.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
             row.name:SetText((inf and inf.name or ("Item " .. d.id)) .. (inf and inf.quest and "  |cffffd100Quest|r" or ""))
             row.name:SetTextColor(qualityColor(inf and inf.q or 1))
-            row.seen:SetText(d.t .. "x")
-            row.bar:SetWidth(math.max(1, math.floor(40 * d.chance + 0.5)))
-            row.pct:SetText(string.format("%.1f %%", d.chance * 100))
-            row.per:SetText(string.format("%.1f", d.per))
+            if d.t > 0 then
+                row.seen:SetText(d.t .. "x")
+                row.bar:SetWidth(math.max(1, math.floor(40 * d.chance + 0.5)))
+                row.bar:Show()
+                row.pct:SetText(string.format("%.1f %%", d.chance * 100))
+                row.per:SetText(string.format("%.1f", d.per))
+            else
+                row.seen:SetText("|cff8c8c8cnever|r")
+                row.bar:Hide()
+                row.pct:SetText("|cff8c8c8c-|r")
+                row.per:SetText("")
+            end
+            if row.name.SetAlpha then row.name:SetAlpha(d.t > 0 and 1 or 0.6) end
             row.val:SetText(d.kind == "quest" and "-" or (d.value and D.Money(d.value) .. (d.kind == "ah" and " AH" or "") or "?"))
             row:Show()
         else
@@ -675,10 +728,11 @@ function D.Render()
     noteText:SetText(D.note or HINT)
 end
 
-function D:Open(npc)
+function D:Open(npc, key)
     if not win then build() end
     local u = uiState()
     win:Show()
+    u.key = type(key) == "string" and key or nil
     if num(npc) then
         u.sel = npc
         u.doff = 0
