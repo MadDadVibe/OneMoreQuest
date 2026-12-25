@@ -1003,6 +1003,16 @@ end
 function P.HidePay() if payFrame then payFrame:Hide() end end
 function P.PayFrame() return payFrame end
 
+-- leaves the group, but only while the warlock is in it (his group, not one of my own)
+function P.LeaveGroup(key)
+    if ride or not (key and P.UnitOf(key)) then return false end
+    local leave = (C_PartyInfo and C_PartyInfo.LeaveParty) or LeaveParty
+    if not leave then return false end
+    local ok = pcall(leave)
+    P.Log("left the group " .. tostring(ok))
+    return ok
+end
+
 local function tradeShow()
     local r = ride
     local who = partner()
@@ -1024,7 +1034,10 @@ local function tradeClosed()
             ride.paid = true
             local d = pdb()
             d.rides = (d.rides or 0) + 1
+            local key = ride.key
             P.End("paid", true)
+            -- paid: out of the warlock's group (a moment later, the trade has to settle)
+            if C_Timer and C_Timer.After then C_Timer.After(1, function() P.LeaveGroup(key) end) else P.LeaveGroup(key) end
         end
     end
     look()
