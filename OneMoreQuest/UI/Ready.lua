@@ -332,6 +332,37 @@ local STATE_TEXT = { done = { "Done", GREEN }, log = { "In log", { 0.89, 0.71, 0
 local frame, cells, footer, title, qhead, qcells, entrance, qbuttons, prevBtn, nextBtn
 local qicons = {}                  -- reward icons per quest row (fix 490)
 local drunBtn                      -- the Dungeon Run button (decision 476)
+-- decision 1015: the dungeon page in the look of the flip report (UI/FlipReport.lua)
+R.DUNGEON_W = 1040
+local DREW_W, DCOL_W, DROW_H = 5 * 24 + 10, 72, 30   -- reward icons, one dad's column, one quest row
+local TITLE_FONT = "Fonts\\MORPHEUS.TTF"
+local GOLD = { 1, 0.82, 0 }
+local SAND = { 0.91, 0.85, 0.69 }
+local DIM = { 0.73, 0.68, 0.59 }
+local PILL = { done = { bg = { 0.106, 0.227, 0.07 }, fg = { 0.49, 1, 0.35 } },
+               log = { bg = { 0.227, 0.165, 0.04 }, fg = GOLD }, none = { fg = { 0.55, 0.55, 0.55 } } }
+local dun = { parts = {}, pills = {} }     -- head strip, quest box, state fields
+-- a dark box with a thin edge as textures of the window (its text stays on top)
+local function newBox()
+    local b = { bg = frame:CreateTexture(nil, "BACKGROUND", nil, 1), edges = {} }
+    b.bg:SetColorTexture(0.09, 0.067, 0.04, 1)
+    dun.parts[#dun.parts + 1] = b.bg
+    for i = 1, 4 do
+        local e = frame:CreateTexture(nil, "BORDER")
+        e:SetColorTexture(0.29, 0.23, 0.1, 1)
+        b.edges[i] = e
+        dun.parts[#dun.parts + 1] = e
+    end
+    return b
+end
+local function placeBox(b, x, y, w, h)
+    b.bg:ClearAllPoints(); b.bg:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -y); b.bg:SetSize(w, h)
+    local e = b.edges
+    e[1]:ClearAllPoints(); e[1]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -y); e[1]:SetSize(w, 1)
+    e[2]:ClearAllPoints(); e[2]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -(y + h - 1)); e[2]:SetSize(w, 1)
+    e[3]:ClearAllPoints(); e[3]:SetPoint("TOPLEFT", frame, "TOPLEFT", x, -y); e[3]:SetSize(1, h)
+    e[4]:ClearAllPoints(); e[4]:SetPoint("TOPLEFT", frame, "TOPLEFT", x + w - 1, -y); e[4]:SetSize(1, h)
+end
 -- "dungeon" or "raid" for the texts of the page (decision 890)
 local function kind(d) return d and d.raid and "raid" or "dungeon" end
 local function kindOf(key) return kind(key and OMQ.DungeonByKey and OMQ:DungeonByKey(key)) end
@@ -396,23 +427,36 @@ local function build()
     frame:Hide()
     local bg = frame:CreateTexture(nil, "BACKGROUND")
     bg:SetAllPoints()
-    bg:SetColorTexture(0.07, 0.08, 0.105, 0.97)
+    bg:SetColorTexture(0.059, 0.047, 0.035, 0.98)
     local border = frame:CreateTexture(nil, "BACKGROUND", nil, -1)
-    border:SetPoint("TOPLEFT", -1, 1)
-    border:SetPoint("BOTTOMRIGHT", 1, -1)
-    border:SetColorTexture(0.48, 0.39, 0.2, 1)
+    border:SetPoint("TOPLEFT", -2, 2)
+    border:SetPoint("BOTTOMRIGHT", 2, -2)
+    border:SetColorTexture(0.54, 0.43, 0.17, 1)
+    -- decision 1015: the head strip of the dungeon page
+    dun.strip = frame:CreateTexture(nil, "BACKGROUND", nil, 1)
+    dun.strip:SetPoint("TOPLEFT", 0, 0); dun.strip:SetPoint("TOPRIGHT", 0, 0); dun.strip:SetHeight(46)
+    dun.strip:SetColorTexture(0.165, 0.125, 0.078, 1)
+    dun.parts[#dun.parts + 1] = dun.strip
+    dun.sub = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    pcall(dun.sub.SetFont, dun.sub, "Fonts\\FRIZQT__.TTF", 11, "")
+    dun.sub:SetTextColor(DIM[1], DIM[2], DIM[3])
+    dun.parts[#dun.parts + 1] = dun.sub
+    dun.qbox = newBox()
     if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestReady") end
 
     title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", PAD, -PAD)
     title:SetText("Group Check")
     title:SetTextColor(0.89, 0.71, 0.29)
+    dun.titleFont = { title:GetFont() }
+    if type(dun.titleFont[1]) ~= "string" then dun.titleFont = nil end
     -- the entrance line: a click starts the arrow there (decisions 193 and 195; not on the dungeon name)
     entrance = CreateFrame("Button", nil, frame)
     entrance:SetHeight(18)
     entrance.text = entrance:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     entrance.text:SetPoint("LEFT")
     entrance.text:SetJustifyH("LEFT")
+    pcall(entrance.text.SetFont, entrance.text, "Fonts\\FRIZQT__.TTF", 11, "")
     entrance:SetScript("OnClick", function() R:GuideToEntrance() end)
     entrance:SetScript("OnEnter", function(self) R:EntranceTip(self) end)
     entrance:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -425,6 +469,7 @@ local function build()
     x:SetText("x")
     x:SetTextColor(0.7, 0.7, 0.75)
     close:SetScript("OnClick", function() frame:Hide() end)
+    dun.close = close
     -- the Dungeon Run (476): every dungeon quest of this dungeon with its pre-quests on one way
     drunBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     drunBtn:SetSize(120, 22)
@@ -697,41 +742,91 @@ function R:QuestClick(q)
     return "arrow"
 end
 
+-- one quest row of the dungeon page: name, start line (old look), state per dad, the clickable button (made once)
+local function questRow(i)
+    if qcells[i] then return end
+    qcells[i] = {}
+    for k = 1, 7 do
+        local fs = frame:CreateFontString(nil, "OVERLAY", (k == 1) and "GameFontHighlight" or (k == 7 and "GameFontDisableSmall" or "GameFontHighlightSmall"))
+        fs:SetJustifyH("LEFT")
+        if fs.SetWordWrap then fs:SetWordWrap(false) end
+        fs:SetWidth((k == 1 or k == 7) and QNAME_W - 8 or QCOL_W - 4)
+        qcells[i][k] = fs
+    end
+    local btn = CreateFrame("Button", nil, frame)
+    btn.bg = btn:CreateTexture(nil, "BACKGROUND")
+    btn.bg:SetAllPoints()
+    btn.bg:SetColorTexture(1, 1, 1, 0.03)
+    btn:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+    btn:SetScript("OnClick", function(self) if self.quest then R:QuestClick(self.quest) end end)
+    btn:SetScript("OnEnter", function(self)
+        if not (GameTooltip and self.quest) then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(self.title or self.quest.name)
+        if myLogId(self.quest) then
+            GameTooltip:AddLine("Click: open it in your quest log", 0.8, 0.8, 0.8)
+        else
+            local st = R.QuestStart(self.quest)
+            if st and st.kind ~= "item" and st.map and st.map ~= 0 then
+                GameTooltip:AddLine("Click: arrow to " .. st.giver .. " (" .. zoneName(st.map) .. "), only for you", 0.8, 0.8, 0.8)
+                if st.chain then GameTooltip:AddLine("The chain starts with \"" .. st.rootName .. "\"", 0.89, 0.71, 0.29) end
+            elseif st and st.kind == "inside" then
+                GameTooltip:AddLine("Starts inside the " .. kindOf(R.dungeon) .. ": " .. st.giver, 0.6, 0.63, 0.68)
+            elseif st then
+                GameTooltip:AddLine("Starts from an item", 0.6, 0.63, 0.68)
+            else
+                GameTooltip:AddLine("Quest giver not known yet", 0.6, 0.63, 0.68)
+            end
+        end
+        -- the item rewards with their item score (decision 279)
+        if OMQ.LootPreview and OMQ.LootPreview.AddRewardLines then OMQ.LootPreview:AddRewardLines(GameTooltip, self.quest, self) end
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    qbuttons[i] = btn
+end
+
+-- the parts of the plain Group Check (durability, bags, drinks, class item) and of the dungeon page (decision 1015) are
+-- shown one at a time
+local function setShown(x, on) if on then x:Show() else x:Hide() end end
+local function showGroupPart(on)
+    for r = 0, 5 do for c = 1, 6 do setShown(cells[r][c], on) end end
+    setShown(footer, on)
+    for _, t in ipairs(dun.parts) do setShown(t, not on) end
+    if on then
+        entrance:Hide()
+        if drunBtn then drunBtn:Hide() end
+        for i = 1, #qcells do for k = 1, 7 do qcells[i][k]:SetText("") end end
+        for _, btn in ipairs(qbuttons) do btn:Hide() end
+        for _, row in pairs(qicons) do for _, ic in ipairs(row) do ic:Hide() end end
+        for _, row in pairs(dun.pills) do for _, p in pairs(row) do p:Hide() end end
+        if qhead.rew then qhead.rew:SetText("") end
+        qhead.name:SetText("")
+        for c = 1, 5 do qhead.cols[c]:SetText("") end
+        if OMQ.LootPreview then OMQ.LootPreview:Hide() end
+        if OMQ.BossList then OMQ.BossList:Hide() end
+        if dun.titleFont then pcall(title.SetFont, title, dun.titleFont[1], dun.titleFont[2], dun.titleFont[3] or "") end
+        title:SetTextColor(0.89, 0.71, 0.29)
+        dun.close:ClearAllPoints(); dun.close:SetPoint("TOPRIGHT", -6, -6)
+        nextBtn:ClearAllPoints(); nextBtn:SetPoint("TOPRIGHT", dun.close, "TOPLEFT", -2, 4)
+    end
+end
+
+-- the plain Group Check (no dungeon): every dad's durability, free bag slots, drinks, class item
 function R:Render()
     if not frame or not frame:IsShown() then return end
     local rows = self:Rows()
     local d = self.dungeon and OMQ:DungeonByKey(self.dungeon)
-    -- with a dungeon: the entrance line under the title, and a column for the distance
+    if d then return self:RenderDungeon(d, rows) end
+    showGroupPart(true)
     local top = PAD + 22
-    if d then
-        local list = entrancesOf(d.key)
-        entrance:ClearAllPoints()
-        entrance:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -(PAD + 20))
-        if list then
-            local a, b, inst = myWorld()
-            local e, dist = nearestEntrance(d.key, a, b, inst)
-            e = e or list[1]                         -- no world position known: the first entrance
-            local zone = zoneName(e.map)
-            entrance.text:SetText("Entrance: " .. zone .. (dist and string.format("  |cff9aa0aa(%d yd - click for the arrow)|r", math.floor(dist + 0.5)) or "  |cff9aa0aa(other continent)|r"))
-            entrance.text:SetTextColor(0.89, 0.71, 0.29)
-        else
-            entrance.text:SetText("Entrance: not known yet")
-            entrance.text:SetTextColor(GREY[1], GREY[2], GREY[3])
-        end
-        entrance:SetWidth(math.max(120, (entrance.text:GetStringWidth() or 200) + 4))
-        entrance:Show()
-        top = PAD + 46
-    else
-        entrance:Hide()
-    end
-    local ncol = d and 6 or 5
     local xs = { 0, NAME_W, NAME_W + COL_W, NAME_W + COL_W * 2, NAME_W + COL_W * 3, NAME_W + COL_W * 3 + XCOL_W }
     for r = 0, 5 do
         for c = 1, 6 do
             local fs = cells[r][c]
             fs:ClearAllPoints()
             fs:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + xs[c], -(top + r * ROW_H))
-            if c == 6 and not d then fs:SetText("") elseif c == 6 and r == 0 then fs:SetText("To entrance") end
+            if c == 6 then fs:SetText("") end
         end
     end
     for i = 1, 5 do
@@ -759,12 +854,7 @@ function R:Render()
                     setCell(c[5], "-", GREY)
                 end
             end
-            if d then
-                local t, col = self:EntranceText(r)
-                setCell(c[6], t, col)
-            else
-                c[6]:SetText("")
-            end
+            c[6]:SetText("")
         end
     end
     local n = math.max(1, math.min(#rows, 5))
@@ -780,176 +870,181 @@ function R:Render()
         footer:SetTextColor(RED[1], RED[2], RED[3])
     end
     local lines = math.max(1, #problems)
-    local width = PAD * 2 + NAME_W + COL_W * 3 + XCOL_W + (d and ENT_W or 0)
-    local height = y + lines * 14 + PAD
-    local quests = d and OMQ:DungeonQuests(d, UnitFactionGroup and UnitFactionGroup("player")) or {}
-    title:SetText(d and ("Group Check: " .. d.name) or "Group Check")
-    local arrows = d and #R.Relevant() > 1
-    prevBtn:SetShown(arrows and true or false)
-    nextBtn:SetShown(arrows and true or false)
+    local width = PAD * 2 + NAME_W + COL_W * 3 + XCOL_W
+    title:SetText("Group Check")
+    prevBtn:Hide()
+    nextBtn:Hide()
     title:ClearAllPoints()
-    title:SetPoint("TOPLEFT", arrows and (PAD + 20) or PAD, -PAD)
-    local nm = math.max(1, math.min(#rows, 5))
-    for i = 1, #qcells do for k = 1, 7 do qcells[i][k]:SetText("") end end
-    for _, btn in ipairs(qbuttons) do btn:Hide() end
-    for _, row in pairs(qicons) do for _, ic in ipairs(row) do ic:Hide() end end
-    if qhead.rew then qhead.rew:SetText("") end
-    qhead.name:SetText("")
-    for c = 1, 5 do qhead.cols[c]:SetText("") end
-    if d then
-        local qy = height + 10
-        local LP = OMQ.LootPreview
-        local rewW = 0
-        if LP and LP.RewardIDs then
-            for _, q in ipairs(quests) do if LP.RewardIDs(q) then rewW = QREW_W; break end end
-        end
-        width = math.max(width, PAD * 2 + QNAME_W + rewW + nm * QCOL_W)
-        if rewW > 0 then
-            if not qhead.rew then
-                qhead.rew = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                qhead.rew:SetJustifyH("LEFT")
-            end
-            qhead.rew:ClearAllPoints()
-            qhead.rew:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + QNAME_W, -(qy + 16))
-            qhead.rew:SetText("Rewards")
-            qhead.rew:SetTextColor(0.6, 0.63, 0.68)
-        end
-        local rewLoading = 0
-        qhead.name:ClearAllPoints()
-        qhead.name:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -qy)
-        local Kd = d and d.raid and "Raid" or "Dungeon"
-        qhead.name:SetText(#quests > 0 and (Kd .. " quests  |cff9aa0aa(click: your quest log, or an arrow to the quest giver)|r") or ("No " .. kind(d) .. " quests known"))
-        for c = 1, nm do
-            local r = rows[c]
-            qhead.cols[c]:ClearAllPoints()
-            qhead.cols[c]:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + QNAME_W + rewW + (c - 1) * QCOL_W, -(qy + 16))
-            qhead.cols[c]:SetText(#quests > 0 and (r.name or "?") or "")
-            qhead.cols[c]:SetTextColor(classColor(r.class))
-        end
-        for i, q in ipairs(quests) do
-            if not qcells[i] then
-                qcells[i] = {}
-                for k = 1, 7 do
-                    local fs = frame:CreateFontString(nil, "OVERLAY", (k == 1) and "GameFontHighlight" or (k == 7 and "GameFontDisableSmall" or "GameFontHighlightSmall"))
-                    fs:SetJustifyH("LEFT")
-                    if fs.SetWordWrap then fs:SetWordWrap(false) end
-                    fs:SetWidth((k == 1 or k == 7) and QNAME_W - 8 or QCOL_W - 4)
-                    qcells[i][k] = fs
-                end
-                local btn = CreateFrame("Button", nil, frame)
-                btn.bg = btn:CreateTexture(nil, "BACKGROUND")
-                btn.bg:SetAllPoints()
-                btn.bg:SetColorTexture(1, 1, 1, 0.03)
-                btn:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
-                btn:SetScript("OnClick", function(self) if self.quest then R:QuestClick(self.quest) end end)
-                btn:SetScript("OnEnter", function(self)
-                    if not (GameTooltip and self.quest) then return end
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    GameTooltip:SetText(self.title or self.quest.name)
-                    if myLogId(self.quest) then
-                        GameTooltip:AddLine("Click: open it in your quest log", 0.8, 0.8, 0.8)
-                    else
-                        local st = R.QuestStart(self.quest)
-                        if st and st.kind ~= "item" and st.map and st.map ~= 0 then
-                            GameTooltip:AddLine("Click: arrow to " .. st.giver .. " (" .. zoneName(st.map) .. "), only for you", 0.8, 0.8, 0.8)
-                            if st.chain then GameTooltip:AddLine("The chain starts with \"" .. st.rootName .. "\"", 0.89, 0.71, 0.29) end
-                        elseif st and st.kind == "inside" then
-                            GameTooltip:AddLine("Starts inside the " .. kindOf(R.dungeon) .. ": " .. st.giver, 0.6, 0.63, 0.68)
-                        elseif st then
-                            GameTooltip:AddLine("Starts from an item", 0.6, 0.63, 0.68)
-                        else
-                            GameTooltip:AddLine("Quest giver not known yet", 0.6, 0.63, 0.68)
-                        end
-                    end
-                    -- the item rewards with their item score (decision 279)
-                    if OMQ.LootPreview and OMQ.LootPreview.AddRewardLines then OMQ.LootPreview:AddRewardLines(GameTooltip, self.quest, self) end
-                    GameTooltip:Show()
-                end)
-                btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-                qbuttons[i] = btn
-            end
-            local yy = qy + 34 + (i - 1) * QROW_H
-            local title_ = q.name
-            if C_QuestLog and C_QuestLog.GetTitleForQuestID then
-                local ok, t = pcall(C_QuestLog.GetTitleForQuestID, q.id)
-                if ok and type(t) == "string" and t ~= "" and not isSecret(t) then title_ = t end
-            end
-            local btn = qbuttons[i]
-            btn.quest, btn.title = q, title_
-            btn:ClearAllPoints()
-            btn:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD - 4, -(yy - 3))
-            btn:SetSize(QNAME_W - 2, QROW_H - 2)           -- only the quest, not the dads' columns (decision 195)
-            btn:Show()
-            qcells[i][1]:ClearAllPoints()
-            qcells[i][1]:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -yy)
-            qcells[i][1]:SetText(title_ .. "  |cff9aa0aa" .. (q.level or "?") .. "|r")
-            qcells[i][1]:SetTextColor(0.93, 0.92, 0.89)
-            -- where it starts, in grey under the name
-            local st = R.QuestStart(q)
-            local sub
-            if myLogId(q) then sub = "In your quest log"
-            elseif st and st.kind ~= "item" and st.map and st.map ~= 0 then
-                sub = (st.chain and ("Chain starts: " .. st.rootName .. " - ") or "Start: ") .. st.giver .. ", " .. zoneName(st.map)
-            elseif st and st.kind == "inside" then sub = "Start: " .. st.giver .. ", inside the " .. kind(d)
-            elseif st then sub = "Starts from an item"
-            else sub = "Quest giver not known yet" end
-            qcells[i][7]:ClearAllPoints()
-            qcells[i][7]:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD, -(yy + 15))
-            qcells[i][7]:SetText(sub)
-            -- the item rewards as icons: hover shows the game's item tooltip (fix 490)
-            if rewW > 0 then
-                local icons, loading = LP.RewardIcons(q)
-                rewLoading = rewLoading + (loading or 0)
-                qicons[i] = qicons[i] or {}
-                for k = 1, math.min(#icons, 5) do
-                    local ic = qicons[i][k] or LP.MakeRewardIcon(frame)
-                    qicons[i][k] = ic
-                    LP.SetRewardIcon(ic, icons[k])
-                    ic:ClearAllPoints()
-                    ic:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + QNAME_W + (k - 1) * LP.REWARD_STEP, -(yy + 3))
-                    ic:Show()
-                end
-            end
-            for c = 1, nm do
-                local stt = self:QuestState(rows[c], q)
-                local fs = qcells[i][c + 1]
-                fs:ClearAllPoints()
-                fs:SetPoint("TOPLEFT", frame, "TOPLEFT", PAD + QNAME_W + rewW + (c - 1) * QCOL_W, -(yy + 6))
-                if stt then
-                    fs:SetText(STATE_TEXT[stt][1])
-                    fs:SetTextColor(STATE_TEXT[stt][2][1], STATE_TEXT[stt][2][2], STATE_TEXT[stt][2][3])
-                else
-                    fs:SetText(rows[c].state == "wait" and "..." or "?")
-                    fs:SetTextColor(GREY[1], GREY[2], GREY[3])
-                end
-            end
-        end
-        height = qy + 34 + #quests * QROW_H + PAD
-        if LP then LP.rewardLoading = rewLoading end
-        -- the best boss loot for me (decision 233)
-        if OMQ.LootPreview then
-            width = math.max(width, OMQ.LootPreview.MIN_W)
-            local ly = height - PAD + 12
-            local lh = OMQ.LootPreview:Render(frame, d.key, PAD, ly, width - PAD * 2)
-            height = ly + lh + PAD
-        end
-    elseif OMQ.LootPreview then
-        OMQ.LootPreview:Hide()
-    end
+    title:SetPoint("TOPLEFT", PAD, -PAD)
     footer:SetWidth(width - PAD * 2)
+    frame:SetSize(width, y + lines * 14 + PAD)
+    R._size = { width, y + lines * 14 + PAD }
+end
+
+-- the entrance in the head strip: "Entrance: Tanaris, 312 yd" (a click = the arrow), else grey
+function R:EntranceLine(d)
+    local list = entrancesOf(d.key)
+    if not list then return "Entrance not known yet", false end
+    local a, b, inst = myWorld()
+    local e, dist = nearestEntrance(d.key, a, b, inst)
+    e = e or list[1]                                 -- no world position known: the first entrance
+    local zone = zoneName(e.map)
+    if dist then return string.format("Entrance: %s, %d yd", zone, math.floor(dist + 0.5)), true end
+    return "Entrance: " .. zone .. " (other continent)", true
+end
+
+-- decision 1015 (MadDadVibe 2026-12-26): the dungeon page = bosses and quests only, in the look of the flip report.
+-- Head strip: arrows to the previous / next dungeon, the name, level range, boss count and the entrance (click = arrow),
+-- the Dungeon Run (or Attunement) button. Then the bosses (UI/BossList.lua: list left, the picked boss with 3D model and
+-- whole loot right) and the dungeon quests with every dad's state, the same clicks as before (decision 193).
+function R:RenderDungeon(d, rows)
+    showGroupPart(false)
+    local DW = R.DUNGEON_W
+    local arrows = #R.Relevant() > 1
+    setShown(prevBtn, arrows)
+    setShown(nextBtn, arrows)
+    prevBtn:ClearAllPoints(); prevBtn:SetPoint("TOPLEFT", frame, "TOPLEFT", 10, -11)
+    dun.close:ClearAllPoints(); dun.close:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -12, -12)
+    nextBtn:ClearAllPoints(); nextBtn:SetPoint("TOPRIGHT", dun.close, "TOPLEFT", -6, 1)
+    pcall(title.SetFont, title, TITLE_FONT, 20, "")
+    title:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
+    title:ClearAllPoints()
+    title:SetPoint("TOPLEFT", frame, "TOPLEFT", arrows and 42 or 16, -8)
+    title:SetText(d.name)
+    local bosses, rares = 0, 0
+    for _, it in ipairs(OMQ.BossList and OMQ.BossList.Entries(d.key) or {}) do
+        if it.rare then rares = rares + 1 else bosses = bosses + 1 end
+    end
+    local bits = { "Level " .. d.min .. "-" .. d.max }
+    if bosses > 0 then bits[#bits + 1] = bosses .. (bosses == 1 and " boss" or " bosses") .. (rares > 0 and (", " .. rares .. (rares == 1 and " rare" or " rares")) or "") end
+    dun.sub:SetText(table.concat(bits, "  ·  ") .. "  ·")
+    dun.sub:ClearAllPoints(); dun.sub:SetPoint("TOPLEFT", frame, "TOPLEFT", arrows and 42 or 16, -31)
+    local etext, known = self:EntranceLine(d)
+    entrance.text:SetText(etext)
+    if known then entrance.text:SetTextColor(SAND[1], SAND[2], SAND[3]) else entrance.text:SetTextColor(DIM[1], DIM[2], DIM[3]) end
+    entrance:ClearAllPoints(); entrance:SetPoint("LEFT", dun.sub, "RIGHT", 4, 0)
+    entrance:SetWidth(math.max(120, (entrance.text:GetStringWidth() or 200) + 4))
+    entrance:Show()
+    -- decision 890: a raid has no Dungeon Run; one with an attunement shows that button instead
     if drunBtn then
         drunBtn:ClearAllPoints()
-        -- decision 890: a raid has no Dungeon Run; one with an attunement shows that button instead
-        if d and ((d.raid and d.chain and OMQ.ChainRunUI) or (not d.raid and OMQ.DungeonRun)) then
-            height = height + 28
+        if (d.raid and d.chain and OMQ.ChainRunUI) or (not d.raid and OMQ.DungeonRun) then
             drunBtn:SetText(d.raid and "Attunement" or "Dungeon Run")
-            drunBtn:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -PAD, PAD - 4)
+            drunBtn:SetPoint("TOPRIGHT", arrows and nextBtn or dun.close, "TOPLEFT", -8, -1)
             drunBtn:Show()
         else
             drunBtn:Hide()
         end
     end
-    frame:SetSize(width, height)
+    -- the bosses
+    local LP = OMQ.LootPreview
+    if LP then LP:Hide(); LP.loading = 0 end
+    local y = 56
+    if OMQ.BossList then y = y + OMQ.BossList:Render(frame, d.key, 16, y, DW - 32) + 10 end
+    -- the quests
+    local quests = OMQ:DungeonQuests(d, UnitFactionGroup and UnitFactionGroup("player")) or {}
+    local nm = math.max(1, math.min(#rows, 5))
+    local rewW = 0
+    if LP and LP.RewardIDs then
+        for _, q in ipairs(quests) do if LP.RewardIDs(q) then rewW = DREW_W; break end end
+    end
+    local qx = 30
+    local qnameW = DW - 32 - 28 - rewW - nm * DCOL_W
+    local qh = 40 + math.max(1, #quests) * DROW_H + 6
+    placeBox(dun.qbox, 16, y, DW - 32, qh)
+    qhead.name:ClearAllPoints(); qhead.name:SetPoint("TOPLEFT", frame, "TOPLEFT", qx, -(y + 10))
+    pcall(qhead.name.SetFont, qhead.name, TITLE_FONT, 14, "")
+    qhead.name:SetTextColor(SAND[1], SAND[2], SAND[3])
+    local Kd = d.raid and "Raid" or "Dungeon"
+    qhead.name:SetText(#quests > 0 and (Kd .. " quests") or ("No " .. kind(d) .. " quests known"))
+    if rewW > 0 then
+        if not qhead.rew then
+            qhead.rew = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            qhead.rew:SetJustifyH("LEFT")
+        end
+        qhead.rew:ClearAllPoints()
+        qhead.rew:SetPoint("TOPLEFT", frame, "TOPLEFT", qx + qnameW, -(y + 16))
+        qhead.rew:SetText("Rewards")
+        qhead.rew:SetTextColor(DIM[1], DIM[2], DIM[3])
+    elseif qhead.rew then qhead.rew:SetText("") end
+    for c = 1, 5 do
+        local r = rows[c]
+        qhead.cols[c]:ClearAllPoints()
+        qhead.cols[c]:SetPoint("TOPLEFT", frame, "TOPLEFT", qx + qnameW + rewW + (c - 1) * DCOL_W, -(y + 16))
+        qhead.cols[c]:SetText((c <= nm and #quests > 0 and r) and (r.name or "?") or "")
+        if r then qhead.cols[c]:SetTextColor(classColor(r.class)) end
+    end
+    for i = 1, #qcells do for k = 1, 7 do qcells[i][k]:SetText("") end end
+    for _, btn in ipairs(qbuttons) do btn:Hide() end
+    for _, row in pairs(qicons) do for _, ic in ipairs(row) do ic:Hide() end end
+    for _, row in pairs(dun.pills) do for _, p in pairs(row) do p:Hide() end end
+    local rewLoading = 0
+    for i, q in ipairs(quests) do
+        questRow(i)
+        local yy = y + 34 + (i - 1) * DROW_H
+        local title_ = q.name
+        if C_QuestLog and C_QuestLog.GetTitleForQuestID then
+            local ok, t = pcall(C_QuestLog.GetTitleForQuestID, q.id)
+            if ok and type(t) == "string" and t ~= "" and not isSecret(t) then title_ = t end
+        end
+        local btn = qbuttons[i]
+        btn.quest, btn.title = q, title_
+        btn:ClearAllPoints()
+        btn:SetPoint("TOPLEFT", frame, "TOPLEFT", qx - 6, -yy)
+        btn:SetSize(qnameW, DROW_H - 1)               -- only the quest, not the dads' columns (decision 195)
+        btn:Show()
+        local nfs = qcells[i][1]
+        nfs:ClearAllPoints()
+        nfs:SetPoint("TOPLEFT", frame, "TOPLEFT", qx, -(yy + 8))
+        nfs:SetWidth(qnameW - 12)
+        nfs:SetText(title_ .. "  |cffbab097" .. (q.level or "?") .. "|r")
+        nfs:SetTextColor(0.94, 0.92, 0.89)
+        -- the item rewards as icons: hover shows the game's item tooltip (fix 490)
+        if rewW > 0 then
+            local icons, loading = LP.RewardIcons(q)
+            rewLoading = rewLoading + (loading or 0)
+            qicons[i] = qicons[i] or {}
+            for k = 1, math.min(#icons, 5) do
+                local ic = qicons[i][k] or LP.MakeRewardIcon(frame)
+                qicons[i][k] = ic
+                LP.SetRewardIcon(ic, icons[k])
+                ic:ClearAllPoints()
+                ic:SetPoint("TOPLEFT", frame, "TOPLEFT", qx + qnameW + (k - 1) * LP.REWARD_STEP, -(yy + 4))
+                ic:Show()
+            end
+        end
+        -- every dad's state as a small coloured field: Done (green), In log (gold), - (nothing)
+        dun.pills[i] = dun.pills[i] or {}
+        for c = 1, nm do
+            local stt = self:QuestState(rows[c], q)
+            local fs = qcells[i][c + 1]
+            local cx = qx + qnameW + rewW + (c - 1) * DCOL_W
+            fs:ClearAllPoints()
+            fs:SetPoint("TOPLEFT", frame, "TOPLEFT", cx + 7, -(yy + 9))
+            fs:SetWidth(DCOL_W - 14)
+            local pill = dun.pills[i][c]
+            if not pill then pill = frame:CreateTexture(nil, "ARTWORK"); dun.pills[i][c] = pill end
+            pill:ClearAllPoints()
+            pill:SetPoint("TOPLEFT", frame, "TOPLEFT", cx, -(yy + 6))
+            local look = stt and PILL[stt]
+            if look and look.bg then
+                pill:SetSize(DCOL_W - 12, 17)
+                pill:SetColorTexture(look.bg[1], look.bg[2], look.bg[3], 1)
+                pill:Show()
+            else pill:Hide() end
+            if stt then
+                fs:SetText(STATE_TEXT[stt][1])
+                local fc = look and look.fg or STATE_TEXT[stt][2]
+                fs:SetTextColor(fc[1], fc[2], fc[3])
+            else
+                fs:SetText(rows[c].state == "wait" and "..." or "?")
+                fs:SetTextColor(GREY[1], GREY[2], GREY[3])
+            end
+        end
+    end
+    if LP then LP.rewardLoading = rewLoading end
+    frame:SetSize(DW, y + qh + 16)
+    R._size = { DW, y + qh + 16 }
 end
 R._DungeonRunButton = function() return drunBtn end
 

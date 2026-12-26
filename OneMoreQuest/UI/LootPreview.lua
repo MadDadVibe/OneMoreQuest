@@ -195,6 +195,7 @@ local function rewardColor(q)
     if c then return c.r, c.g, c.b end
     return 1, 1, 1
 end
+LP.QualityColor = rewardColor
 
 ----------------------------------------------------------------------
 -- Reward icons in the quest rows of the Group Check (fix 490)
