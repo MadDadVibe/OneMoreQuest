@@ -333,7 +333,9 @@ local frame, cells, footer, title, qhead, qcells, entrance, qbuttons, prevBtn, n
 local qicons = {}                  -- reward icons per quest row (fix 490)
 local drunBtn                      -- the Dungeon Run button (decision 476)
 -- decision 1015: the dungeon page in the look of the flip report (UI/FlipReport.lua)
-R.DUNGEON_W = 1040
+R.DUNGEON_W = 1160          -- decision 1016: wider, the slot column has room
+R.QROWS = 6                 -- quest rows shown; more scroll with the mouse wheel (decision 1016)
+R.qoff = {}                 -- [dungeon key] = first quest row shown
 local DREW_W, DCOL_W, DROW_H = 5 * 24 + 10, 72, 30   -- reward icons, one dad's column, one quest row
 local TITLE_FONT = "Fonts\\MORPHEUS.TTF"
 local GOLD = { 1, 0.82, 0 }
@@ -783,6 +785,8 @@ local function questRow(i)
         GameTooltip:Show()
     end)
     btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    btn:EnableMouseWheel(true)
+    btn:SetScript("OnMouseWheel", function(_, d) R:ScrollQuests(d) end)
     qbuttons[i] = btn
 end
 
@@ -805,6 +809,7 @@ local function showGroupPart(on)
         for c = 1, 5 do qhead.cols[c]:SetText("") end
         if OMQ.LootPreview then OMQ.LootPreview:Hide() end
         if OMQ.BossList then OMQ.BossList:Hide() end
+        if dun.menu then dun.menu:Hide() end
         if dun.titleFont then pcall(title.SetFont, title, dun.titleFont[1], dun.titleFont[2], dun.titleFont[3] or "") end
         title:SetTextColor(0.89, 0.71, 0.29)
         dun.close:ClearAllPoints(); dun.close:SetPoint("TOPRIGHT", -6, -6)
@@ -911,6 +916,34 @@ function R:RenderDungeon(d, rows)
     title:ClearAllPoints()
     title:SetPoint("TOPLEFT", frame, "TOPLEFT", arrows and 42 or 16, -8)
     title:SetText(d.name)
+    -- decision 1016: the name opens the drop-down of all dungeons
+    if not dun.pick then
+        local b = CreateFrame("Button", nil, frame)
+        b:SetHeight(26)
+        b:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+        b.arrow = b:CreateTexture(nil, "ARTWORK")
+        b.arrow:SetSize(20, 20)
+        b.arrow:SetTexture("Interface\\ChatFrame\\UI-ChatIcon-ScrollDown-Up")
+        b:SetScript("OnClick", function() R:ToggleMenu() end)
+        b:SetScript("OnEnter", function(self)
+            if not GameTooltip then return end
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("Pick a dungeon")
+            GameTooltip:AddLine("Every dungeon and raid, the ones of your level first", 0.8, 0.8, 0.8, true)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        dun.pick = b
+        dun.parts[#dun.parts + 1] = b
+        frame:HookScript("OnHide", function() if dun.menu then dun.menu:Hide() end end)
+    end
+    local tw = (title.GetStringWidth and title:GetStringWidth()) or 200
+    if type(tw) ~= "number" or tw <= 0 then tw = 200 end
+    dun.pick:ClearAllPoints(); dun.pick:SetPoint("TOPLEFT", title, "TOPLEFT", -4, 3)
+    dun.pick:SetWidth(tw + 30)
+    dun.pick.arrow:ClearAllPoints(); dun.pick.arrow:SetPoint("LEFT", dun.pick, "LEFT", tw + 8, -1)
+    dun.pick:Show()
+    if dun.menu and dun.menu:IsShown() then R:ToggleMenu(true) end
     local bosses, rares = 0, 0
     for _, it in ipairs(OMQ.BossList and OMQ.BossList.Entries(d.key) or {}) do
         if it.rare then rares = rares + 1 else bosses = bosses + 1 end
@@ -950,7 +983,13 @@ function R:RenderDungeon(d, rows)
     end
     local qx = 30
     local qnameW = DW - 32 - 28 - rewW - nm * DCOL_W
-    local qh = 40 + math.max(1, #quests) * DROW_H + 6
+    local key = d.key
+    local maxOff = math.max(0, #quests - R.QROWS)
+    local qoff = math.min(R.qoff[key] or 0, maxOff)
+    R.qoff[key] = qoff
+    R._qstate = { key = key, max = maxOff, n = #quests }
+    local shownQ = math.min(#quests, R.QROWS)
+    local qh = 40 + math.max(1, shownQ) * DROW_H + (maxOff > 0 and 20 or 6)
     placeBox(dun.qbox, 16, y, DW - 32, qh)
     qhead.name:ClearAllPoints(); qhead.name:SetPoint("TOPLEFT", frame, "TOPLEFT", qx, -(y + 10))
     pcall(qhead.name.SetFont, qhead.name, TITLE_FONT, 14, "")
@@ -979,7 +1018,29 @@ function R:RenderDungeon(d, rows)
     for _, row in pairs(qicons) do for _, ic in ipairs(row) do ic:Hide() end end
     for _, row in pairs(dun.pills) do for _, p in pairs(row) do p:Hide() end end
     local rewLoading = 0
-    for i, q in ipairs(quests) do
+    if not dun.qmore then
+        dun.qmore = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        pcall(dun.qmore.SetFont, dun.qmore, "Fonts\\FRIZQT__.TTF", 10, "")
+        dun.qmore:SetTextColor(DIM[1], DIM[2], DIM[3]); dun.qmore:SetJustifyH("RIGHT")
+        dun.parts[#dun.parts + 1] = dun.qmore
+        -- the wheel anywhere on the quest box scrolls (the quest buttons pass it on too)
+        dun.qwheel = CreateFrame("Frame", nil, frame)
+        dun.qwheel:EnableMouseWheel(true)
+        dun.qwheel:SetScript("OnMouseWheel", function(_, dd) R:ScrollQuests(dd) end)
+        dun.parts[#dun.parts + 1] = dun.qwheel
+    end
+    dun.qwheel:ClearAllPoints(); dun.qwheel:SetPoint("TOPLEFT", frame, "TOPLEFT", 16, -y); dun.qwheel:SetSize(DW - 32, qh)
+    if dun.qwheel.SetFrameLevel and frame.GetFrameLevel then pcall(dun.qwheel.SetFrameLevel, dun.qwheel, math.max(0, (frame:GetFrameLevel() or 1))) end
+    dun.qwheel:Show()
+    if maxOff > 0 then
+        dun.qmore:ClearAllPoints(); dun.qmore:SetPoint("TOPRIGHT", frame, "TOPLEFT", 16 + DW - 32 - 14, -(y + qh - 18))
+        dun.qmore:SetText(string.format("%d-%d of %d  (mouse wheel)", qoff + 1, qoff + shownQ, #quests))
+        dun.qmore:Show()
+    else
+        dun.qmore:SetText(""); dun.qmore:Hide()
+    end
+    for i = 1, shownQ do
+        local q = quests[qoff + i]
         questRow(i)
         local yy = y + 34 + (i - 1) * DROW_H
         local title_ = q.name
@@ -1047,6 +1108,119 @@ function R:RenderDungeon(d, rows)
     R._size = { DW, y + qh + 16 }
 end
 R._DungeonRunButton = function() return drunBtn end
+R._Dun = function() return dun end
+
+-- the mouse wheel on the quest box: +1 = up
+function R:ScrollQuests(delta)
+    local st = R._qstate
+    if not st then return end
+    R.qoff[st.key] = math.max(0, math.min(st.max, (R.qoff[st.key] or 0) - (delta or 0)))
+    self:Render()
+end
+
+----------------------------------------------------------------------
+-- decision 1016: the dungeon name in the head strip is a drop-down; it lists every dungeon and raid, the ones of my
+-- level first ("For your level", like the check bar), then all the others by level, then the raids. A click opens it.
+----------------------------------------------------------------------
+R.MENU_ROW = 18
+function R.MenuEntries()
+    local level = UnitLevel and tonumber((UnitLevel("player"))) or 1
+    local mine, seen = {}, {}
+    for _, d in ipairs(OMQ.DungeonsForLevel and OMQ:DungeonsForLevel(level) or {}) do
+        if not d.raid then mine[#mine + 1] = d; seen[d.key] = true end
+    end
+    local others, raids = {}, {}
+    for _, d in ipairs(OMQ.Dungeons or {}) do
+        if d.raid then raids[#raids + 1] = d
+        elseif not seen[d.key] then others[#others + 1] = d end
+    end
+    local function byLevel(a, b) if a.min ~= b.min then return a.min < b.min end return a.name < b.name end
+    table.sort(mine, byLevel); table.sort(others, byLevel)
+    local out = {}
+    local function group(head, list)
+        if #list == 0 then return end
+        out[#out + 1] = { head = head }
+        for _, d in ipairs(list) do out[#out + 1] = { d = d } end
+    end
+    group("For your level", mine)
+    group("Other dungeons", others)
+    group("Raids", raids)
+    return out
+end
+
+local function buildMenu()
+    local m = CreateFrame("Frame", nil, frame)
+    m:SetFrameStrata("FULLSCREEN_DIALOG")
+    m:EnableMouse(true)
+    m.bg = m:CreateTexture(nil, "BACKGROUND"); m.bg:SetAllPoints(); m.bg:SetColorTexture(0.09, 0.067, 0.04, 0.98)
+    m.edge = m:CreateTexture(nil, "BACKGROUND", nil, -1)
+    m.edge:SetPoint("TOPLEFT", -1, 1); m.edge:SetPoint("BOTTOMRIGHT", 1, -1); m.edge:SetColorTexture(0.54, 0.43, 0.17, 1)
+    m.rows, m.heads = {}, {}
+    m:Hide()
+    dun.menu = m
+    return m
+end
+
+function R:ToggleMenu(show)
+    local m = dun.menu or buildMenu()
+    if show == nil then show = not m:IsShown() end
+    if not show then m:Hide(); return false end
+    local list = R.MenuEntries()
+    local W_, RH = 300, R.MENU_ROW
+    local nr, nh = 0, 0
+    for i, it in ipairs(list) do
+        local yy = 6 + (i - 1) * RH
+        if it.head then
+            nh = nh + 1
+            local h = m.heads[nh]
+            if not h then
+                h = m:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                pcall(h.SetFont, h, TITLE_FONT, 13, "")
+                h:SetTextColor(DIM[1], DIM[2], DIM[3]); h:SetJustifyH("LEFT")
+                m.heads[nh] = h
+            end
+            h:ClearAllPoints(); h:SetPoint("TOPLEFT", m, "TOPLEFT", 10, -(yy + 2)); h:SetText(it.head); h:Show()
+        else
+            nr = nr + 1
+            local r = m.rows[nr]
+            if not r then
+                r = CreateFrame("Button", nil, m)
+                r:SetSize(W_ - 8, RH)
+                r:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+                r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.name:SetPoint("LEFT", r, "LEFT", 14, 0); r.name:SetJustifyH("LEFT")
+                pcall(r.name.SetFont, r.name, "Fonts\\FRIZQT__.TTF", 11, "")
+                r.lvl = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); r.lvl:SetPoint("RIGHT", r, "RIGHT", -8, 0); r.lvl:SetJustifyH("RIGHT")
+                pcall(r.lvl.SetFont, r.lvl, "Fonts\\FRIZQT__.TTF", 10, "")
+                r.lvl:SetTextColor(DIM[1], DIM[2], DIM[3])
+                r:SetScript("OnClick", function(self) R:PickDungeon(self.omqKey) end)
+                m.rows[nr] = r
+            end
+            r.omqKey = it.d.key
+            r:ClearAllPoints(); r:SetPoint("TOPLEFT", m, "TOPLEFT", 4, -yy)
+            r.name:SetText(it.d.name)
+            local c = (it.d.key == R.dungeon) and GOLD or SAND
+            r.name:SetTextColor(c[1], c[2], c[3])
+            r.lvl:SetText(it.d.min == it.d.max and ("Level " .. it.d.min) or ("Level " .. it.d.min .. "-" .. it.d.max))
+            r:Show()
+        end
+    end
+    for i = nr + 1, #m.rows do m.rows[i]:Hide() end
+    for i = nh + 1, #m.heads do m.heads[i]:Hide() end
+    m:SetSize(W_, 12 + #list * RH)
+    m:ClearAllPoints(); m:SetPoint("TOPLEFT", frame, "TOPLEFT", 12, -44)
+    m:Show()
+    R._menu = list
+    return true
+end
+
+function R:PickDungeon(key)
+    if dun.menu then dun.menu:Hide() end
+    if not (key and OMQ:DungeonByKey(key)) then return false end
+    self.dungeon = key
+    self:Ask()
+    self:Render()
+    return true
+end
 
 -- decision 890: the attunement of a raid is a Chain Run (Onyxia: Data/AttunementChains.lua "onyxia")
 function R:OpenChain(key)

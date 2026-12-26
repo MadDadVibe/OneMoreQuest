@@ -3,6 +3,9 @@
 -- picked boss stays: its 3D model (drag to turn it), name, level, kills and its whole loot as rows: item icon (hover =
 -- the game's item tooltip, Shift + click = link, the green / blue upgrade arrow), the name in its quality colour, the
 -- slot and how often it dropped (Mob Drops: all corpses opened by me and the dads, "never" when not yet).
+-- Decision 1016: name, level and kills in one line under the model, below it up to three tips for the boss (raids and
+-- endgame dungeons, Data/BossTips.lua; the model gets smaller then); loot rows I can wear are tinted green, the ones I
+-- cannot wear red; the slot column has its own place left of "Dropped".
 -- Draws into the Dungeon Check (UI/Ready.lua) like the old boss icon row (UI/LootPreview.lua LP:Render) did: textures
 -- and font strings on the window itself, buttons as its children. The picked boss is kept per dungeon for the session.
 local ADDON, OMQ = ...
@@ -14,8 +17,10 @@ OMQ.BossList = BL
 BL.LIST_W = 300
 BL.ROW_H = 34
 BL.ROWS = 13                  -- rows that fit the list; more scroll with the mouse wheel
-BL.MODEL_W = 250
+BL.MODEL_W = 270
 BL.MODEL_H = 300
+BL.MODEL_H_TIPS = 210         -- with tips under the name line
+BL.SLOT_W = 150
 BL.LOOT_ROW = 36
 BL.ICON = 28
 BL.HEAD = 32                  -- the heading line of a box
@@ -107,6 +112,26 @@ function BL.DroppedText(n)
     if n == 0 then return "never" end
     return n .. "x"
 end
+
+-- the tips for a boss (Data/BossTips.lua) by creature id, else by name; nil when it has none
+function BL.Tips(e, name)
+    local T = OMQ.BossTips
+    if not (T and e) then return nil end
+    local t = (num(e.npc) and e.npc > 0 and T[e.npc]) or (name and T[name]) or nil
+    if type(t) ~= "table" or #t == 0 then return nil end
+    return t
+end
+
+-- "up" / "no" = I can wear it, "cannot" = I can't, "other" = no gear (LP.ItemEntries)
+function BL.Wear(it)
+    if not it or it.loading then return nil end
+    if it.state == "up" or it.state == "no" then return "yes" end
+    if it.state == "cannot" then return "no" end
+    return nil
+end
+local WEAR = { yes = { 0.25, 0.7, 0.25, 0.16 }, no = { 0.75, 0.18, 0.12, 0.18 } }
+local WEAR_EDGE = { yes = { 0.35, 0.85, 0.35 }, no = { 0.9, 0.3, 0.2 } }
+BL.WEAR = WEAR
 
 -- the loot rows of a boss: item entries (LP.ItemEntries: upgrades first) and the ones still loading
 function BL.Loot(e)
@@ -205,11 +230,15 @@ local function makeLootRow(parent)
     r.line = r:CreateTexture(nil, "BORDER")
     r.line:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 0, 0); r.line:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", 0, 0); r.line:SetHeight(1)
     r.line:SetColorTexture(0.14, 0.106, 0.063, 1)
+    r.tint = r:CreateTexture(nil, "BACKGROUND")
+    r.tint:SetAllPoints()
+    r.mark = r:CreateTexture(nil, "BORDER")
+    r.mark:SetPoint("TOPLEFT", r, "TOPLEFT", -6, -3); r.mark:SetSize(3, BL.LOOT_ROW - 6)
     r.icon = LP().MakeRewardIcon(r)
     r.icon:SetSize(30, 30)
     r.icon:SetPoint("LEFT", r, "LEFT", 0, 0)
     r.name = text(r, 13, SAND); r.name:SetPoint("LEFT", r, "LEFT", 40, 0); r.name:SetWidth(250)
-    r.slot = text(r, 11, DIM); r.slot:SetPoint("LEFT", r, "LEFT", 296, 0); r.slot:SetWidth(120)
+    r.slot = text(r, 11, DIM); r.slot:SetPoint("LEFT", r, "LEFT", 296, 0); r.slot:SetWidth(BL.SLOT_W)
     r.drop = text(r, 11, SAND); r.drop:SetPoint("RIGHT", r, "RIGHT", 0, 0); r.drop:SetJustifyH("RIGHT"); r.drop:SetWidth(60)
     -- the whole row acts as the item: tooltip, Shift + click
     r:SetScript("OnEnter", function(self) local f = self.icon:GetScript("OnEnter"); if f then f(self.icon) end end)
@@ -255,6 +284,13 @@ local function build(parent)
     ui.bossName = text(parent, 17, GOLD, TITLE_FONT)
     if ui.bossName.SetWordWrap then ui.bossName:SetWordWrap(true) end
     ui.bossLine = text(parent, 12, DIM)
+    ui.tips = {}
+    for i = 1, 3 do
+        local t = text(parent, 11, SAND)
+        if t.SetWordWrap then t:SetWordWrap(true) end
+        ui.tips[i] = t
+    end
+    ui.legend = text(parent, 10, DIM)
     ui.lootHead = text(parent, 10, DIM)
     ui.slotHead = text(parent, 10, DIM); ui.slotHead:SetText("Slot")
     ui.dropHead = text(parent, 10, DIM); ui.dropHead:SetText("Dropped"); ui.dropHead:SetJustifyH("RIGHT")
@@ -267,7 +303,8 @@ function BL:Hide()
     if not ui then return end
     for _, b in ipairs({ ui.listBox, ui.detailBox }) do b.bg:Hide(); for _, t in ipairs(b.edges) do t:Hide() end end
     for _, k in ipairs({ "listHead", "rareHead", "rareLine", "modelBg", "model", "unknown", "modelNote", "bossName",
-                         "bossLine", "lootHead", "slotHead", "dropHead", "headLine", "none", "more" }) do ui[k]:Hide() end
+                         "bossLine", "lootHead", "slotHead", "dropHead", "headLine", "none", "more", "legend" }) do ui[k]:Hide() end
+    for _, t in ipairs(ui.tips) do t:Hide() end
     for _, r in ipairs(ui.rows) do r:Hide() end
     for _, r in ipairs(ui.loot) do r:Hide() end
 end
@@ -338,13 +375,17 @@ function BL:Render(parent, key, x, y, width)
     local dx, dw = x + BL.LIST_W + 10, width - BL.LIST_W - 10
     BL.PlaceBox(parent, ui.detailBox, dx, y, dw, height)
     local mx, my = dx + 14, y + 12
+    local tips = picked and BL.Tips(picked.e, picked.name)
+    local MH = tips and BL.MODEL_H_TIPS or BL.MODEL_H
     ui.modelBg:ClearAllPoints(); ui.modelBg:SetPoint("TOPLEFT", parent, "TOPLEFT", mx, -my)
-    ui.modelBg:SetSize(BL.MODEL_W, BL.MODEL_H); ui.modelBg:Show()
+    ui.modelBg:SetSize(BL.MODEL_W, MH); ui.modelBg:Show()
+    ui.model:SetSize(BL.MODEL_W - 2, MH - 2)
     ui.model:ClearAllPoints(); ui.model:SetPoint("TOPLEFT", parent, "TOPLEFT", mx + 1, -(my + 1))
     ui.state = nil
     if not picked then
         for _, k in ipairs({ "model", "unknown", "modelNote", "bossName", "bossLine", "lootHead", "slotHead", "dropHead",
-                             "headLine", "more" }) do ui[k]:Hide() end
+                             "headLine", "more", "legend" }) do ui[k]:Hide() end
+        for _, t in ipairs(ui.tips) do t:Hide() end
         for _, r in ipairs(ui.loot) do r:Hide() end
         placeText(ui.none, parent, dx + 14, y + 14, dw - 28)
         BL._shown = nil
@@ -373,13 +414,29 @@ function BL:Render(parent, key, x, y, width)
         ui.modelNote:SetText("not seen in the game yet")
     end
     placeText(ui.modelNote, parent, mx, my + 6, BL.MODEL_W)
-    placeText(ui.bossName, parent, mx, my + BL.MODEL_H + 10, BL.MODEL_W)
-    ui.bossName:SetText(picked.name)
-    placeText(ui.bossLine, parent, mx, my + BL.MODEL_H + 34, BL.MODEL_W)
+    -- name, level and kills in one line (decision 1016)
+    placeText(ui.bossName, parent, mx, my + MH + 10, BL.MODEL_W)
     local bits = {}
-    if picked.level then bits[#bits + 1] = picked.level end
+    if picked.level then bits[#bits + 1] = (picked.level:gsub("^Level ", "Lvl ")) end
     bits[#bits + 1] = BL.KillText(picked.kills, picked.rare)
     ui.bossLine:SetText(table.concat(bits, "  ·  "))
+    ui.bossLine:Hide()
+    ui.bossName:SetText(picked.name .. "  |cffbaad96" .. table.concat(bits, "  ·  ") .. "|r")
+    -- the tips
+    local prev = ui.bossName
+    for i, t in ipairs(ui.tips) do
+        local line = tips and tips[i]
+        if line then
+            t:ClearAllPoints()
+            t:SetPoint("TOPLEFT", prev, "BOTTOMLEFT", 0, i == 1 and -10 or -6)
+            t:SetWidth(BL.MODEL_W)
+            t:SetText("|cffffd100•|r " .. line)
+            t:Show()
+            prev = t
+        else
+            t:Hide()
+        end
+    end
     -- the loot
     local lx = mx + BL.MODEL_W + 16
     local lw = dx + dw - 14 - lx
@@ -387,7 +444,10 @@ function BL:Render(parent, key, x, y, width)
     if LP() then LP().loading = (LP().loading or 0) + loading end
     placeText(ui.lootHead, parent, lx, my + 2, 200)
     ui.lootHead:SetText(#loot > 0 and ("Loot (" .. #loot .. ")") or "Loot")
-    placeText(ui.slotHead, parent, lx + 296, my + 2, 120)
+    local slotX = lw - 70 - 10 - BL.SLOT_W
+    placeText(ui.slotHead, parent, lx + slotX, my + 2, BL.SLOT_W)
+    placeText(ui.legend, parent, lx + 90, my + 2, slotX - 100)
+    ui.legend:SetText("|cff6fd36fgreen|r = you can wear it   |cffe06050red|r = you can't")
     ui.dropHead:ClearAllPoints(); ui.dropHead:SetPoint("TOPLEFT", parent, "TOPLEFT", lx + lw - 70, -(my + 2)); ui.dropHead:SetWidth(70); ui.dropHead:Show()
     ui.headLine:ClearAllPoints(); ui.headLine:SetPoint("TOPLEFT", parent, "TOPLEFT", lx, -(my + 18)); ui.headLine:SetSize(lw, 1); ui.headLine:Show()
     local fit = math.max(1, math.floor((height - 12 - 20 - 20) / BL.LOOT_ROW))
@@ -404,6 +464,17 @@ function BL:Render(parent, key, x, y, width)
         local it = loot[i]
         r:ClearAllPoints(); r:SetPoint("TOPLEFT", parent, "TOPLEFT", lx, -(my + 20 + (shown - 1) * BL.LOOT_ROW))
         r:SetWidth(lw)
+        r.name:SetWidth(slotX - 46)
+        r.slot:ClearAllPoints(); r.slot:SetPoint("LEFT", r, "LEFT", slotX, 0)
+        local wear = BL.Wear(it)
+        if wear then
+            local c, ec = WEAR[wear], WEAR_EDGE[wear]
+            r.tint:SetColorTexture(c[1], c[2], c[3], c[4]); r.tint:Show()
+            r.mark:SetColorTexture(ec[1], ec[2], ec[3], 1); r.mark:Show()
+        else
+            r.tint:Hide(); r.mark:Hide()
+        end
+        r.omqWear = wear
         LP().SetRewardIcon(r.icon, it)
         if it.loading then
             r.name:SetText("..."); r.name:SetTextColor(GREY[1], GREY[2], GREY[3])
@@ -413,6 +484,8 @@ function BL:Render(parent, key, x, y, width)
             r.name:SetTextColor(cr, cg, cb)
         end
         r.slot:SetText(it.slot or "")
+        local sc = wear == "no" and WEAR_EDGE.no or DIM
+        r.slot:SetTextColor(sc[1], sc[2], sc[3])
         r.drop:SetText(BL.DroppedText(it.dropped))
         local dc = (it.dropped and it.dropped > 0) and SAND or GREY
         r.drop:SetTextColor(dc[1], dc[2], dc[3])
@@ -420,11 +493,12 @@ function BL:Render(parent, key, x, y, width)
     end
     for i = shown + 1, #ui.loot do ui.loot[i]:Hide() end
     if #loot == 0 then
+        ui.legend:Hide()
         placeText(ui.none, parent, lx, my + 30, lw)
         ui.none:SetText(e.unknown and "Loot not known yet" or "No known loot")
     end
     BL._shown = { npc = e.npc, name = picked.name, n = #loot, loading = loading, level = picked.level,
-                  note = #loot == 0 and ui.none:GetText() or nil, kills = picked.kills }
+                  note = #loot == 0 and ui.none:GetText() or nil, kills = picked.kills, tips = tips and #tips or 0 }
     if maxLoot > 0 then
         placeText(ui.more, parent, lx, my + 20 + fit * BL.LOOT_ROW + 4, lw)
         ui.more:SetText(string.format("%d-%d of %d", loff + 1, loff + shown, #loot))
