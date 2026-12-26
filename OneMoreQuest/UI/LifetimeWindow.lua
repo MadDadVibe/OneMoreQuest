@@ -17,6 +17,7 @@ local ROW_H = 16
 local MEDAL = { { 0.89, 0.71, 0.29 }, { 0.76, 0.79, 0.82 }, { 0.79, 0.51, 0.31 } }
 local MEDAL_OTHER = { 0.42, 0.45, 0.51 }
 W.WIDTH = WIDTH
+W.TOP = -90 -- default place: top edge 90 px below the screen top
 
 -- tab icons per section heading (Stats/Ranking.lua); Overview first
 W.TAB_ICON = { ["Overview"] = "Tab_crown", ["Time and gold"] = "Tab_clock", ["Experience"] = "Tab_orb",
@@ -149,6 +150,12 @@ end
 -- Frames
 ----------------------------------------------------------------------
 local frame
+
+-- the top edge never moves: hang the window by its top left corner before it changes height
+local function pinTop()
+    local S = skin()
+    if S and S.PinTop then return S.PinTop(frame) end
+end
 local tiles, cards, tabBtns = {}, {}, {}
 W._ui = { tiles = tiles, cards = cards, tabs = tabBtns }
 
@@ -403,6 +410,7 @@ function W:Render()
     y = rowTop - rowH
     local bodyH = -y
     frame.body:SetSize(WIDTH - PAD * 2, bodyH)
+    pinTop()
     frame:SetSize(WIDTH, STRIP_H + TABS_H + PAD + bodyH + PAD + FOOT_H)
 end
 
@@ -414,9 +422,10 @@ local function build()
     frame:SetMovable(true)
     frame:EnableMouse(true)
     frame:SetSize(WIDTH, 400)
-    frame:SetPoint("CENTER")
+    -- hangs by its top edge (W.TOP below the screen top), so a longer tab only grows downward
+    frame:SetPoint("TOP", UIParent, "TOP", 0, W.TOP)
     local p = OMQ.db and OMQ.db.lifetimeWindow
-    if p then frame:ClearAllPoints(); frame:SetPoint(p[1], UIParent, p[2], p[3], p[4]) end
+    if p and p[1] == "TOPLEFT" then frame:ClearAllPoints(); frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p[3], p[4]) end
     if S then S.Window(frame); S.Strip(frame, STRIP_H)
     else
         local bg = frame:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.059, 0.047, 0.035, 0.97)
@@ -425,13 +434,14 @@ local function build()
     -- head strip: drag handle, title, info, Session | Lifetime, close
     local bar = CreateFrame("Frame", nil, frame)
     bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT"); bar:SetHeight(STRIP_H)
+    frame.bar = bar
     bar:EnableMouse(true)
     bar:RegisterForDrag("LeftButton")
     bar:SetScript("OnDragStart", function() frame:StartMoving() end)
     bar:SetScript("OnDragStop", function()
         frame:StopMovingOrSizing()
-        local point, _, rel, x, y = frame:GetPoint()
-        if OMQ.db then OMQ.db.lifetimeWindow = { point or "CENTER", rel or "CENTER", x or 0, y or 0 } end
+        local l, t = pinTop()
+        if OMQ.db and l then OMQ.db.lifetimeWindow = { "TOPLEFT", "BOTTOMLEFT", l, t } end
     end)
     frame.title = text(bar, 17, GOLD(), true); frame.title:SetPoint("LEFT", 12, 0); frame.title:SetText("Statistics")
     local close = S and S.Close(bar, function() W:Hide() end) or CreateFrame("Button", nil, bar)

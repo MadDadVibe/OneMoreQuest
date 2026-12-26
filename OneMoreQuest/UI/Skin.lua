@@ -80,6 +80,17 @@ function S.Window(f, alpha)
     return bg, edges
 end
 
+-- Window rule (MadDadVibe 2026-12-26): the top edge of a window never moves. Hang the window by its top left
+-- corner where it is now, so a new height only makes it longer at the bottom. Returns the corner (left, top).
+function S.PinTop(f)
+    local l = f.GetLeft and f:GetLeft()
+    local t = f.GetTop and f:GetTop()
+    if type(l) ~= "number" or type(t) ~= "number" then return end
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+    return l, t
+end
+
 -- the head strip at the top of a window (inside the edge)
 function S.Strip(f, h)
     local t = S.Tex(f, "BACKGROUND", S.STRIP, 1, -7)
