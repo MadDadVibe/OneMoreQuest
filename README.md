@@ -25,7 +25,7 @@ Design mockups made while building the addon (some still with German texts); the
 
 ### Playing together
 - **One more quest?** `/omq` starts a vote: one more quest or bed time. If it is one more quest, the arrow leads the group to the next quest every dad has (its objectives, or the turn-in once all are done), or to a new one everybody can take. Bed time hands out titles for the session.
-- **Group statistics** for the session, ranked between the dads: XP per hour, levels, gold, yards walked and on follow, damage share, killing blows, deaths, near deaths, fights started and more, plus lifetime statistics of every character.
+- **Group statistics** for the session, ranked between the dads: XP per hour, levels, gold, yards walked and on follow, damage share, killing blows, deaths, near deaths, fights started and more, plus lifetime statistics of every character. Shown in one statistics window with tabs, every statistic as a tile with its own icon and the ranking of all dads; the hover over the minimap icon shows a short summary.
 - **Level 60 forecast:** time to level 60 at your own pace and against a reference, as played hours and real days (`/omq lvl60`). `/omq played` shows played time without AFK and capital city time.
 - **Quest sharing:** quests are shared and accepted automatically between dads up to 5 levels apart; when the whole group is in one zone, the quests of that zone are shared.
 - **Group quest tracker** with every dad's progress on shared quests.
