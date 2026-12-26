@@ -677,6 +677,109 @@ function A.MarkEscorts(stops)
 end
 
 ----------------------------------------------------------------------
+-- Kill places (decision 1022)
+----------------------------------------------------------------------
+-- Where a quest of the run kills mobs (Data/KillQuests.lua: kills, or items only mobs drop), the other objectives
+-- within A.KILL_YD wait until that quest is picked up: both are done in one visit and the same mobs are not killed
+-- twice (Riverglades: the Rotflesh Mushrooms of It Takes Guts lie in the cave of Might Makes Right, which opens only
+-- at the end of the Sunnyglade chain). Only for a kill quest the run still picks up, and never when the wait makes a
+-- loop (the kill quest needs the other quest first): then that wait goes. s.with = { qid } - after the pick up of those.
+A.KILL_YD = 200
+function A.Kills(s)
+    local k = OMQ.KillQuests and OMQ.KillQuests[s.qid]
+    if not k or s.kind ~= "o" then return false end
+    if k == true or not s.oi then return true end
+    for _, j in ipairs(s.oi) do for _, x in ipairs(k) do if x == j then return true end end end
+    return false
+end
+
+local function placesOf(s)
+    local t = { s.place }
+    for _, x in ipairs(s.alts or {}) do t[#t + 1] = x end
+    return t
+end
+
+-- can the stops be put in any order that keeps every rule and the room in the log (free)? (a loop: false)
+function A.Ordered(stops, free)
+    local rank = { p = 1, w = 2, o = 2, t = 3 }
+    local total, open, left = {}, {}, {}
+    for _, s in ipairs(stops) do
+        total[s.qid] = (total[s.qid] or 0) + 1
+        local o = open[s.qid] or { 0, 0, 0 }; open[s.qid] = o
+        o[rank[s.kind]] = o[rank[s.kind]] + 1
+        left[#left + 1] = s
+    end
+    local seen = {}
+    local function all(n) return not total[n] or (seen[n] or 0) >= total[n] end
+    local function may(s)
+        for _, n in ipairs(s.needs or {}) do if not all(n) then return false end end
+        for _, n in ipairs(s.wait or {}) do if not all(n) then return false end end
+        for _, n in ipairs(s.clear or {}) do if open[n] and open[n][2] > 0 then return false end end
+        for _, n in ipairs(s.with or {}) do if open[n] and open[n][1] > 0 then return false end end
+        if s.after and open[s.after] and open[s.after][3] > 0 then return false end
+        local o = open[s.qid]
+        for k = 1, rank[s.kind] - 1 do if o[k] > 0 then return false end end
+        return true
+    end
+    local room = free or math.huge
+    while #left > 0 do
+        local hit                                        -- what gives room back first, a pick up only with room
+        for i, s in ipairs(left) do if s.kind ~= "p" and may(s) then hit = i; break end end
+        if not hit and room > 0 then for i, s in ipairs(left) do if may(s) then hit = i; break end end end
+        if not hit then return false end
+        local s = table.remove(left, hit)
+        if s.kind == "p" then room = room - 1 elseif s.kind == "t" then room = room + 1 end
+        seen[s.qid] = (seen[s.qid] or 0) + 1
+        local o = open[s.qid]; o[rank[s.kind]] = o[rank[s.kind]] - 1
+    end
+    return true
+end
+
+function A.MarkKills(stops, free)
+    local picks, kills = {}, {}
+    for _, s in ipairs(stops) do
+        s.with = nil
+        if s.kind == "p" then picks[s.qid] = true end
+    end
+    for _, s in ipairs(stops) do if picks[s.qid] and A.Kills(s) and s.place then kills[#kills + 1] = s end end
+    if #kills == 0 then return end
+    local pairs_ = {}                                   -- { stop, kill quest }
+    for _, s in ipairs(stops) do
+        if s.kind == "o" and s.place and not s.late then
+            local mine = placesOf(s)
+            for _, k in ipairs(kills) do
+                if k.qid ~= s.qid then
+                    local near = false
+                    for _, a in ipairs(mine) do
+                        for _, b in ipairs(placesOf(k)) do
+                            if A.SegDist(a, b) <= A.KILL_YD then near = true; break end
+                        end
+                        if near then break end
+                    end
+                    if near then
+                        local dup = false
+                        for _, w in ipairs(s.with or {}) do if w == k.qid then dup = true end end
+                        if not dup then s.with = s.with or {}; s.with[#s.with + 1] = k.qid; pairs_[#pairs_ + 1] = { s, k.qid } end
+                    end
+                end
+            end
+        end
+    end
+    if #pairs_ == 0 or A.Ordered(stops, free) then return end
+    -- a loop: take the waits one by one and keep those that leave an order
+    for _, s in ipairs(stops) do s.with = nil end
+    for _, pr in ipairs(pairs_) do
+        local s = pr[1]
+        s.with = s.with or {}
+        s.with[#s.with + 1] = pr[2]
+        if not A.Ordered(stops, free) then
+            table.remove(s.with)
+            if #s.with == 0 then s.with = nil end
+        end
+    end
+end
+
+----------------------------------------------------------------------
 -- Order: never more quests than the log holds
 ----------------------------------------------------------------------
 -- free = room in the log now; a pick up takes a place, a turn-in gives one back
@@ -773,6 +876,7 @@ function A.Nearest(pos, stops, free, d)
         for _, n in ipairs(s.clear or {}) do if open[n] and open[n][2] > 0 then return false end end
         for _, n in ipairs(s.needs or {}) do if total[n] and (seen[n] or 0) < total[n] then return false end end
         for _, n in ipairs(s.wait or {}) do if total[n] and (seen[n] or 0) < total[n] then return false end end   -- 630
+        for _, n in ipairs(s.with or {}) do if open[n] and open[n][1] > 0 then return false end end    -- 1022
         local o, r = open[s.qid], rank[s.kind]
         for k = 1, r - 1 do if o[k] > 0 then return false end end      -- the quest's own stops in their order: p, o, t
         if s.kind == "p" and room <= 0 then return false end
@@ -814,6 +918,7 @@ function A.Insert(pos, stops, free, key, d)
     d = d or ways()
     local byQ, qids, late, needed = {}, {}, {}, {}
     for _, s in ipairs(stops) do for _, n in ipairs(s.needs or {}) do needed[n] = true end; for _, n in ipairs(s.wait or {}) do needed[n] = true end end
+    for _, s in ipairs(stops) do for _, n in ipairs(s.with or {}) do needed[n] = true end end
     for _, s in ipairs(stops) do
         if s.late and not needed[s.qid] then late[#late + 1] = s
         else
@@ -835,6 +940,7 @@ function A.Insert(pos, stops, free, key, d)
             for _, n in ipairs(s.needs or {}) do if byQ[n] and not placed[n] then return false end end
             for _, n in ipairs(s.clear or {}) do if byQ[n] and not placed[n] then return false end end
             for _, n in ipairs(s.wait or {}) do if byQ[n] and not placed[n] then return false end end
+            for _, n in ipairs(s.with or {}) do if byQ[n] and not placed[n] then return false end end
         end
         return true
     end
@@ -1255,6 +1361,7 @@ function A.Build(zone, pos, log, who, skip, allow, members, noOrder, quick)
     end
     A.MarkEscorts(ctx.stops)
     local free = R().FreeSlots(log)
+    A.MarkKills(ctx.stops, free)                               -- decision 1022
     info.free = free
     info.logFull = info.new > free
     A.MarkEarly(ctx.stops, zone, allow)
@@ -1449,19 +1556,26 @@ function A.Refresh()
             if (s.glue or nil) ~= (k.glue or nil) then s.glue = k.glue; repaired = true end
         end
     end
+    local kills = {}                                   -- the waits at kill places (1022), per objective stop
+    local function okey(s) return s.qid .. s.kind .. table.concat(s.oi or {}, ",") end
+    for _, s in ipairs(plan.stops) do if s.kind == "o" then kills[okey(s)] = s end end
+    for _, s in ipairs(r.stops) do
+        local k = s.kind == "o" and kills[okey(s)]
+        if k and not r.group and not same(s.with, k.with) then s.with = k.with; repaired = true end
+    end
     -- a quest of the run that had no objective stop gets the one the plan knows now (a learned place, 620)
     local hasObj = {}
     for _, s in ipairs(r.stops) do if s.kind == "o" or s.kind == "w" then hasObj[s.qid] = true end end
     for _, s in ipairs(plan.stops) do
         local q = r.quests[s.qid]
         if s.kind == "o" and q and not q.done and not q.dropped and not q.objDone and not hasObj[s.qid] and not r.group then
-            stops[#stops + 1] = { qid = s.qid, kind = "o", place = s.place, goal = s.goal or "turnin", oi = s.oi, wait = s.wait }
+            stops[#stops + 1] = { qid = s.qid, kind = "o", place = s.place, goal = s.goal or "turnin", oi = s.oi, wait = s.wait, with = s.with }
         end
     end
     for _, s in ipairs(plan.stops) do
         if add[s.qid] then
             stops[#stops + 1] = { qid = s.qid, kind = s.kind, place = s.place, goal = s.goal or "turnin", needs = s.needs, late = s.late,
-                                  clear = s.clear, glue = s.glue, oi = s.oi, wait = s.wait }
+                                  clear = s.clear, glue = s.glue, oi = s.oi, wait = s.wait, with = s.with }
         end
     end
     if #stops == 0 and not repaired then return 0 end
