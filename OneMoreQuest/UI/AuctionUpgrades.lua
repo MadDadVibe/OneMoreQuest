@@ -93,7 +93,7 @@ local function makeTile(parent)
     local t = CreateFrame("Button", nil, parent)
     t:SetSize(U.TILE_W, U.TILE_H)
     t:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    t.bg = t:CreateTexture(nil, "BACKGROUND"); t.bg:SetAllPoints(); t.bg:SetColorTexture(0.11, 0.122, 0.153, 1)
+    t.bg = t:CreateTexture(nil, "BACKGROUND"); t.bg:SetAllPoints(); t.bg:SetColorTexture(0.11, 0.083, 0.05, 1)
     t.hl = t:CreateTexture(nil, "HIGHLIGHT"); t.hl:SetAllPoints(); t.hl:SetColorTexture(1, 1, 1, 0.06)
     t.icon = t:CreateTexture(nil, "ARTWORK"); t.icon:SetSize(30, 30); t.icon:SetPoint("LEFT", 4, 0)
     t.name = b._fs(t, "GameFontHighlightSmall"); t.name:SetPoint("TOPLEFT", t.icon, "TOPRIGHT", 5, -1); t.name:SetWidth(U.TILE_W - 42)
@@ -133,7 +133,7 @@ local function build(panel)
         ui.limits[i] = btn
         x = x + w + 4
     end
-    ui.head = b._fs(ui, "GameFontHighlight", 0.79, 0.8, 0.84); ui.head:SetPoint("TOPLEFT", 16, -2); ui.head:SetWidth(348)
+    ui.head = b._fs(ui, "GameFontHighlight", 0.8, 0.76, 0.66); ui.head:SetPoint("TOPLEFT", 16, -2); ui.head:SetWidth(348)
     ui.note = b._fs(ui, "GameFontDisableSmall"); ui.note:SetWidth(348)
     ui.offset = 0
     ui:EnableMouseWheel(true)
@@ -282,8 +282,8 @@ function U.Render(panel, top)
     for i, btn in ipairs(ui.limits) do
         btn:Show()
         local on = b.LIMITS[i] == lim
-        if on then btn.bg:SetColorTexture(0.89, 0.71, 0.29, 1); btn.text:SetTextColor(0.07, 0.07, 0.08)
-        else btn.bg:SetColorTexture(0.2, 0.21, 0.25, 1); btn.text:SetTextColor(0.93, 0.93, 0.95) end
+        if on then btn.bg:SetColorTexture(0.23, 0.165, 0.04, 1); btn.text:SetTextColor(1, 0.82, 0)
+        else btn.bg:SetColorTexture(0.13, 0.1, 0.06, 1); btn.text:SetTextColor(0.91, 0.85, 0.69) end
     end
     local SC = OMQ.Score
     local class = SC and SC.MyClass() or select(2, UnitClass("player"))

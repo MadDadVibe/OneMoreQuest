@@ -511,10 +511,10 @@ local function build(panel)
     local fs = B()._fs
     ui = CreateFrame("Frame", nil, panel)
     if panel.box then ui:SetFrameLevel(panel.box:GetFrameLevel() + 2) end
-    ui.head = fs(ui, "GameFontHighlight", 0.79, 0.8, 0.84); ui.head:SetWidth(348)
+    ui.head = fs(ui, "GameFontHighlight", 0.8, 0.76, 0.66); ui.head:SetWidth(348)
     local inv = CreateFrame("Button", nil, ui)
     inv:SetSize(170, 24)
-    inv.bg = inv:CreateTexture(nil, "BACKGROUND"); inv.bg:SetAllPoints(); inv.bg:SetColorTexture(0.08, 0.086, 0.11, 1)
+    inv.bg = inv:CreateTexture(nil, "BACKGROUND"); inv.bg:SetAllPoints(); inv.bg:SetColorTexture(0.075, 0.057, 0.036, 1)
     inv.text = fs(inv, "GameFontNormal", 0.95, 0.82, 0.48); inv.text:SetPoint("LEFT", 8, 0)
     inv:EnableMouseWheel(true)
     inv:SetScript("OnMouseWheel", function(_, dlt)
@@ -537,8 +537,8 @@ local function build(panel)
     ui.box = box
     local spread = CreateFrame("Button", nil, ui)
     spread:SetSize(90, 24)
-    spread.bg = spread:CreateTexture(nil, "BACKGROUND"); spread.bg:SetAllPoints(); spread.bg:SetColorTexture(0.2, 0.21, 0.25, 1)
-    spread.text = fs(spread, "GameFontNormal", 0.93, 0.93, 0.95); spread.text:SetPoint("CENTER"); spread.text:SetText("Spread")
+    spread.bg = spread:CreateTexture(nil, "BACKGROUND"); spread.bg:SetAllPoints(); spread.bg:SetColorTexture(0.13, 0.1, 0.06, 1)
+    spread.text = fs(spread, "GameFontNormal", 0.91, 0.85, 0.69); spread.text:SetPoint("CENTER"); spread.text:SetText("Spread")
     spread:SetScript("OnClick", function() FF.Spread(); AH().Refresh(); AH().Pump() end)
     spread:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
@@ -579,13 +579,13 @@ local function build(panel)
     big.title = fs(big, "GameFontNormalLarge", 0.95, 0.82, 0.48); big.title:SetPoint("LEFT", 10, 0)
     big:SetScript("OnClick", function() FF.BuyNext(); AH().Refresh() end)
     ui.big = big
-    ui.sum = fs(ui, "GameFontHighlightSmall", 0.79, 0.8, 0.84); ui.sum:SetWidth(348); ui.sum:SetJustifyH("LEFT")
+    ui.sum = fs(ui, "GameFontHighlightSmall", 0.8, 0.76, 0.66); ui.sum:SetWidth(348); ui.sum:SetJustifyH("LEFT")
     local hist = CreateFrame("Button", nil, ui)
     hist:SetSize(90, 20)
     hist.text = fs(hist, "GameFontNormalSmall", 0.95, 0.82, 0.48); hist.text:SetPoint("LEFT"); hist.text:SetText("History")
     hist:SetScript("OnClick", function() ui.showHist = not ui.showHist; AH().Refresh() end)
     ui.hist, ui.showHist = hist, false
-    ui.histText = fs(ui, "GameFontHighlightSmall", 0.79, 0.8, 0.84); ui.histText:SetWidth(348); ui.histText:SetJustifyH("LEFT")
+    ui.histText = fs(ui, "GameFontHighlightSmall", 0.8, 0.76, 0.66); ui.histText:SetWidth(348); ui.histText:SetJustifyH("LEFT")
 end
 -- the lines of the History button: one per Faire, newest first
 function FF.HistoryLines()

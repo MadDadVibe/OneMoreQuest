@@ -8,6 +8,9 @@
 -- or "+" opens it again. Left of "-" the reset button (decision 883): after a Yes in the question the timer, mob XP,
 -- gold and dead bosses start again from zero (OMQ.DungeonWin.Restart). Drag to move; the place and the folded state are kept (OMQDB.dwin). /omq dwin reset puts it
 -- back. Option "Dungeon window" (options.dungeonWin). Numbers come from OMQ.DungeonWin (Stats/DungeonWin.lua).
+-- Decision 1017 (MadDadVibe): the look of the Flip Report / Mob Drops / Dungeon Check (UI/Skin.lua): head strip, the
+-- three numbers in boxes, "Bosses 4/10" with a thin bar, round portraits with a ring (gold = the next boss to fight,
+-- grey = dead), the loot box under a hover with name, level, kills and under each item how often it dropped (Mob Drops).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -26,6 +29,12 @@ U.POPUP = "OMQ_DUNGEON_WIN_RESET"
 
 local GOLD = { 1.00, 0.82, 0.00 }
 local TAN = { 0.72, 0.68, 0.60 }
+local function SK() return OMQ.Skin end
+U.TILE_H = 34
+U.BOSS_Y = -44              -- the "Bosses 4/10" line under the number boxes
+U.ICON_Y = -62              -- the first row of portraits
+U.DROP_H = 11               -- the drop count under a loot icon
+local RING_NEXT, RING_ALIVE, RING_DEAD = { 1, 0.82, 0 }, { 0.54, 0.43, 0.17 }, { 0.32, 0.3, 0.27 }
 local WIDTH = U.PAD * 2 + U.COLS * U.ICON + (U.COLS - 1) * U.GAP
 local MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
 local CROSS = "Interface\\RaidFrame\\ReadyCheck-NotReady"
@@ -40,7 +49,7 @@ local function call(f, ...)
 end
 
 local dragged = false
-local win, head, title, minBtn, resetBtn, line, body, stats, divider, rareHead, fly
+local win, head, title, minBtn, resetBtn, line, body, stats, divider, rareHead, fly, bossHead, bossCount, bossBar
 local icons, flyIcons = {}, {}
 local test                  -- the sample visit of /omq dwin test and when it ends
 U._icons, U._flyIcons = icons, flyIcons
@@ -78,18 +87,25 @@ end
 -- the icon frame that a loot strip of this icon hangs beside (the window, or the Dungeon Check, decision 531)
 local anchorOf = {}
 
-local function makeIcon(parent, size, anchor)
+local function makeIcon(parent, size, anchor, ring)
     size = size or U.ICON
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(size, size)
     anchorOf[b] = anchor
+    if ring then                -- decision 1017: a round ring around the portrait (the window's own icons only)
+        b.ring = b:CreateTexture(nil, "BACKGROUND", nil, -2)
+        b.ring:SetAllPoints()
+        b.ring:SetTexture(MASK)
+        b.ring:SetVertexColor(RING_ALIVE[1], RING_ALIVE[2], RING_ALIVE[3], 1)
+    end
     b.back = b:CreateTexture(nil, "BACKGROUND")
-    b.back:SetAllPoints()
+    if ring then b.back:SetPoint("TOPLEFT", 2, -2); b.back:SetPoint("BOTTOMRIGHT", -2, 2) else b.back:SetAllPoints() end
     b.back:SetColorTexture(0.02, 0.02, 0.03, 1)
     mask(b, b.back)
     b.tex = b:CreateTexture(nil, "ARTWORK")
-    b.tex:SetPoint("TOPLEFT", 2, -2)
-    b.tex:SetPoint("BOTTOMRIGHT", -2, 2)
+    local inset = ring and 3 or 2
+    b.tex:SetPoint("TOPLEFT", inset, -inset)
+    b.tex:SetPoint("BOTTOMRIGHT", -inset, inset)
     mask(b, b.tex)
     b.cross = b:CreateTexture(nil, "OVERLAY")
     b.cross:SetSize(size * 0.7, size * 0.7)
@@ -98,6 +114,13 @@ local function makeIcon(parent, size, anchor)
     b.cross:Hide()
     b:SetScript("OnEnter", function(self) U.ShowLoot(self) end)
     return b
+end
+-- decision 1017: the ring colour: "next" (gold), "dead" (grey) or alive (brown-gold)
+function U.Ring(b, kind)
+    if not (b and b.ring) then return end
+    local c = kind == "next" and RING_NEXT or (kind == "dead" and RING_DEAD or RING_ALIVE)
+    b.ring:SetVertexColor(c[1], c[2], c[3], 1)
+    b.omqRing = kind or "alive"
 end
 -- a boss icon for another window: hover shows the loot beside that window
 function U.MakeBossIcon(parent, size, anchor) return makeIcon(parent, size, anchor or parent) end
@@ -162,17 +185,13 @@ local function buildFly()
     fly:SetFrameStrata("FULLSCREEN_DIALOG")
     fly:SetClampedToScreen(true)
     fly:EnableMouse(true)
-    local bg = fly:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.07, 0.08, 0.105, 0.97)
-    local border = fly:CreateTexture(nil, "BACKGROUND", nil, -1)
-    border:SetPoint("TOPLEFT", -1, 1)
-    border:SetPoint("BOTTOMRIGHT", 1, -1)
-    border:SetColorTexture(0.48, 0.39, 0.2, 1)
-    fly.title = fly:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    local S = SK()
+    S.Panel(fly, S.BOX, S.EDGE, 0.98)
+    fly.title = S.Title(fly, 13)
     fly.title:SetPoint("TOPLEFT", 8, -8)
-    fly.note = fly:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    fly.note:SetPoint("TOPLEFT", 8, -24)
+    fly.note = S.Text(fly, 10, S.DIM)
+    fly.note:SetPoint("TOPLEFT", 8, -25)
+    fly.drops = {}
     fly:SetScript("OnUpdate", function() U.FlyTick() end)
     fly:Hide()
 end
@@ -218,6 +237,10 @@ function U.ShowLoot(b)
     if range then state = "|cff9aa0aa" .. lvl .. "|r  " .. state end
     local none = e.unknown and "loot not known yet" or "no known loot"
     fly.note:SetText(#e.items == 0 and (state .. "  |cff9aa0aa" .. none .. "|r") or state)
+    -- decision 1017: under each item how often it dropped from this boss for me and the dads (Mob Drops)
+    local BL = OMQ.BossList
+    local counts = {}
+    local step = U.LOOT_ICON + 4 + U.DROP_H
     for i, it in ipairs(list) do
         local ic = flyIcons[i]
         if not ic then
@@ -228,37 +251,55 @@ function U.ShowLoot(b)
         LP().SetRewardIcon(ic, it)
         local r, c = math.floor((i - 1) / U.LOOT_COLS), (i - 1) % U.LOOT_COLS
         ic:ClearAllPoints()
-        ic:SetPoint("TOPLEFT", fly, "TOPLEFT", 8 + c * (U.LOOT_ICON + 4), -42 - r * (U.LOOT_ICON + 4))
+        ic:SetPoint("TOPLEFT", fly, "TOPLEFT", 8 + c * (U.LOOT_ICON + 4), -42 - r * step)
         ic:Show()
+        local d = fly.drops[i]
+        if not d then
+            d = SK().Text(fly, 9, SK().DIM)
+            if d.SetJustifyH then d:SetJustifyH("CENTER") end
+            d:SetWidth(U.LOOT_ICON + 4)
+            fly.drops[i] = d
+        end
+        local n = BL and BL.Dropped and it.id and call(BL.Dropped, e.npc, it.id)
+        counts[i] = n
+        d:ClearAllPoints()
+        d:SetPoint("TOP", ic, "BOTTOM", 0, -1)
+        d:SetText(n and (n .. "x") or "")
+        d:Show()
     end
     for i = #list + 1, #flyIcons do flyIcons[i]:Hide() end
+    for i = #list + 1, #fly.drops do fly.drops[i]:Hide() end
     local rows = math.max(1, math.ceil(#list / U.LOOT_COLS))
     local w = math.max(150, 16 + U.LOOT_COLS * (U.LOOT_ICON + 4) - 4)
     for _, fs in ipairs({ fly.title, fly.note }) do
         local sw = call(fs.GetStringWidth, fs)
         if type(sw) == "number" and sw + 16 > w then w = math.ceil(sw + 16) end
     end
-    fly:SetSize(w, #list > 0 and (50 + rows * (U.LOOT_ICON + 4)) or 44)
+    fly:SetSize(w, #list > 0 and (50 + rows * step) or 44)
     -- directly under the icon (decision 531): the mouse goes straight down onto the items; the strip may
     -- cover the other icons for the time being
     fly:ClearAllPoints()
     fly:SetPoint("TOPLEFT", b, "BOTTOMLEFT", 0, 1)
     fly:Show()
     U._loot = { npc = e.npc, name = name, n = #list, loading = loading, level = lvl, kills = kills, title = head,
-                note = fly.note:GetText() }
+                note = fly.note:GetText(), drops = counts }
 end
 
 ----------------------------------------------------------------------
 -- The window
 ----------------------------------------------------------------------
+-- decision 1017: each number in its own dark box: the label small, the value gold in the title font
 local function statCol(i, label)
-    local x = U.PAD + (i - 1) * 78
-    local l = stats:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    l:SetPoint("TOPLEFT", stats, "TOPLEFT", x, 0)
+    local S = SK()
+    local tw = math.floor((WIDTH - U.PAD * 2 - 2 * U.GAP) / 3)
+    local box = S.Box(stats)
+    box:SetSize(tw, U.TILE_H)
+    box:SetPoint("TOPLEFT", stats, "TOPLEFT", U.PAD + (i - 1) * (tw + U.GAP), 0)
+    local l = S.Text(box, 10, S.DIM)
+    l:SetPoint("TOPLEFT", box, "TOPLEFT", 6, -4)
     l:SetText(label)
-    l:SetTextColor(TAN[1], TAN[2], TAN[3])
-    local v = stats:CreateFontString(nil, "OVERLAY", "GameFontHighlightLarge")
-    v:SetPoint("TOPLEFT", stats, "TOPLEFT", x, -14)
+    local v = S.Title(box, 14)
+    v:SetPoint("TOPLEFT", box, "TOPLEFT", 6, -16)
     return v
 end
 
@@ -305,35 +346,29 @@ local function build()
         local s = saved()
         if button == "LeftButton" and s and s.min then U.SetMin(false) end
     end)
-    local bg = win:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.07, 0.08, 0.105, 0.94)
-    local border = win:CreateTexture(nil, "BACKGROUND", nil, -1)
-    border:SetPoint("TOPLEFT", -1, 1)
-    border:SetPoint("BOTTOMRIGHT", 1, -1)
-    border:SetColorTexture(0.48, 0.39, 0.2, 1)
+    local S = SK()
+    S.Window(win, 0.96)
+    S.Strip(win, 28)
 
-    title = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    title:SetPoint("TOPLEFT", U.PAD, -8)
-    title:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-    line = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    title = S.Title(win, 15)
+    title:SetPoint("TOPLEFT", U.PAD, -7)
+    line = S.Text(win, 11, S.SAND)
     line:SetPoint("LEFT", title, "RIGHT", 8, 0)
-    minBtn = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-    minBtn:SetSize(22, 18)
-    minBtn:SetPoint("TOPRIGHT", -5, -4)
+    minBtn = S.Button(win, 22, 18, "-", 13)
+    minBtn:SetPoint("TOPRIGHT", -5, -5)
     minBtn:SetScript("OnClick", function()
         local s = saved()
         U.SetMin(not (s and s.min))
     end)
 
     -- decision 883: reset by hand, the automatic start does not always catch a new run
-    resetBtn = CreateFrame("Button", nil, win, "UIPanelButtonTemplate")
-    resetBtn:SetSize(22, 18)
+    resetBtn = S.Button(win, 22, 18)
     resetBtn:SetPoint("RIGHT", minBtn, "LEFT", -2, 0)
     local ri = resetBtn:CreateTexture(nil, "OVERLAY")
     ri:SetSize(12, 12)
     ri:SetPoint("CENTER", 0, 0)
     ri:SetTexture(U.RESET_ICON)
+    if ri.SetVertexColor then ri:SetVertexColor(GOLD[1], GOLD[2], GOLD[3]) end
     U._resetIcon, U._resetBtn = ri, resetBtn
     resetBtn:SetScript("OnClick", function() U.AskReset() end)
     resetBtn:SetScript("OnEnter", function(self)
@@ -346,26 +381,31 @@ local function build()
     resetBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
     body = CreateFrame("Frame", nil, win)
-    body:SetPoint("TOPLEFT", 0, -28)
-    body:SetPoint("TOPRIGHT", 0, -28)
+    body:SetPoint("TOPLEFT", 0, -34)
+    body:SetPoint("TOPRIGHT", 0, -34)
     body:SetHeight(1)
     stats = CreateFrame("Frame", nil, body)
     stats:SetPoint("TOPLEFT", 0, 0)
-    stats:SetSize(WIDTH, 34)
+    stats:SetSize(WIDTH, U.TILE_H)
     U._time = statCol(1, "Time")
     U._xp = statCol(2, "Mobs XP")
     U._gold = statCol(3, "Gold")
-    divider = body:CreateTexture(nil, "ARTWORK")
-    divider:SetPoint("TOPLEFT", U.PAD, -40)
+    -- decision 1017: "Bosses 4/10" with a thin bar; a line and "Rares" over the rares
+    bossHead = S.Title(body, 13, S.SAND)
+    bossHead:SetPoint("TOPLEFT", body, "TOPLEFT", U.PAD, U.BOSS_Y)
+    bossHead:SetText("Bosses")
+    bossCount = S.Text(body, 11, S.GOLD)
+    bossCount:SetPoint("LEFT", bossHead, "RIGHT", 6, 0)
+    bossBar = S.Bar(body, 110, 3)
+    bossBar:SetPoint("TOPRIGHT", body, "TOPRIGHT", -U.PAD, U.BOSS_Y - 6)
+    U._bossCount, U._bossBar = bossCount, bossBar
+    divider = S.Tex(body, "ARTWORK", S.LINE)
     divider:SetSize(WIDTH - U.PAD * 2, 1)
-    divider:SetColorTexture(0.48, 0.39, 0.2, 0.8)
-    rareHead = body:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    rareHead:SetText("Rare")
-    rareHead:SetTextColor(GOLD[1], GOLD[2], GOLD[3])
-    U._empty = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    U._empty:SetPoint("TOPLEFT", U.PAD, -50)
+    rareHead = S.Title(body, 12, S.DIM)
+    rareHead:SetText("Rares")
+    U._empty = S.Text(body, 11, S.DIM)
+    U._empty:SetPoint("TOPLEFT", U.PAD, U.ICON_Y)
     U._empty:SetText("Bosses show after the first dead boss")
-    U._empty:SetTextColor(0.6, 0.63, 0.68)
 
     local f = CreateFrame("Frame")
     f:RegisterEvent("GET_ITEM_INFO_RECEIVED")
@@ -431,20 +471,21 @@ function U.Texts(v)
     U._time:SetText(t)
     U._xp:SetText(xp)
     U._gold:SetText(g)
-    if v.done then U._time:SetTextColor(0.4, 0.85, 0.4) else U._time:SetTextColor(1, 1, 1) end
+    if v.done then U._time:SetTextColor(0.4, 0.85, 0.4) else U._time:SetTextColor(GOLD[1], GOLD[2], GOLD[3]) end
     line:SetText(t .. "  |cff9aa0aa·|r  " .. xp .. " XP  |cff9aa0aa·|r  " .. g)
     U._shown = { title = title:GetText(), time = t, xp = xp, gold = g, min = line:IsShown() }
 end
 
-local function placeRow(list, startIdx, y, dead)
+local function placeRow(list, startIdx, y, dead, nextNpc)
     for i, e in ipairs(list) do
         local idx = startIdx + i - 1
         local b = icons[idx]
-        if not b then b = makeIcon(body); icons[idx] = b end
+        if not b then b = makeIcon(body, nil, nil, true); icons[idx] = b end
         local r, c = math.floor((i - 1) / U.COLS), (i - 1) % U.COLS
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", body, "TOPLEFT", U.PAD + c * (U.ICON + U.GAP), y - r * (U.ICON + U.GAP))
         U.SetIcon(b, e, dead[e.npc])
+        U.Ring(b, dead[e.npc] and "dead" or ((nextNpc and e.npc == nextNpc) and "next" or "alive"))
     end
     local rows = math.ceil(#list / U.COLS)
     return y - rows * (U.ICON + U.GAP), startIdx + #list
@@ -469,20 +510,32 @@ function U.Refresh()
         body:Show()
         local bosses, rares = {}, {}
         if v.key then bosses, rares = w.Bosses(v.key) end
-        local y, idx = -48, 1
-        if #bosses == 0 and #rares == 0 then U._empty:Show(); y = -66 else U._empty:Hide() end
-        y, idx = placeRow(bosses, idx, y, v.dead or {})
+        local dead = v.dead or {}
+        -- decision 1017: the count of dead bosses and the next one to fight (the first alive boss of the list)
+        local down, nextNpc = 0, nil
+        for _, e in ipairs(bosses) do
+            if dead[e.npc] then down = down + 1 elseif not nextNpc then nextNpc = e.npc end
+        end
+        bossCount:SetText(down .. "/" .. #bosses)
+        SK().BarSet(bossBar, #bosses > 0 and down / #bosses or 0)
+        local y, idx = U.ICON_Y, 1
+        if #bosses == 0 and #rares == 0 then U._empty:Show(); y = U.ICON_Y - 18 else U._empty:Hide() end
+        y, idx = placeRow(bosses, idx, y, dead, nextNpc)
         if #rares > 0 then
+            divider:ClearAllPoints()
+            divider:SetPoint("TOPLEFT", body, "TOPLEFT", U.PAD, y - 2)
+            divider:Show()
             rareHead:ClearAllPoints()
-            rareHead:SetPoint("TOPLEFT", body, "TOPLEFT", U.PAD, y - 2)
+            rareHead:SetPoint("TOPLEFT", body, "TOPLEFT", U.PAD, y - 8)
             rareHead:Show()
-            y, idx = placeRow(rares, idx, y - 20, v.dead or {})
+            y, idx = placeRow(rares, idx, y - 26, dead)
         else
             rareHead:Hide()
+            divider:Hide()
         end
         for i = idx, #icons do icons[i]:Hide() end
-        win:SetSize(WIDTH, 28 - y + U.PAD - U.GAP)
-        U._layout = { bosses = #bosses, rares = #rares }
+        win:SetSize(WIDTH, 34 - y + U.PAD - U.GAP)
+        U._layout = { bosses = #bosses, rares = #rares, down = down, nextNpc = nextNpc }
     end
     U.Texts(v)
     win:Show()

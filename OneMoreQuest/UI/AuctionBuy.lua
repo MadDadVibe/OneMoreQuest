@@ -2177,7 +2177,7 @@ local function makeRow(parent, h)
     local r = CreateFrame("Button", nil, parent)
     r:SetSize(348, h)
     r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(0.11, 0.122, 0.153, 1)
+    r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetAllPoints(); r.bg:SetColorTexture(0.11, 0.083, 0.05, 1)
     r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(h - 8, h - 8); r.icon:SetPoint("LEFT", 4, 0)
     r.name = fs(r, "GameFontHighlight"); r.name:SetPoint("TOPLEFT", r.icon, "TOPRIGHT", 8, -1); r.name:SetWidth(240)
     if r.name.SetWordWrap then r.name:SetWordWrap(false) end
@@ -2193,7 +2193,7 @@ B._makeRow, B._fs, B._qColor = makeRow, fs, qColor      -- shared with the Shopp
 local function build(panel)
     ui = CreateFrame("Frame", nil, panel)
     if panel.box then ui:SetFrameLevel(panel.box:GetFrameLevel() + 2) end
-    ui.head = fs(ui, "GameFontHighlight", 0.79, 0.8, 0.84); ui.head:SetPoint("TOPLEFT", 16, -2); ui.head:SetWidth(348)
+    ui.head = fs(ui, "GameFontHighlight", 0.8, 0.76, 0.66); ui.head:SetPoint("TOPLEFT", 16, -2); ui.head:SetWidth(348)
     ui.sTitle = fs(ui, "GameFontNormal", 0.95, 0.82, 0.48); ui.sTitle:SetText("Stock up")
     ui.sRows = {}
     ui.offset = 0
@@ -2263,8 +2263,8 @@ local function build(panel)
     reset:SetSize(70, 20)
     reset.edge = reset:CreateTexture(nil, "BACKGROUND"); reset.edge:SetPoint("TOPLEFT", -1, 1); reset.edge:SetPoint("BOTTOMRIGHT", 1, -1)
     reset.edge:SetColorTexture(0.45, 0.37, 0.18, 1)
-    reset.bg = reset:CreateTexture(nil, "BORDER"); reset.bg:SetAllPoints(); reset.bg:SetColorTexture(0.2, 0.21, 0.25, 1)
-    reset.text = fs(reset, "GameFontNormalSmall", 0.93, 0.93, 0.95); reset.text:SetPoint("CENTER"); reset.text:SetText("Reset")
+    reset.bg = reset:CreateTexture(nil, "BORDER"); reset.bg:SetAllPoints(); reset.bg:SetColorTexture(0.13, 0.1, 0.06, 1)
+    reset.text = fs(reset, "GameFontNormalSmall", 0.91, 0.85, 0.69); reset.text:SetPoint("CENTER"); reset.text:SetText("Reset")
     reset.hl = reset:CreateTexture(nil, "HIGHLIGHT"); reset.hl:SetAllPoints(); reset.hl:SetColorTexture(1, 1, 1, 0.08)
     reset:SetScript("OnClick", function() B.ResetPicks() end)
     reset:SetScript("OnEnter", function(self)
@@ -2301,7 +2301,7 @@ local function build(panel)
     hb:SetFrameLevel((ui.GetFrameLevel and ui:GetFrameLevel() or 1) + 20)
     hb:SetSize(260, B.OWN_HITS * 20 + 6)
     hb:SetPoint("TOPRIGHT", box, "BOTTOMRIGHT", 0, -2)
-    hb.bg = hb:CreateTexture(nil, "BACKGROUND"); hb.bg:SetAllPoints(); hb.bg:SetColorTexture(0.05, 0.05, 0.07, 0.98)
+    hb.bg = hb:CreateTexture(nil, "BACKGROUND"); hb.bg:SetAllPoints(); hb.bg:SetColorTexture(0.045, 0.036, 0.027, 0.98)
     hb.rows = {}
     for i = 1, B.OWN_HITS do
         local h = CreateFrame("Button", nil, hb)

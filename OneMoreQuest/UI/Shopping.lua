@@ -389,7 +389,7 @@ local function button(parent, w, h)
     b:SetSize(w, h)
     b.edge = b:CreateTexture(nil, "BACKGROUND"); b.edge:SetPoint("TOPLEFT", -1, 1); b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
     b.edge:SetColorTexture(0.45, 0.37, 0.18, 1)
-    b.bg = b:CreateTexture(nil, "BORDER"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.08, 0.086, 0.11, 1)
+    b.bg = b:CreateTexture(nil, "BORDER"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.075, 0.057, 0.036, 1)
     b.hl = b:CreateTexture(nil, "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetColorTexture(1, 1, 1, 0.08)
     return b
 end
@@ -408,8 +408,8 @@ local function build(panel)
     ui.dd = dd
     local x = button(ui, 26, 26)
     x:SetPoint("LEFT", dd, "RIGHT", 6, 0)
-    x.bg:SetColorTexture(0.2, 0.21, 0.25, 1)
-    x.text = fs(x, "GameFontNormal", 0.93, 0.93, 0.95); x.text:SetPoint("CENTER"); x.text:SetText("X")
+    x.bg:SetColorTexture(0.13, 0.1, 0.06, 1)
+    x.text = fs(x, "GameFontNormal", 0.91, 0.85, 0.69); x.text:SetPoint("CENTER"); x.text:SetText("X")
     x:SetScript("OnClick", function() local l = S.Selected(); if l then S.Delete(l) end end)
     x:SetScript("OnEnter", function(self)
         if not GameTooltip then return end
@@ -422,11 +422,11 @@ local function build(panel)
     menu:SetPoint("TOPLEFT", dd, "BOTTOMLEFT", 0, -2)
     menu:SetSize(290, 10)
     menu:SetFrameLevel(ui:GetFrameLevel() + 30)
-    menu.bg = menu:CreateTexture(nil, "BACKGROUND"); menu.bg:SetAllPoints(); menu.bg:SetColorTexture(0.05, 0.055, 0.075, 0.98)
+    menu.bg = menu:CreateTexture(nil, "BACKGROUND"); menu.bg:SetAllPoints(); menu.bg:SetColorTexture(0.045, 0.036, 0.027, 0.98)
     menu.items = {}
     menu:Hide()
     S.menu = menu
-    ui.head = fs(ui, "GameFontHighlight", 0.79, 0.8, 0.84); ui.head:SetPoint("TOPLEFT", 16, -2); ui.head:SetWidth(348)
+    ui.head = fs(ui, "GameFontHighlight", 0.8, 0.76, 0.66); ui.head:SetPoint("TOPLEFT", 16, -2); ui.head:SetWidth(348)
     ui.vTitle = fs(ui, "GameFontNormal", 0.95, 0.82, 0.48); ui.vTitle:SetText("Buy at a vendor")
     ui.lines = {}
     for i = 1, S.ROWS do
@@ -460,7 +460,7 @@ local function build(panel)
     big:SetScript("OnClick", function() S.BuyNext() end)
     ui.big = big
     ui.hint = fs(ui, "GameFontDisableSmall"); ui.hint:SetWidth(348)
-    ui.empty = fs(ui, "GameFontHighlight", 0.79, 0.8, 0.84); ui.empty:SetWidth(348)
+    ui.empty = fs(ui, "GameFontHighlight", 0.8, 0.76, 0.66); ui.empty:SetWidth(348)
 end
 
 -- the menu: one line per list, the chosen one in gold
@@ -483,7 +483,7 @@ function S.ShowMenu()
         b.key = idOf(l)
         local who = S.OwnerText(l)
         b.text:SetText(who and (l.title .. " - for " .. who) or l.title)
-        if sel and l == sel then b.text:SetTextColor(0.95, 0.82, 0.48) else b.text:SetTextColor(0.93, 0.93, 0.95) end
+        if sel and l == sel then b.text:SetTextColor(0.95, 0.82, 0.48) else b.text:SetTextColor(0.91, 0.85, 0.69) end
         b:Show()
     end
     for i = #lists + 1, #menu.items do menu.items[i]:Hide() end

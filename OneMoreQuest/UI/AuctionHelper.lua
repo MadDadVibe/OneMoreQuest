@@ -602,7 +602,7 @@ end
 local function cancelButton(parent)
     local b = CreateFrame("Button", nil, parent)
     b:SetSize(110, 24)
-    b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.2, 0.21, 0.25, 1)
+    b.bg = b:CreateTexture(nil, "BACKGROUND"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.13, 0.1, 0.06, 1)
     b.hl = b:CreateTexture(nil, "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetColorTexture(1, 1, 1, 0.08)
     b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal"); b.text:SetPoint("CENTER"); b.text:SetText("Cancel scan")
     b:SetScript("OnClick", function() AH.CancelScan() end)
@@ -625,7 +625,7 @@ function AH.GameVeil(make)
     gameVeil:EnableMouse(true)
     if gameVeil.EnableMouseWheel then gameVeil:EnableMouseWheel(true) end
     local bg = gameVeil:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(); bg:SetColorTexture(0.03, 0.035, 0.05, 0.85)
+    bg:SetAllPoints(); bg:SetColorTexture(0.03, 0.024, 0.016, 0.85)
     gameVeil.big = fs(gameVeil, "GameFontNormalHuge", GOLD[1], GOLD[2], GOLD[3])
     gameVeil.big:SetPoint("CENTER", 0, 20); gameVeil.big:SetText("One More Quest reads the auction house")
     gameVeil.sub = fs(gameVeil, "GameFontHighlight", 0.8, 0.8, 0.85)
@@ -1206,26 +1206,30 @@ local function build()
     panel:SetSize(380, 300)
     panel:SetFrameStrata("HIGH")
     panel:EnableMouse(true)
-    local bg = panel:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints(); bg:SetColorTexture(0.086, 0.094, 0.122, 0.97)
-    local edge = panel:CreateTexture(nil, "BORDER")
-    edge:SetPoint("TOPLEFT"); edge:SetPoint("TOPRIGHT"); edge:SetHeight(2)
-    edge:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
-    local tag = fs(panel, "GameFontNormalSmall", GOLD[1], GOLD[2], GOLD[3])
-    tag:SetPoint("TOPLEFT", 16, -14); tag:SetText("AUCTION HELPER")
+    -- decision 1017: the look of the Flip Report (UI/Skin.lua): brown ground, 2 px edge, head strip with a coin and the
+    -- title in the title font; only the look changed, every tab, button and click works as before
+    local SK = OMQ.Skin
+    SK.Window(panel, 0.97)
+    SK.Strip(panel, 28)
+    local coin = panel:CreateTexture(nil, "ARTWORK")
+    coin:SetSize(18, 18); coin:SetPoint("TOPLEFT", 10, -6)
+    coin:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
+    panel.coin = coin
+    local tag = SK.Title(panel, 15)
+    tag:SetPoint("TOPLEFT", 34, -7); tag:SetText("Auction Helper")
     panel.tag = tag
     panel.scan = fs(panel, "GameFontNormalSmall", 0.95, 0.62, 0.25)       -- a scan is running (decision 286)
-    panel.scan:SetPoint("TOPRIGHT", -84, -14); panel.scan:SetText("Scanning - please wait..."); panel.scan:Hide()
+    panel.scan:SetPoint("TOPRIGHT", -84, -10); panel.scan:SetText("Scanning - please wait..."); panel.scan:Hide()
     -- the cover while the whole house is read (decision 343)
     local veil = CreateFrame("Frame", nil, panel)
     veil:SetAllPoints()
     veil:SetFrameLevel(panel:GetFrameLevel() + 20)
     veil:EnableMouse(true)
     local vbg = veil:CreateTexture(nil, "BACKGROUND")
-    vbg:SetAllPoints(); vbg:SetColorTexture(0.05, 0.055, 0.075, 0.97)
-    veil.big = fs(veil, "GameFontNormalHuge", GOLD[1], GOLD[2], GOLD[3])
+    vbg:SetAllPoints(); vbg:SetColorTexture(0.045, 0.036, 0.027, 0.97)
+    veil.big = fs(veil, "GameFontNormalHuge", GOLD[1], GOLD[2], GOLD[3]); SK.Font(veil.big, 26, SK.TITLE_FONT)
     veil.big:SetPoint("CENTER", 0, 10); veil.big:SetText("Scan running...")
-    veil.sub = fs(veil, "GameFontNormalSmall", 0.75, 0.75, 0.8)
+    veil.sub = fs(veil, "GameFontNormalSmall", 0.75, 0.71, 0.62)
     veil.sub:SetPoint("TOP", veil.big, "BOTTOM", 0, -10); veil.sub:SetText("reading the whole auction house")
     veil.cancel = cancelButton(veil)
     veil.cancel:SetPoint("TOP", veil.sub, "BOTTOM", 0, -14)
@@ -1235,9 +1239,10 @@ local function build()
     -- the small Flip / Auction Helper button (fix 753: was "Scan all", decision 290) and the header, which closes
     -- the helper on a right click
     local sa = CreateFrame("Button", nil, panel)
-    sa:SetSize(64, 18); sa:SetPoint("TOPRIGHT", -12, -10)
+    sa:SetSize(64, 18); sa:SetPoint("TOPRIGHT", -10, -5)
     sa:SetFrameLevel(panel:GetFrameLevel() + 5)
-    sa.bg = sa:CreateTexture(nil, "BACKGROUND"); sa.bg:SetAllPoints(); sa.bg:SetColorTexture(0.165, 0.141, 0.086, 1)
+    sa.bg = sa:CreateTexture(nil, "BACKGROUND"); sa.bg:SetAllPoints(); sa.bg:SetColorTexture(0.23, 0.165, 0.04, 1)
+    SK.Edges(sa, SK.EDGE, 1)
     sa.hl = sa:CreateTexture(nil, "HIGHLIGHT"); sa.hl:SetAllPoints(); sa.hl:SetColorTexture(1, 1, 1, 0.08)
     sa.text = sa:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); sa.text:SetPoint("CENTER"); sa.text:SetText("Flip")
     sa.text:SetTextColor(0.95, 0.82, 0.48)
@@ -1264,7 +1269,7 @@ local function build()
     panel.head = head
     -- Sell | Buy | Shopping as big tabs over a framed box (decisions 267, 551); the box holds the way of selling or
     -- buying (Fast | Select, Fill up | Single) as a segmented switch, and everything below it
-    local BOX = { 0.125, 0.135, 0.17 }
+    local BOX = { 0.09, 0.067, 0.04 }
     local box = CreateFrame("Frame", nil, panel)
     box:SetPoint("TOPLEFT", 10, -64); box:SetPoint("BOTTOMRIGHT", -10, 10)
     box.bg = box:CreateTexture(nil, "BACKGROUND"); box.bg:SetAllPoints(); box.bg:SetColorTexture(BOX[1], BOX[2], BOX[3], 1)
@@ -1329,7 +1334,7 @@ local function build()
     panel.fillBtn = segment("Fill up", "fill", 22, function() OMQ.AuctionBuy.SetMode("fill") end)
     panel.oneBtn = segment("Single", "single", 123, function() OMQ.AuctionBuy.SetMode("single") end)
     panel.Segment = segment                            -- the gold limit buttons of the Upgrades tab (decision 637)
-    panel.modeHint = fs(box, "GameFontHighlightSmall", 0.72, 0.74, 0.79)
+    panel.modeHint = fs(box, "GameFontHighlightSmall", 0.73, 0.68, 0.59)
     panel.modeHint:SetPoint("LEFT", panel.selBtn, "RIGHT", 12, 0); panel.modeHint:SetWidth(130)
     -- decision 845 (MadDadVibe): the flip helper's Sell tab has its own 2 h | 8 h | 24 h switch in place of the hint;
     -- it writes the game's own choice (cvar auctionHouseDurationDropdown), so both switches always say the same
@@ -1352,13 +1357,15 @@ local function build()
     fastUI = CreateFrame("Frame", nil, panel)
     fastUI:SetPoint("TOPLEFT", 0, -AH.HEAD); fastUI:SetPoint("BOTTOMRIGHT")
     fastUI:SetFrameLevel(box:GetFrameLevel() + 2)
-    fastUI.lead = fs(fastUI, "GameFontHighlight", 0.79, 0.8, 0.84); fastUI.lead:SetPoint("TOPLEFT", 16, -4)
-    fastUI.profit = fs(fastUI, "GameFontNormalHuge", 0.95, 0.82, 0.48); fastUI.profit:SetPoint("TOPLEFT", 16, -22)
+    fastUI.lead = fs(fastUI, "GameFontHighlight", 0.8, 0.76, 0.66); fastUI.lead:SetPoint("TOPLEFT", 16, -4)
+    fastUI.profit = fs(fastUI, "GameFontNormalHuge", 1, 0.82, 0); fastUI.profit:SetPoint("TOPLEFT", 16, -22)
+    SK.Font(fastUI.profit, 28, SK.TITLE_FONT)
     fastUI.clicks = fs(fastUI, "GameFontHighlight"); fastUI.clicks:SetPoint("TOPLEFT", 16, -56)
     -- decision 959 (MadDadVibe): next to the total value, what posting all of them costs (follows the 2/8/24 h switch)
-    fastUI.costLead = fs(fastUI, "GameFontHighlight", 0.79, 0.8, 0.84); fastUI.costLead:SetPoint("TOPRIGHT", -16, -4)
+    fastUI.costLead = fs(fastUI, "GameFontHighlight", 0.8, 0.76, 0.66); fastUI.costLead:SetPoint("TOPRIGHT", -16, -4)
     fastUI.costLead:SetJustifyH("RIGHT")
     fastUI.cost = fs(fastUI, "GameFontNormalLarge", 1, 0.45, 0.4); fastUI.cost:SetPoint("TOPRIGHT", -16, -24)
+    OMQ.Skin.Font(fastUI.cost, 17, OMQ.Skin.TITLE_FONT)
     fastUI.cost:SetJustifyH("RIGHT")
     fastUI.barBg = fastUI:CreateTexture(nil, "ARTWORK"); fastUI.barBg:SetPoint("TOPLEFT", 16, -78)
     fastUI.barBg:SetSize(348, 5); fastUI.barBg:SetColorTexture(0.23, 0.2, 0.14, 1)
@@ -1378,7 +1385,7 @@ local function build()
     post.name = fs(post, "GameFontHighlightSmall"); post.name:SetPoint("BOTTOMLEFT", post.icon, "BOTTOMRIGHT", 10, 2)
     post.name:SetWidth(210); if post.name.SetWordWrap then post.name:SetWordWrap(false) end
     -- right side: the price of one piece and of the whole stack (decision 268)
-    post.gain = fs(post, "GameFontHighlightSmall", 0.79, 0.8, 0.84); post.gain:SetPoint("TOPRIGHT", -10, -12); post.gain:SetJustifyH("RIGHT")
+    post.gain = fs(post, "GameFontHighlightSmall", 0.8, 0.76, 0.66); post.gain:SetPoint("TOPRIGHT", -10, -12); post.gain:SetJustifyH("RIGHT")
     post.stack = fs(post, "GameFontNormal", 0.95, 0.82, 0.48); post.stack:SetPoint("BOTTOMRIGHT", -10, 11); post.stack:SetJustifyH("RIGHT")
     post:SetScript("OnClick", function(_, button)
         if button == "RightButton" then AH.Skip(AH.Lists().fast[1]) else AH.PostNext() end
@@ -1392,14 +1399,15 @@ local function build()
     fastUI.post = post
     fastUI.hint = fs(fastUI, "GameFontDisableSmall"); fastUI.hint:SetPoint("TOPLEFT", 16, -158); fastUI.hint:SetWidth(348)
     fastUI.hint:SetText("|cfff2d27aMouse wheel down anywhere: post next|r - right click: skip")
-    fastUI.total = fs(fastUI, "GameFontHighlightSmall", 0.79, 0.8, 0.84); fastUI.total:SetWidth(348)
+    fastUI.total = fs(fastUI, "GameFontHighlightSmall", 0.8, 0.76, 0.66); fastUI.total:SetWidth(348)
     fastUI.done = fs(fastUI, "GameFontNormalLarge", 0.95, 0.82, 0.48); fastUI.done:SetPoint("TOPLEFT", 16, -8); fastUI.done:SetWidth(348)
+    OMQ.Skin.Font(fastUI.done, 16, OMQ.Skin.TITLE_FONT)
 
     -- select mode
     selUI = CreateFrame("Frame", nil, panel)
     selUI:SetPoint("TOPLEFT", 0, -AH.HEAD); selUI:SetPoint("BOTTOMRIGHT")
     selUI:SetFrameLevel(box:GetFrameLevel() + 2)
-    selUI.head = fs(selUI, "GameFontHighlight", 0.79, 0.8, 0.84); selUI.head:SetPoint("TOPLEFT", 16, -4)
+    selUI.head = fs(selUI, "GameFontHighlight", 0.8, 0.76, 0.66); selUI.head:SetPoint("TOPLEFT", 16, -4)
     selUI.offset = 0
     selUI:EnableMouseWheel(true)
     selUI:SetScript("OnMouseWheel", function(_, d)
@@ -1461,14 +1469,15 @@ end
 -- the open tab has the colour of the box and gold letters; the other one is dark with light grey letters
 local function paintTab(t, on)
     local B = panel.BOX
-    if on then t.bg:SetColorTexture(B[1], B[2], B[3], 1) else t.bg:SetColorTexture(0.055, 0.06, 0.078, 1) end
+    if on then t.bg:SetColorTexture(B[1], B[2], B[3], 1) else t.bg:SetColorTexture(0.045, 0.036, 0.024, 1) end
     t.top:SetShown(on)
-    if on then t.text:SetTextColor(0.98, 0.84, 0.45) else t.text:SetTextColor(0.68, 0.7, 0.75) end
+    if on then t.text:SetTextColor(0.98, 0.84, 0.45) else t.text:SetTextColor(0.66, 0.62, 0.54) end
 end
 -- the chosen segment: gold with black letters; the other one: dark grey with white letters
 local function paint(b, on)
-    if on then b.bg:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1) else b.bg:SetColorTexture(0.2, 0.21, 0.25, 1) end
-    if on then b.text:SetTextColor(0.07, 0.07, 0.08) else b.text:SetTextColor(0.93, 0.93, 0.95) end
+    if on then b.bg:SetColorTexture(0.23, 0.165, 0.04, 1) else b.bg:SetColorTexture(0.13, 0.1, 0.06, 1) end
+    if b.edge then if on then b.edge:SetColorTexture(0.84, 0.66, 0.2, 1) else b.edge:SetColorTexture(0.45, 0.37, 0.18, 1) end end   -- decision 1017
+    if on then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(0.91, 0.85, 0.69) end
 end
 AH.MODE_HINT = { fast = "one button, item after item", select = "pick item by item",
                  fill = "a click fills up to the target", single = "a click buys one piece" }
@@ -1516,7 +1525,7 @@ local function paintFlipButton()
     b.text:SetText(flip and "Auction Helper" or "Flip")
     local w = flip and 96 or 64
     b:SetWidth(w)
-    panel.tag:SetText(flip and "FLIP HELPER" or "AUCTION HELPER")
+    panel.tag:SetText(flip and "Flip Helper" or "Auction Helper")
     panel.scan:ClearAllPoints()
     panel.scan:SetPoint("TOPRIGHT", on and -(w + 20) or -12, -14)
 end
@@ -1702,7 +1711,7 @@ function AH.Refresh()
                 elseif e.useful then                                 -- my own consumable: a blue row (decision 282)
                     r.bg:SetColorTexture(0.07, 0.15, 0.22, e.skipped and 0.6 or 1)
                 else
-                    r.bg:SetColorTexture(first and 0.165 or 0.11, first and 0.141 or 0.122, first and 0.086 or 0.153, e.skipped and 0.6 or 1)
+                    r.bg:SetColorTexture(first and 0.165 or 0.11, first and 0.141 or 0.083, first and 0.086 or 0.05, e.skipped and 0.6 or 1)
                 end
                 r.icon:SetTexture(e.icon); r.icon:SetDesaturated(e.skipped and true or false)
                 r.count:SetText((e.qty or 1) > 1 and e.qty or "")

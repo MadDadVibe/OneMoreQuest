@@ -2062,7 +2062,7 @@ local function statsBuild(panel)
         r:SetPoint("TOPLEFT", 0, -(y + (i - 1) * 18)); r:SetSize(380, 18)
         r:EnableMouse(true)
         r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetPoint("TOPLEFT", 14, 0); r.bg:SetSize(352, 17)
-        r.bg:SetColorTexture(0.11, 0.122, 0.153, 1)
+        r.bg:SetColorTexture(0.11, 0.083, 0.05, 1)
         r.name = col(r, 18, 96, "LEFT")
         if r.name.SetWordWrap then r.name:SetWordWrap(false) end
         r.name:SetPoint("TOPLEFT", 18, -3)
@@ -2096,7 +2096,7 @@ function F.PaintStats()
     for _, b in ipairs(stats.tiles or {}) do
         b.value:SetText(vals[b.key] or "")
         if b.key == "today" then
-            if today < 0 then b.value:SetTextColor(1, 0.3, 0.3) elseif today > 0 then b.value:SetTextColor(0.3, 1, 0.4) else b.value:SetTextColor(0.93, 0.93, 0.95) end
+            if today < 0 then b.value:SetTextColor(1, 0.3, 0.3) elseif today > 0 then b.value:SetTextColor(0.3, 1, 0.4) else b.value:SetTextColor(0.91, 0.85, 0.69) end
         else b.value:SetTextColor(SGOLD[1], SGOLD[2], SGOLD[3]) end
     end
     for i, h in ipairs(F.Rows()) do
@@ -2105,8 +2105,8 @@ function F.PaintStats()
     end
     for _, b in ipairs(stats.views) do
         local on = b.view == F.statsView
-        if on then b.bg:SetColorTexture(SGOLD[1], SGOLD[2], SGOLD[3], 1) else b.bg:SetColorTexture(0.2, 0.21, 0.25, 1) end
-        if on then b.text:SetTextColor(0.07, 0.07, 0.08) else b.text:SetTextColor(0.93, 0.93, 0.95) end
+        if on then b.bg:SetColorTexture(0.23, 0.165, 0.04, 1) else b.bg:SetColorTexture(0.13, 0.1, 0.06, 1) end
+        if on then b.text:SetTextColor(1, 0.82, 0) else b.text:SetTextColor(0.91, 0.85, 0.69) end
     end
     local rows = F.DetailRows()
     local tv = F.statsView == "time"
@@ -2637,13 +2637,14 @@ local function reportBuild()
     f:SetSize(GRAPH_W + 80, 314 + F.REPORT_ROWS * 18)
     f:SetFrameStrata("HIGH")
     f:EnableMouse(true)
-    local bg = f:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.086, 0.094, 0.122, 0.97)
-    local edge = f:CreateTexture(nil, "BORDER"); edge:SetPoint("TOPLEFT"); edge:SetPoint("TOPRIGHT"); edge:SetHeight(2)
-    edge:SetColorTexture(SGOLD[1], SGOLD[2], SGOLD[3], 1)
-    local tag = f:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    tag:SetPoint("TOPLEFT", 16, -14); tag:SetText("FLIPS - LAST 24 HOURS"); tag:SetTextColor(SGOLD[1], SGOLD[2], SGOLD[3])
+    -- decision 1017: the look of the Flip Report (UI/Skin.lua), only the look changed
+    local SK = OMQ.Skin
+    SK.Window(f, 0.97)
+    SK.Strip(f, 28)
+    local tag = SK.Title(f, 15)
+    tag:SetPoint("TOPLEFT", 12, -7); tag:SetText("Flips - last 24 hours")
     local x = CreateFrame("Button", nil, f)                  -- close, like the helper's small buttons
-    x:SetSize(22, 18); x:SetPoint("TOPRIGHT", -12, -10)
+    x:SetSize(22, 18); x:SetPoint("TOPRIGHT", -10, -5)
     x.bg = x:CreateTexture(nil, "BACKGROUND"); x.bg:SetAllPoints(); x.bg:SetColorTexture(0.165, 0.141, 0.086, 1)
     x.hl = x:CreateTexture(nil, "HIGHLIGHT"); x.hl:SetAllPoints(); x.hl:SetColorTexture(1, 1, 1, 0.08)
     x.text = x:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall"); x.text:SetPoint("CENTER"); x.text:SetText("x")
@@ -2664,7 +2665,7 @@ local function reportBuild()
     g:SetSize(GRAPH_W, GRAPH_H)
     g:SetPoint("TOPLEFT", 40, -84)
     f.graph = g
-    local bg = g:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.07, 0.075, 0.09, 1)
+    local bg = g:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.06, 0.048, 0.03, 1)
     for i = 1, 3 do                                            -- light lines at 1/4, 1/2, 3/4
         local l = g:CreateTexture(nil, "BORDER"); l:SetSize(GRAPH_W, 1); l:SetPoint("BOTTOMLEFT", 0, GRAPH_H * i / 4)
         l:SetColorTexture(1, 1, 1, 0.06)
@@ -2725,7 +2726,7 @@ local function reportBuild()
         r:SetPoint("TOPLEFT", 0, -(y + (i - 1) * 18)); r:SetSize(GRAPH_W + 80, 18)
         r:EnableMouse(true)
         r.bg = r:CreateTexture(nil, "BACKGROUND"); r.bg:SetPoint("TOPLEFT", 14, 0); r.bg:SetSize(GRAPH_W + 52, 17)
-        r.bg:SetColorTexture(0.11, 0.122, 0.153, 1)
+        r.bg:SetColorTexture(0.11, 0.083, 0.05, 1)
         for _, c in ipairs(COLX) do r[c[1]] = col(r, c[2], c[3], c[4]) end
         r:SetScript("OnEnter", function(self) reportTip(self, self.data) end)
         r:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
@@ -3329,9 +3330,9 @@ local function button(parent, w, h, label, onClick)
     b:SetSize(w, h)
     b.edge = b:CreateTexture(nil, "BACKGROUND"); b.edge:SetPoint("TOPLEFT", -1, 1); b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
     b.edge:SetColorTexture(0.45, 0.37, 0.18, 1)
-    b.bg = b:CreateTexture(nil, "BORDER"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.2, 0.21, 0.25, 1)
+    b.bg = b:CreateTexture(nil, "BORDER"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.13, 0.1, 0.06, 1)
     b.text = b:CreateFontString(nil, "OVERLAY", "GameFontNormal"); b.text:SetPoint("CENTER"); b.text:SetText(label)
-    b.text:SetTextColor(0.93, 0.93, 0.95)
+    b.text:SetTextColor(0.91, 0.85, 0.69)
     b.hl = b:CreateTexture(nil, "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetColorTexture(1, 1, 1, 0.08)
     function b:SetText(t) self.text:SetText(t) end
     function b:GetText() return self.text:GetText() end
@@ -3430,7 +3431,7 @@ local function build(parent)
     drop:SetPoint("TOPLEFT", pick, "BOTTOMLEFT", 0, -2)
     drop:SetSize(230, #F.PickKeys() * 24 + 4)
     if drop.SetFrameLevel then drop:SetFrameLevel(f:GetFrameLevel() + 20) end
-    drop.bg = drop:CreateTexture(nil, "BACKGROUND"); drop.bg:SetAllPoints(); drop.bg:SetColorTexture(0.05, 0.055, 0.075, 0.98)
+    drop.bg = drop:CreateTexture(nil, "BACKGROUND"); drop.bg:SetAllPoints(); drop.bg:SetColorTexture(0.045, 0.036, 0.027, 0.98)
     drop:EnableMouse(true)
     drop:Hide()
     f.drop = drop
@@ -3521,7 +3522,7 @@ local function build(parent)
     st:SetPoint("TOPLEFT", 16, -42)
     st:SetWidth(348)
     st:SetJustifyH("LEFT")
-    st:SetTextColor(0.79, 0.8, 0.84)
+    st:SetTextColor(0.8, 0.76, 0.66)
     f.status = st
     local listFrame = CreateFrame("Frame", nil, f)
     listFrame:SetPoint("TOPLEFT", 16, -72)
@@ -3603,14 +3604,14 @@ function F.Paint()
     frame.again:SetText(((run and not run.checkOnly) or F.loop) and "Cancel" or "Search")
     if frame.lock then                                     -- decision 794
         if F.loop or F.lockHover then frame.lock:Show() else frame.lock:Hide() end
-        if F.loop then frame.lock.bg:SetColorTexture(0.55, 0.42, 0.12, 1) else frame.lock.bg:SetColorTexture(0.2, 0.21, 0.25, 1) end
+        if F.loop then frame.lock.bg:SetColorTexture(0.55, 0.42, 0.12, 1) else frame.lock.bg:SetColorTexture(0.13, 0.1, 0.06, 1) end
     end
     frame.again.text:SetTextColor(F.method and 0.93 or 0.5, F.method and 0.93 or 0.5, F.method and 0.95 or 0.5)
     frame.pick:SetText(F.method and F.METHODS[F.method] and F.METHODS[F.method].label or "Choose a search profile")
     for _, mb in ipairs(frame.methods) do
         local on = mb.key == F.method
-        if on then mb.bg:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1) else mb.bg:SetColorTexture(0.2, 0.21, 0.25, 1) end
-        if on then mb.text:SetTextColor(0.07, 0.07, 0.08) else mb.text:SetTextColor(0.93, 0.93, 0.95) end
+        if on then mb.bg:SetColorTexture(0.23, 0.165, 0.04, 1) else mb.bg:SetColorTexture(0.13, 0.1, 0.06, 1) end
+        if on then mb.text:SetTextColor(1, 0.82, 0) else mb.text:SetTextColor(0.91, 0.85, 0.69) end
     end
     local nx = list[1]
     if not nx then frame.all:SetText("Buy next: nothing to buy"); frame.all.price:SetText("")
@@ -3646,7 +3647,7 @@ function F.Paint()
             end
             r.top:SetText(money(x.cost or 0))
             r.icon:SetTexture(x.icon)
-            if st == "ready - click to buy" then r.bg:SetColorTexture(0.1, 0.3, 0.12, 1) else r.bg:SetColorTexture(0.11, 0.122, 0.153, 1) end
+            if st == "ready - click to buy" then r.bg:SetColorTexture(0.1, 0.3, 0.12, 1) else r.bg:SetColorTexture(0.11, 0.083, 0.05, 1) end
             r:Show()
             F.PaintTrend(r, x.itemID, ranks, x.name)
         else
@@ -3718,7 +3719,7 @@ local function blackBuild(panel)
     if panel and panel.box and black.SetFrameLevel then black:SetFrameLevel(panel.box:GetFrameLevel() + 2) end
     black.head = black:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
     black.head:SetPoint("TOPLEFT", 16, -4); black.head:SetWidth(348); black.head:SetJustifyH("LEFT")
-    black.head:SetTextColor(0.79, 0.8, 0.84)
+    black.head:SetTextColor(0.8, 0.76, 0.66)
     -- decision 962: ROI slider + button "Remove N" in one line under the head
     black.roiText = black:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     black.roiText:SetWidth(104); black.roiText:SetJustifyH("LEFT")
@@ -3899,7 +3900,7 @@ function F.PaintBlack()
                 else r.sub:SetText(when and ("dismissed " .. when) or "dismissed") end
                 r.bottom:SetText("right click: remove")
             end
-            r.bg:SetColorTexture(0.11, 0.122, 0.153, 1)
+            r.bg:SetColorTexture(0.11, 0.083, 0.05, 1)
             r:Show()
             y = y + F.ROW_H + 2
         else r:Hide() end

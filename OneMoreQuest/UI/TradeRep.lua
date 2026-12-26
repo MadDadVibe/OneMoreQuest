@@ -452,7 +452,7 @@ local function button(parent, w, h)
     b:SetSize(w, h)
     b.edge = b:CreateTexture(nil, "BACKGROUND"); b.edge:SetPoint("TOPLEFT", -1, 1); b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
     b.edge:SetColorTexture(0.45, 0.37, 0.18, 1)
-    b.bg = b:CreateTexture(nil, "BORDER"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.08, 0.086, 0.11, 1)
+    b.bg = b:CreateTexture(nil, "BORDER"); b.bg:SetAllPoints(); b.bg:SetColorTexture(0.075, 0.057, 0.036, 1)
     b.hl = b:CreateTexture(nil, "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetColorTexture(1, 1, 1, 0.08)
     return b
 end
@@ -474,9 +474,9 @@ local function build(panel)
     goal:SetScript("OnEnter", function(self) tip(self, { "Click: the next goal standing" }) end)
     goal:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     ui.goal = goal
-    ui.favor = fs(ui, "GameFontHighlight", 0.79, 0.8, 0.84); ui.favor:SetPoint("LEFT", goal, "RIGHT", 12, 0)
-    ui.head = fs(ui, "GameFontHighlight", 0.79, 0.8, 0.84); ui.head:SetWidth(348)
-    ui.plan = fs(ui, "GameFontHighlightSmall", 0.79, 0.8, 0.84); ui.plan:SetWidth(348)
+    ui.favor = fs(ui, "GameFontHighlight", 0.8, 0.76, 0.66); ui.favor:SetPoint("LEFT", goal, "RIGHT", 12, 0)
+    ui.head = fs(ui, "GameFontHighlight", 0.8, 0.76, 0.66); ui.head:SetWidth(348)
+    ui.plan = fs(ui, "GameFontHighlightSmall", 0.8, 0.76, 0.66); ui.plan:SetWidth(348)
     ui.lines = {}
     for i = 1, TR.ROWS do
         local r = B()._makeRow(ui, 34)
@@ -488,7 +488,7 @@ local function build(panel)
         end)
         ui.lines[i] = r
     end
-    ui.writs = fs(ui, "GameFontHighlightSmall", 0.79, 0.8, 0.84); ui.writs:SetWidth(348)
+    ui.writs = fs(ui, "GameFontHighlightSmall", 0.8, 0.76, 0.66); ui.writs:SetWidth(348)
     ui.wlines = {}
     for i = 1, TR.WRIT_ROWS do
         local w = button(ui, 348, 20)
