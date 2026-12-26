@@ -19,6 +19,7 @@
 -- German and English (decision 986): the search also finds the name in the other language (UI/ItemNames.lua), such a
 -- match shows the game's name with the other one grey behind it. The quick search (Shift-Space, UI/QuickSearch.lua)
 -- uses the same search.
+-- New look (decision 1018): brown window of UI/Skin.lua, tiles, a gold graph with glow, area, median and hover box.
 -- Storage: OMQDB.priceHist[realm][itemID] = "day:avg:n:qty,..." (base 36, days ascending), compact because a scan
 -- holds about 14,000 items. The neutral auction houses are never scanned, so they never enter the history.
 local ADDON, OMQ = ...
@@ -39,7 +40,6 @@ H.SHOP_KEY = "hist"         -- the shopping list of the History Check (decision 
 H.SHOP_TITLE = "Historie"
 H.NOTE_SECS = 3
 
-local GOLD = { 0.89, 0.71, 0.29 }
 local function isSecret(v) return issecretvalue and issecretvalue(v) or false end
 local function stamp() return time() end
 
@@ -354,7 +354,7 @@ function H.Series(id, today)
         local e = byDay[day]
         local s = { day = day }
         if e then
-            s.price, s.qty = e[2], e[4]
+            s.price, s.qty, s.n = e[2], e[4], e[3]
             if prev and prev > 0 then s.change = math.floor((e[2] / prev - 1) * 100 + 0.5) end
             prev = e[2]
         end
@@ -379,14 +379,32 @@ end
 ----------------------------------------------------------------------
 -- Window
 ----------------------------------------------------------------------
-local W, GH = 560, 230                 -- window width, graph height
-local GX, GW = 60, W - 80              -- graph left and width
-local win, box, hitRows, graph, sub, head, headBtn, info, emptyFs, recentBtn, shopBtn, shopNote
+-- The look (decision 1018, MadDadVibe): the window of the Flip Report and the auction house (UI/Skin.lua): brown
+-- ground, 2 px edge, a head strip with coin, title, search box and the clock; the item with its icon in the quality
+-- colour and the shopping list button; four tiles (today, last week, low / high, on offer today); the graph in a box:
+-- grid lines, a gold line with a soft glow, a gold area below it fading out, round points, a ring around today, the
+-- 14-day middle (median) dashed, a day without a scan bridged with a grey dotted line, the vendor price dashed when it
+-- is close; the quantity on offer as bars in an own lane below. Hovering a day draws a thin line through it, rings
+-- its point and shows a brown box with price, quantity, the change to the day before and the scans of that day.
+-- Purely visual: what the window does and where it is clicked stays as before.
+local W = 640                          -- window width
+local GH, QH = 180, 34                 -- graph height, quantity lane height
+local BOXX, BOXY = 14, 172             -- the graph box (left, top)
+local BOXW = W - 2 * BOXX
+local GX = 60                          -- graph left inside the box
+local GW = BOXW - GX - 12              -- graph width
+local BOXH = 12 + 16 + GH + 4 + 14 + 6 + QH + 8
+local WH = BOXY + BOXH + 30            -- window height
+local TILE_W = (W - 2 * BOXX - 3 * 8) / 4
+local DISC = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
+local win, box, hitRows, graph, qlane, sub, subR, head, headBtn, headSub, headIcon, headEdges, emptyFs, recentBtn
+local shopBtn, shopNote, tiles, legend, hoverUI, tip, holder, hint
 local selected, hits, recentMode = nil, {}, false
-local pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {} }
+local pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {}, fill = {}, grid = {}, discs = {} }
 H._view = {}
 H._pool = pool
 
+local function SK() return OMQ.Skin end
 local function money(c)
     local AH = OMQ.AuctionHelper
     if AH and AH.Money then return AH.Money(c) end
@@ -401,70 +419,269 @@ end
 H.Money = money
 local function dayText(day) return date("%d.%m.", H.DayTime(day)) end
 
-local function tex(layer, sub)
-    local t = graph:CreateTexture(nil, layer or "ARTWORK", nil, sub or 0)
-    return t
+-- colours of the look (the shared ones come from UI/Skin.lua)
+local C = {
+    gold = { 1, 0.82, 0 }, sand = { 0.91, 0.85, 0.69 }, dim = { 0.73, 0.68, 0.59 }, faint = { 0.55, 0.52, 0.46 },
+    green = { 0.25, 0.82, 0.25 }, red = { 1, 0.42, 0.31 }, grey = { 0.62, 0.62, 0.62 },
+    grid = { 0.18, 0.14, 0.086 }, bar = { 0.29, 0.23, 0.1 }, barToday = { 0.54, 0.43, 0.17 }, barHover = { 0.79, 0.64, 0.15 },
+    box = { 0.09, 0.067, 0.04 },
+}
+local function rgb(c) return c[1], c[2], c[3] end
+local function hex(c) return string.format("%02x%02x%02x", math.floor(c[1] * 255), math.floor(c[2] * 255), math.floor(c[3] * 255)) end
+-- the colour of a change: green up, red down, grey none
+local function changeColor(v) if not v or v == 0 then return C.grey end return v > 0 and C.green or C.red end
+H.ChangeColor = changeColor
+local function signed(v) return (v > 0 and "+" or "") .. v .. "%" end
+
+local function text(parent, size, c, title, flags)
+    local S = SK()
+    if S and S.Text then return S.Text(parent, size, c, title and S.TITLE_FONT or nil, flags) end
+    local fs = parent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    if fs.SetJustifyH then fs:SetJustifyH("LEFT") end
+    if c and fs.SetTextColor then fs:SetTextColor(rgb(c)) end
+    return fs
 end
-local function get(kind, layer, sub)
+local function panel(f, ground, edge)
+    local S = SK()
+    if S and S.Panel then return S.Panel(f, ground, edge) end
+    local bg = f:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(rgb(ground or C.box))
+    return bg, {}
+end
+local function edges(f, c, w)
+    local S = SK()
+    if S and S.Edges then return S.Edges(f, c, w) end
+    return {}
+end
+local function edgeColor(list, c)
+    for _, l in ipairs(list or {}) do if l.SetColorTexture then l:SetColorTexture(c[1], c[2], c[3], 1) end end
+end
+
+-- pooled textures of the graph (hidden and handed out again on every draw)
+local function get(kind, parent, layer, sub)
     local p = pool[kind]
     p.n = (p.n or 0) + 1
     local t = p[p.n]
-    if not t then t = tex(layer, sub); p[p.n] = t end
+    if not t then t = (parent or graph):CreateTexture(nil, layer or "ARTWORK", nil, sub or 0); p[p.n] = t end
+    if t.SetTexCoord then t:SetTexCoord(0, 1, 0, 1) end
     t:Show()
     return t
 end
 local function resetPool()
-    for _, p in pairs(pool) do
-        for i = 1, (p.n or 0) do if p[i] and p[i].Hide then p[i]:Hide() end end
-        p.n = 0
+    for k, p in pairs(pool) do
+        if k ~= "cols" then
+            for i = 1, (p.n or 0) do if p[i] and p[i].Hide then p[i]:Hide() end end
+            p.n = 0
+        end
     end
 end
+-- a round point: a white disc texture tinted (size px, colour, alpha)
+local function disc(x, y, size, c, a, sub)
+    local d = get("discs", graph, "OVERLAY", sub or 2)
+    d:SetTexture(DISC)
+    if d.SetVertexColor then d:SetVertexColor(c[1], c[2], c[3], a or 1) end
+    d:SetSize(size, size)
+    d:ClearAllPoints()
+    d:SetPoint("CENTER", graph, "BOTTOMLEFT", x, y)
+    return d
+end
 -- a line between two points of the graph: a Line object where the client has one, otherwise small dots
-local function drawLine(x1, y1, x2, y2, r, g, b, w)
+local function drawLine(x1, y1, x2, y2, c, w, a, layerSub)
     local L = pool.lines
     L.n = (L.n or 0) + 1
     local ln = L[L.n]
     if not ln and graph.CreateLine then
-        local ok, made = pcall(graph.CreateLine, graph, nil, "OVERLAY")
+        local ok, made = pcall(graph.CreateLine, graph, nil, "OVERLAY", nil, layerSub or 1)
         if ok and made and made.SetStartPoint then ln = made; L[L.n] = ln end
     end
     if ln and ln.SetStartPoint then
-        ln:SetColorTexture(r, g, b, 1)
+        ln:SetColorTexture(c[1], c[2], c[3], a or 1)
         if ln.SetThickness then ln:SetThickness(w or 2) end
         ln:SetStartPoint("BOTTOMLEFT", graph, x1, y1)
         ln:SetEndPoint("BOTTOMLEFT", graph, x2, y2)
         ln:Show()
-        return
+        return true
     end
     L.n = L.n - 1
+    if (a or 1) < 0.5 then return false end          -- the glow needs real lines; dots would only smear
     local steps = math.max(1, math.floor(math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2) / 3))
     for i = 0, steps do
-        local d = get("dash", "OVERLAY")
-        d:SetColorTexture(r, g, b, 1)
+        local d = get("dash", graph, "OVERLAY", 1)
+        d:SetColorTexture(c[1], c[2], c[3], a or 1)
         d:SetSize(w or 2, w or 2)
         d:ClearAllPoints()
         d:SetPoint("CENTER", graph, "BOTTOMLEFT", x1 + (x2 - x1) * i / steps, y1 + (y2 - y1) * i / steps)
     end
+    return false
+end
+-- a dotted or dashed line: pieces of len px every step px from (x1,y1) to (x2,y2)
+local function dotted(x1, y1, x2, y2, c, a, len, step, thick)
+    local dist = math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)
+    local n = math.max(1, math.floor(dist / step))
+    for i = 0, n do
+        local f = i / n
+        local d = get("dash", graph, "ARTWORK", 1)
+        d:SetColorTexture(c[1], c[2], c[3], a or 1)
+        if y1 == y2 then d:SetSize(len, thick or 1) else d:SetSize(thick or 2, thick or 2) end
+        d:ClearAllPoints()
+        d:SetPoint("CENTER", graph, "BOTTOMLEFT", x1 + (x2 - x1) * f, y1 + (y2 - y1) * f)
+    end
+    return n + 1
+end
+-- the gold area below the line: thin columns from the bottom up to the line, fading out downwards
+H.FILL_STEP = 3
+local function fillArea(x1, y1, x2, y2)
+    local n = 0
+    local x = x1
+    while x < x2 do
+        local w = math.min(H.FILL_STEP, x2 - x)
+        local f = ((x + w / 2) - x1) / math.max(1, x2 - x1)
+        local top = y1 + (y2 - y1) * f
+        if top > 0.5 then
+            local t = get("fill", graph, "BORDER", 1)
+            t:SetColorTexture(1, 1, 1, 1)
+            local made = false
+            if t.SetGradient and CreateColor then
+                made = pcall(t.SetGradient, t, "VERTICAL", CreateColor(1, 0.82, 0, 0), CreateColor(1, 0.82, 0, 0.30))
+            end
+            if not made then t:SetColorTexture(1, 0.82, 0, 0.12) end
+            t:ClearAllPoints()
+            t:SetSize(w, top)
+            t:SetPoint("BOTTOMLEFT", graph, "BOTTOMLEFT", x, 0)
+            n = n + 1
+        end
+        x = x + w
+    end
+    return n
 end
 
+----------------------------------------------------------------------
+-- The tiles and the day box (pure, tested)
+----------------------------------------------------------------------
+-- the four tiles: { label, value, value colour, sub line, sub colour } from the series
+function H.Tiles(series, growth)
+    local last, prevPrice, lo, hi, loDay, hiDay, qMin, qMax, qSum, qN
+    for _, s in ipairs(series) do
+        if s.price then
+            if last then prevPrice = last.price end
+            last = s
+            if not lo or s.price < lo then lo, loDay = s.price, s.day end
+            if not hi or s.price >= hi then hi, hiDay = s.price, s.day end
+            local q = s.qty or 0
+            qMin, qMax = math.min(qMin or q, q), math.max(qMax or q, q)
+            qSum, qN = (qSum or 0) + q, (qN or 0) + 1
+        end
+    end
+    local today = series[#series] and series[#series].day
+    local function when(d) return d == today and "today" or dayText(d) end
+    local t = {}
+    if last then
+        local isToday = last.day == today
+        local ch = last.change
+        t[1] = { isToday and "Today" or ("Last scan " .. dayText(last.day)), money(last.price), C.gold,
+                 ch and (signed(ch) .. " vs day before") or "first day with a price", changeColor(ch) }
+    else
+        t[1] = { "Today", "-", C.faint, "no price yet", C.faint }
+    end
+    if growth then
+        t[2] = { "Last week", signed(growth), changeColor(growth), "median vs week before", C.dim }
+    else
+        t[2] = { "Last week", "-", C.faint, "not enough days yet", C.faint }
+    end
+    if lo then
+        t[3] = { "Low / High", money(lo) .. " / " .. money(hi), C.sand, when(loDay) .. " / " .. when(hiDay), C.dim, lo = money(lo), hi = money(hi) }
+    else
+        t[3] = { "Low / High", "-", C.faint, "", C.faint }
+    end
+    if last then
+        local q = last.qty or 0
+        local note, nc = string.format("14-day average %d", math.floor(qSum / qN + 0.5)), C.dim
+        if qN > 1 and qMin ~= qMax then
+            if q <= qMin then note, nc = "fewest in 14 days", C.red
+            elseif q >= qMax then note, nc = "most in 14 days", C.green end
+        end
+        t[4] = { last.day == today and "On offer today" or "On offer", tostring(q), C.sand, note, nc }
+    else
+        t[4] = { "On offer", "-", C.faint, "", C.faint }
+    end
+    return t
+end
+-- the lines of the day box: title, then { label, value, colour }
+function H.TipLines(s)
+    local out = { title = date("%A %d.%m.", H.DayTime(s.day)) }
+    if s.price then
+        out[#out + 1] = { "Price (day average)", money(s.price), { 1, 1, 1 } }
+        out[#out + 1] = { "On offer", tostring(s.qty or 0), { 1, 1, 1 } }
+        if s.change then out[#out + 1] = { "Change to the day before", signed(s.change), changeColor(s.change) } end
+        if s.n then out[#out + 1] = { "Scans that day", tostring(s.n), { 1, 1, 1 } } end
+    else
+        out.empty = "No scan on this day."
+    end
+    return out
+end
+-- the days without a scan between the first and the last day with a price
+function H.Gaps(series)
+    local first, last
+    for i, s in ipairs(series) do if s.price then first = first or i; last = i end end
+    local out = {}
+    if not first then return out end
+    for i = first, last do if not series[i].price then out[#out + 1] = series[i].day end end
+    return out
+end
+
+----------------------------------------------------------------------
+-- Hover
+----------------------------------------------------------------------
+local function showTip(col)
+    local s = col.s
+    if not (s and tip) then return end
+    local lines = H.TipLines(s)
+    H._tip = lines
+    tip.title:SetText(lines.title)
+    local n = 0
+    for i = 1, 4 do
+        local r, l = tip.rows[i], lines[i]
+        if l then
+            r.l:SetText(l[1]); r.v:SetText(l[2]); r.v:SetTextColor(rgb(l[3]))
+            r.l:Show(); r.v:Show(); n = n + 1
+        else
+            r.l:Hide(); r.v:Hide()
+        end
+    end
+    if lines.empty then tip.empty:SetText(lines.empty); tip.empty:Show(); n = 1 else tip.empty:Hide() end
+    tip:SetSize(186, 28 + n * 15)
+    tip:ClearAllPoints()
+    local cx = col.cx or 0
+    local py = col.py or GH / 2
+    if cx > GW / 2 then tip:SetPoint("BOTTOMRIGHT", graph, "BOTTOMLEFT", cx - 14, math.min(GH - 10, py + 8))
+    else tip:SetPoint("BOTTOMLEFT", graph, "BOTTOMLEFT", cx + 14, math.min(GH - 10, py + 8)) end
+    tip:Show()
+end
 function H.ColTip(self)
     local s = self.s
-    if not (s and GameTooltip) then return end
-    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-    GameTooltip:SetText(date("%A %d.%m.%Y", H.DayTime(s.day)))
-    if s.price then
-        GameTooltip:AddDoubleLine("Price (day average)", money(s.price), 1, 1, 1, 1, 1, 1)
-        GameTooltip:AddDoubleLine("On offer", tostring(s.qty or 0), 1, 1, 1, 1, 1, 1)
-        if s.change then
-            local c = s.change > 0 and { 0.25, 1, 0.25 } or (s.change < 0 and { 1, 0.25, 0.25 } or { 0.62, 0.62, 0.62 })
-            GameTooltip:AddDoubleLine("Change to the day before", (s.change > 0 and "+" or "") .. s.change .. "%", 1, 1, 1, c[1], c[2], c[3])
+    if not s then return end
+    H._hover = self.i
+    if hoverUI then
+        hoverUI.line:ClearAllPoints()
+        hoverUI.line:SetPoint("BOTTOM", graph, "BOTTOMLEFT", self.cx or 0, 0)
+        hoverUI.line:Show()
+        if s.price and self.py then
+            hoverUI.ring:ClearAllPoints(); hoverUI.ring:SetPoint("CENTER", graph, "BOTTOMLEFT", self.cx, self.py); hoverUI.ring:Show()
+            hoverUI.hole:ClearAllPoints(); hoverUI.hole:SetPoint("CENTER", graph, "BOTTOMLEFT", self.cx, self.py); hoverUI.hole:Show()
         end
-    else
-        GameTooltip:AddLine("No scan on this day.", 0.62, 0.62, 0.62)
+        if self.qbar then self.qbar:SetColorTexture(C.barHover[1], C.barHover[2], C.barHover[3], 1) end
+        if self.label then self.label:SetTextColor(rgb(C.gold)); self.label:Show() end
     end
-    GameTooltip:Show()
+    showTip(self)
 end
-local function untip() if GameTooltip then GameTooltip:Hide() end end
+function H.ColLeave(self)
+    H._hover = nil
+    if hoverUI then hoverUI.line:Hide(); hoverUI.ring:Hide(); hoverUI.hole:Hide() end
+    if self and self.qbar then local c = self.barColor or C.bar; self.qbar:SetColorTexture(c[1], c[2], c[3], 1) end
+    if self and self.label then
+        if self.labelShown then self.label:SetTextColor(rgb(self.labelColor or C.dim)) else self.label:Hide() end
+    end
+    if tip then tip:Hide() end
+end
 
 function H.Select(id)
     selected = id
@@ -504,9 +721,17 @@ function H.RecentTip(self)
     GameTooltip:Show()
 end
 
+
+-- the price shown behind a match: the newest scan price, else the newest day of the history
+local function hitPrice(id)
+    if not id then return nil end
+    local p = H.PlanPrice and H.PlanPrice(id)
+    return p and money(p) or nil
+end
 function H.RenderHits()
     if not hitRows then return end
     H._view.hits = {}
+    local shown = 0
     for i = 1, H.MAX_HITS do
         local r, h = hitRows[i], hits[i]
         r.hit = h
@@ -514,14 +739,34 @@ function H.RenderHits()
             local icon = h.id and GetItemIcon and GetItemIcon(h.id)
             if (not icon) and h.id and C_Item and C_Item.GetItemIconByID then icon = C_Item.GetItemIconByID(h.id) end
             if h.id then r.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark"); r.icon:Show() else r.icon:Hide() end
+            local qr, qg, qb = 1, 1, 1
+            if h.id then qr, qg, qb = H.QualityRGB(h.id) end
             r.name:SetText(H.HitLabel(h))
+            r.name:SetTextColor(qr, qg, qb)
+            edgeColor(r.iconEdges, { qr, qg, qb })
+            r.price:SetText(h.id and hitPrice(h.id) or "")
             r:Show()
             H._view.hits[i] = H.HitLabel(h)
+            shown = i
         else
             r:Hide()
         end
     end
-    if hitRows.bg then if #hits > 0 then hitRows.bg:Show() else hitRows.bg:Hide() end end
+    local bg = hitRows.bg
+    if bg then
+        if shown > 0 then
+            local n = 0
+            for _ in pairs(H.Store()) do n = n + 1 end
+            local foot = recentMode and "The last items you looked at" or
+                string.format("%d of %d items with a history  -  Enter: first hit", shown, n)
+            hitRows.foot:SetText(foot)
+            H._view.hitFoot = foot
+            bg:SetSize(330, shown * 28 + 24)
+            bg:Show()
+        else
+            bg:Hide()
+        end
+    end
 end
 
 ----------------------------------------------------------------------
@@ -565,6 +810,7 @@ function H.ShopClick(button, shift, id)
     if n <= 0 then text = "Taken off the list \"" .. H.SHOP_TITLE .. "\"."
     else text = string.format("%s%d (%d on the list)", (n - before) >= 0 and "+" or "", n - before, n) end
     H.ShopNote(text, n - before < 0)
+    H.ShopLabel()
     if shopBtn and shopBtn.IsMouseOver and shopBtn:IsMouseOver() then H.ShopTip(shopBtn) end
     return n - before, n
 end
@@ -594,9 +840,32 @@ function H.ShopTip(self)
     GameTooltip:Show()
 end
 
+
+-- the shopping list button's label: "List" or "List 2"
+function H.ShopLabel()
+    if not shopBtn then return end
+    local n = selected and H.ShopCount(selected) or 0
+    local t = n > 0 and ("List  " .. n) or "List"
+    if shopBtn.label then shopBtn.label:SetText(t) end
+    H._view.shopLabel = t
+end
+
+local function tile(parent, x)
+    local b = CreateFrame("Frame", nil, parent)
+    b:SetSize(TILE_W, 58)
+    b:SetPoint("TOPLEFT", parent, "TOPLEFT", x, -104)
+    panel(b)
+    b.l = text(b, 10, C.dim); b.l:SetPoint("TOPLEFT", 10, -7)
+    b.v = text(b, 21, C.gold, true); b.v:SetPoint("TOPLEFT", 9, -19)
+    b.v2 = text(b, 13, C.sand); b.v2:SetPoint("TOPLEFT", 10, -23)
+    b.s = text(b, 10, C.dim); b.s:SetPoint("BOTTOMLEFT", 10, 7)
+    return b
+end
+
 local function build()
+    local S = SK()
     win = CreateFrame("Frame", "OneMoreQuestHistoryWindow", UIParent)
-    win:SetSize(W, 150 + GH)
+    win:SetSize(W, WH)
     win:SetPoint("CENTER", UIParent, "CENTER", 0, 40)
     win:SetFrameStrata("DIALOG")
     win:SetClampedToScreen(true)
@@ -605,111 +874,208 @@ local function build()
     win:RegisterForDrag("LeftButton")
     win:SetScript("OnDragStart", function(self) self:StartMoving() end)
     win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
-    local border = win:CreateTexture(nil, "BACKGROUND", nil, -2)
-    border:SetPoint("TOPLEFT", -2, 2); border:SetPoint("BOTTOMRIGHT", 2, -2)
-    border:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
-    local bg = win:CreateTexture(nil, "BACKGROUND", nil, -1)
-    bg:SetAllPoints()
-    bg:SetColorTexture(0.08, 0.086, 0.114, 0.97)
-    local title = win:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-    title:SetPoint("TOPLEFT", 14, -12)
+    if UISpecialFrames then table.insert(UISpecialFrames, "OneMoreQuestHistoryWindow") end
+    if S and S.Window then S.Window(win) ; S.Strip(win, 42)
+    else local bg = win:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.059, 0.047, 0.035, 0.97) end
+    local coin = win:CreateTexture(nil, "ARTWORK")
+    coin:SetSize(24, 24); coin:SetPoint("TOPLEFT", 10, -9)
+    coin:SetTexture("Interface\\Icons\\INV_Misc_Coin_02")
+    local title = text(win, 17, C.gold, true)
+    title:SetPoint("TOPLEFT", 40, -12)
     title:SetText("History Check")
-    local close = CreateFrame("Button", nil, win, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", 2, 2)
-    close:SetScript("OnClick", function() H:Close() end)
+    local close = S and S.Close and S.Close(win, function() H:Close() end) or CreateFrame("Button", nil, win, "UIPanelCloseButton")
+    close:SetPoint("TOPRIGHT", -10, -11)
+    if not (S and S.Close) then close:SetScript("OnClick", function() H:Close() end) end
 
-    box = CreateFrame("EditBox", "OneMoreQuestHistorySearch", win, "InputBoxTemplate")
-    box:SetSize(260, 20)
-    box:SetPoint("TOPLEFT", 20, -40)
+    -- the search box in the head strip
+    holder = CreateFrame("Frame", nil, win)
+    holder:SetSize(W - 170 - 72, 24)
+    holder:SetPoint("TOPLEFT", 170, -9)
+    local _, hEdges = panel(holder, { 0.07, 0.05, 0.03 })
+    holder.edges = hEdges
+    local glass = holder:CreateTexture(nil, "ARTWORK")
+    glass:SetSize(14, 14); glass:SetPoint("LEFT", 6, 0)
+    glass:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
+    if glass.SetVertexColor then glass:SetVertexColor(rgb(C.dim)) end
+    box = CreateFrame("EditBox", "OneMoreQuestHistorySearch", holder)
+    box:SetPoint("TOPLEFT", 24, 0); box:SetPoint("BOTTOMRIGHT", -6, 0)
     box:SetAutoFocus(false)
-    box:SetScript("OnTextChanged", function(self) H.SetSearch(self:GetText()) end)
+    if box.SetFontObject then pcall(box.SetFontObject, box, "ChatFontNormal") end
+    if box.SetFont and S then pcall(box.SetFont, box, S.BODY_FONT, 12, "") end
+    if box.SetTextColor then box:SetTextColor(rgb(C.sand)) end
+    hint = text(holder, 12, C.faint)
+    hint:SetPoint("LEFT", 26, 0)
+    hint:SetText("Search an item...")
+    local function hintShown()
+        local t = box.GetText and box:GetText() or ""
+        local focus = box.HasFocus and box:HasFocus()
+        if (t == nil or t == "") and not focus then hint:Show() else hint:Hide() end
+    end
+    box:SetScript("OnTextChanged", function(self) H.SetSearch(self:GetText()); hintShown() end)
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    box:SetScript("OnEnterPressed", function(self) if hits[1] then H.Select(hits[1].id) else self:ClearFocus() end end)
+    box:SetScript("OnEnterPressed", function(self) if hits[1] and hits[1].id then H.Select(hits[1].id) else self:ClearFocus() end end)
+    box:SetScript("OnEditFocusGained", function() edgeColor(holder.edges, C.barToday); hint:Hide() end)
+    box:SetScript("OnEditFocusLost", function() edgeColor(holder.edges, { 0.29, 0.23, 0.1 }); hintShown() end)
     H._box = box
-    -- search history icon (instead of the old hint text)
+    -- search history icon (the clock)
     recentBtn = CreateFrame("Button", "OneMoreQuestHistoryRecent", win)
-    recentBtn:SetSize(22, 22)
-    recentBtn:SetPoint("LEFT", box, "RIGHT", 8, 0)
+    recentBtn:SetSize(24, 24)
+    recentBtn:SetPoint("LEFT", holder, "RIGHT", 6, 0)
+    panel(recentBtn, { 0.07, 0.05, 0.03 })
     recentBtn.icon = recentBtn:CreateTexture(nil, "ARTWORK")
-    recentBtn.icon:SetAllPoints()
+    recentBtn.icon:SetPoint("TOPLEFT", 3, -3); recentBtn.icon:SetPoint("BOTTOMRIGHT", -3, 3)
     recentBtn.icon:SetTexture("Interface\\Icons\\INV_Misc_PocketWatch_01")
     recentBtn.hl = recentBtn:CreateTexture(nil, "HIGHLIGHT")
-    recentBtn.hl:SetAllPoints(); recentBtn.hl:SetColorTexture(1, 1, 1, 0.2)
+    recentBtn.hl:SetAllPoints(); recentBtn.hl:SetColorTexture(1, 1, 1, 0.15)
     recentBtn:SetScript("OnClick", function() H.ToggleRecent() end)
     recentBtn:SetScript("OnEnter", H.RecentTip)
     recentBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     H._recentBtn = recentBtn
 
-    head = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    head:SetPoint("TOPLEFT", 14, -70)
-    head:SetWidth(W - 220); head:SetJustifyH("LEFT")
-    -- hover area over the item name: shows the game's item tooltip (only the history view, not the match list)
+    -- the item: icon with the quality edge, name, quality and type
+    headIcon = CreateFrame("Frame", nil, win)
+    headIcon:SetSize(40, 40)
+    headIcon:SetPoint("TOPLEFT", 14, -54)
+    headIcon.tex = headIcon:CreateTexture(nil, "ARTWORK")
+    headIcon.tex:SetPoint("TOPLEFT", 2, -2); headIcon.tex:SetPoint("BOTTOMRIGHT", -2, 2)
+    if headIcon.tex.SetTexCoord then headIcon.tex:SetTexCoord(0.07, 0.93, 0.07, 0.93) end
+    headEdges = edges(headIcon, { 1, 1, 1 }, 2)
+    head = text(win, 16, { 1, 1, 1 })
+    head:SetPoint("TOPLEFT", 64, -57)
+    if head.SetWidth then head:SetWidth(W - 64 - 150) end
+    headSub = text(win, 11, C.dim)
+    headSub:SetPoint("TOPLEFT", 64, -78)
+    -- hover area over icon and name: the game's item tooltip
     headBtn = CreateFrame("Frame", nil, win)
-    headBtn:SetPoint("TOPLEFT", head, "TOPLEFT", -2, 2)
-    headBtn:SetSize(W - 220, 18)
+    headBtn:SetPoint("TOPLEFT", 12, -52)
+    headBtn:SetSize(W - 64 - 150 + 54, 44)
     if headBtn.EnableMouse then headBtn:EnableMouse(true) end
     headBtn:SetScript("OnEnter", H.HeadTip)
     headBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     headBtn:Hide()
     H._headBtn = headBtn
     H._head = head
-    -- the bag icon right of the item name (decision 868)
-    shopBtn = CreateFrame("Button", "OneMoreQuestHistoryShop", win)
-    shopBtn:SetSize(22, 22)
-    shopBtn:SetPoint("TOPRIGHT", win, "TOPRIGHT", -16, -66)
+    -- the shopping list button (decision 868): left +1, right -1, Shift a stack
+    if S and S.Button then
+        shopBtn = S.Button(win, 74, 26, "List", 11)
+        S.Paint(shopBtn, true)
+        if shopBtn.label then shopBtn.label:ClearAllPoints(); shopBtn.label:SetPoint("CENTER", 9, 0) end
+    else
+        shopBtn = CreateFrame("Button", "OneMoreQuestHistoryShop", win)
+        shopBtn:SetSize(74, 26)
+        panel(shopBtn)
+        shopBtn.label = text(shopBtn, 11, C.gold)
+        shopBtn.label:SetPoint("CENTER", 9, 0)
+    end
+    shopBtn:SetPoint("TOPRIGHT", win, "TOPRIGHT", -14, -61)
     shopBtn.icon = shopBtn:CreateTexture(nil, "ARTWORK")
-    shopBtn.icon:SetAllPoints()
+    shopBtn.icon:SetSize(16, 16); shopBtn.icon:SetPoint("LEFT", 7, 0)
     shopBtn.icon:SetTexture("Interface\\Icons\\INV_Misc_Bag_10")
-    shopBtn.hl = shopBtn:CreateTexture(nil, "HIGHLIGHT")
-    shopBtn.hl:SetAllPoints(); shopBtn.hl:SetColorTexture(1, 1, 1, 0.2)
     if shopBtn.RegisterForClicks then shopBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
     shopBtn:SetScript("OnClick", function(self, btn) H.ShopClick(btn, IsShiftKeyDown and IsShiftKeyDown()) end)
     shopBtn:SetScript("OnEnter", H.ShopTip)
     shopBtn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     shopBtn:Hide()
     H._shopBtn = shopBtn
-    shopNote = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    shopNote:SetPoint("RIGHT", shopBtn, "LEFT", -6, 0)
-    shopNote:SetJustifyH("RIGHT")
+    shopNote = text(win, 11, C.green)
+    shopNote:SetPoint("RIGHT", shopBtn, "LEFT", -8, 0)
+    if shopNote.SetJustifyH then shopNote:SetJustifyH("RIGHT") end
     shopNote:Hide()
-    info = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    info:SetPoint("TOPLEFT", 14, -88)
-    info:SetWidth(W - 28); info:SetJustifyH("LEFT")
 
-    graph = CreateFrame("Frame", nil, win)
+    -- the four tiles
+    tiles = {}
+    for i = 1, 4 do tiles[i] = tile(win, BOXX + (i - 1) * (TILE_W + 8)) end
+    H._tiles = tiles
+
+    -- the graph box
+    local gbox = CreateFrame("Frame", nil, win)
+    gbox:SetSize(BOXW, BOXH)
+    gbox:SetPoint("TOPLEFT", BOXX, -BOXY)
+    panel(gbox)
+    local cap = text(gbox, 10, C.dim)
+    cap:SetPoint("TOPLEFT", GX, -10)
+    cap:SetText("Price per piece, day average")
+    legend = text(gbox, 10, C.faint)
+    legend:SetPoint("TOPRIGHT", -12, -10)
+    if legend.SetJustifyH then legend:SetJustifyH("RIGHT") end
+    graph = CreateFrame("Frame", nil, gbox)
     graph:SetSize(GW, GH)
-    graph:SetPoint("BOTTOMLEFT", GX, 34)
-    local gbg = graph:CreateTexture(nil, "BACKGROUND")
-    gbg:SetAllPoints(); gbg:SetColorTexture(0, 0, 0, 0.35)
-    emptyFs = graph:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    emptyFs:SetPoint("CENTER")
-    emptyFs:SetTextColor(0.62, 0.62, 0.62)
-    sub = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    sub:SetPoint("BOTTOMLEFT", 14, 8)
-    sub:SetWidth(W - 28); sub:SetJustifyH("LEFT")
-    sub:SetTextColor(0.5, 0.5, 0.5)
+    graph:SetPoint("TOPLEFT", gbox, "TOPLEFT", GX, -28)
+    qlane = CreateFrame("Frame", nil, gbox)
+    qlane:SetSize(GW, QH)
+    qlane:SetPoint("TOPLEFT", graph, "BOTTOMLEFT", 0, -24)
+    local ql = text(gbox, 10, C.dim)
+    ql:SetPoint("BOTTOMRIGHT", qlane, "BOTTOMLEFT", -8, 0)
+    if ql.SetJustifyH then ql:SetJustifyH("RIGHT") end
+    ql:SetText("On offer")
+    emptyFs = text(gbox, 13, C.faint)
+    emptyFs:SetPoint("CENTER", gbox, "CENTER", 0, 0)
+    if emptyFs.SetJustifyH then emptyFs:SetJustifyH("CENTER") end
+    -- hover: a thin line through the day and a ring around its point
+    hoverUI = {}
+    hoverUI.line = graph:CreateTexture(nil, "ARTWORK", nil, 3)
+    hoverUI.line:SetColorTexture(0.91, 0.85, 0.69, 0.35)
+    hoverUI.line:SetSize(1, GH)
+    hoverUI.line:Hide()
+    hoverUI.ring = graph:CreateTexture(nil, "OVERLAY", nil, 5)
+    hoverUI.ring:SetTexture(DISC); if hoverUI.ring.SetVertexColor then hoverUI.ring:SetVertexColor(1, 0.82, 0, 1) end
+    hoverUI.ring:SetSize(13, 13); hoverUI.ring:Hide()
+    hoverUI.hole = graph:CreateTexture(nil, "OVERLAY", nil, 6)
+    hoverUI.hole:SetTexture(DISC); if hoverUI.hole.SetVertexColor then hoverUI.hole:SetVertexColor(C.box[1], C.box[2], C.box[3], 1) end
+    hoverUI.hole:SetSize(7, 7); hoverUI.hole:Hide()
+    -- the day box
+    tip = CreateFrame("Frame", nil, graph)
+    tip:SetFrameLevel((graph.GetFrameLevel and graph:GetFrameLevel() or 1) + 30)
+    tip:SetSize(186, 88)
+    local tbg = tip:CreateTexture(nil, "BACKGROUND"); tbg:SetAllPoints(); tbg:SetColorTexture(0.1, 0.075, 0.043, 0.97)
+    edges(tip, C.barToday, 1)
+    tip.title = text(tip, 13, C.gold, true); tip.title:SetPoint("TOPLEFT", 9, -7)
+    tip.rows = {}
+    for i = 1, 4 do
+        local l = text(tip, 11, C.dim); l:SetPoint("TOPLEFT", 9, -9 - i * 15)
+        local v = text(tip, 11, { 1, 1, 1 }); v:SetPoint("TOPRIGHT", -9, -9 - i * 15)
+        if v.SetJustifyH then v:SetJustifyH("RIGHT") end
+        tip.rows[i] = { l = l, v = v }
+    end
+    tip.empty = text(tip, 11, C.grey); tip.empty:SetPoint("TOPLEFT", 9, -24)
+    tip:Hide()
+    H._tipFrame = tip
 
-    -- the match list lies over the graph, under the search box
+    sub = text(win, 10, C.faint)
+    sub:SetPoint("BOTTOMLEFT", 14, 10)
+    subR = text(win, 10, C.faint)
+    subR:SetPoint("BOTTOMRIGHT", -14, 10)
+    if subR.SetJustifyH then subR:SetJustifyH("RIGHT") end
+
+    -- the match list lies over the window, under the search box
     hitRows = {}
     local hb = CreateFrame("Frame", nil, win)
-    hb:SetFrameLevel((win.GetFrameLevel and win:GetFrameLevel() or 1) + 20)
-    hb:SetSize(300, H.MAX_HITS * 20 + 6)
-    hb:SetPoint("TOPLEFT", box, "BOTTOMLEFT", -6, -2)
-    local hbg = hb:CreateTexture(nil, "BACKGROUND")
-    hbg:SetAllPoints(); hbg:SetColorTexture(0.05, 0.05, 0.07, 0.98)
+    hb:SetFrameLevel((win.GetFrameLevel and win:GetFrameLevel() or 1) + 40)
+    hb:SetSize(330, H.MAX_HITS * 28 + 24)
+    hb:SetPoint("TOPLEFT", holder, "BOTTOMLEFT", 0, -2)
+    panel(hb, { 0.07, 0.05, 0.03 }, C.barToday)
     hitRows.bg = hb
     for i = 1, H.MAX_HITS do
         local r = CreateFrame("Button", nil, hb)
-        r:SetSize(294, 20)
-        r:SetPoint("TOPLEFT", 3, -3 - (i - 1) * 20)
-        r.hl = r:CreateTexture(nil, "HIGHLIGHT"); r.hl:SetAllPoints(); r.hl:SetColorTexture(1, 1, 1, 0.1)
-        r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(16, 16); r.icon:SetPoint("LEFT", 2, 0)
-        r.name = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        r.name:SetPoint("LEFT", 22, 0); r.name:SetWidth(266); r.name:SetJustifyH("LEFT")
+        r:SetSize(328, 28)
+        r:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 28)
+        r.hl = r:CreateTexture(nil, "HIGHLIGHT"); r.hl:SetAllPoints(); r.hl:SetColorTexture(0.165, 0.125, 0.078, 1)
+        local sep = r:CreateTexture(nil, "BORDER"); sep:SetColorTexture(0.14, 0.106, 0.063, 1)
+        sep:SetPoint("BOTTOMLEFT"); sep:SetPoint("BOTTOMRIGHT"); sep:SetHeight(1)
+        local ib = CreateFrame("Frame", nil, r)
+        ib:SetSize(20, 20); ib:SetPoint("LEFT", 8, 0)
+        r.iconEdges = edges(ib, { 1, 1, 1 }, 1)
+        r.icon = ib:CreateTexture(nil, "ARTWORK"); r.icon:SetPoint("TOPLEFT", 1, -1); r.icon:SetPoint("BOTTOMRIGHT", -1, 1)
+        r.name = text(r, 12, { 1, 1, 1 })
+        r.name:SetPoint("LEFT", 36, 0); if r.name.SetWidth then r.name:SetWidth(220) end
+        r.price = text(r, 11, C.dim)
+        r.price:SetPoint("RIGHT", -8, 0); if r.price.SetJustifyH then r.price:SetJustifyH("RIGHT") end
         r:SetScript("OnClick", function(self) if self.hit and self.hit.id then H.Select(self.hit.id) end end)
         r:Hide()
         hitRows[i] = r
     end
+    hitRows.foot = text(hb, 10, C.faint)
+    hitRows.foot:SetPoint("BOTTOMLEFT", 8, 6)
     hb:Hide()
     H._hitRows = hitRows
 
@@ -728,26 +1094,72 @@ local function build()
     win:Hide()
 end
 
+local function setTile(b, t)
+    b.l:SetText(t[1])
+    if t.lo then
+        b.v:Hide(); b.v2:Show()
+        b.v2:SetText(t.lo .. "  |cff8c8475/|r  |cff" .. hex(C.gold) .. t.hi .. "|r")
+    else
+        b.v2:Hide(); b.v:Show()
+        b.v:SetText(t[2]); b.v:SetTextColor(rgb(t[3]))
+    end
+    b.s:SetText(t[4] or ""); b.s:SetTextColor(rgb(t[5] or C.dim))
+    b:Show()
+end
+
+local function itemLine(id, q)
+    local parts = {}
+    local qn = q and _G["ITEM_QUALITY" .. q .. "_DESC"]
+    if type(qn) == "string" and qn ~= "" then parts[#parts + 1] = qn end
+    local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if get then
+        local ok, _, _, _, _, _, kind = pcall(get, id)
+        if ok and type(kind) == "string" and not isSecret(kind) and kind ~= "" then parts[#parts + 1] = kind end
+    end
+    parts[#parts + 1] = H.DAYS .. " days"
+    return table.concat(parts, "  -  ")
+end
+
+local function label(parent, x, y, point, s, c)
+    local L = pool.labels
+    L.n = (L.n or 0) + 1
+    local fs = L[L.n]
+    if not fs then fs = text(win, 10, C.dim); L[L.n] = fs end
+    fs:ClearAllPoints()
+    fs:SetPoint(point, parent, "BOTTOMLEFT", x, y)
+    fs:SetTextColor(rgb(c or C.dim))
+    fs:SetText(s); fs:Show()
+    return fs
+end
+
 function H.Render()
     if not win then return end
     resetPool()
-    local v = { hits = H._view.hits }
+    local v = { hits = H._view.hits, hitFoot = H._view.hitFoot }
     H._view = v
+    if tip then tip:Hide() end
+    if hoverUI then hoverUI.line:Hide(); hoverUI.ring:Hide(); hoverUI.hole:Hide() end
     local P = OMQ.Prices
     local at = P and P.ScannedAt and P.ScannedAt()
     local n = 0
     for _ in pairs(H.Store()) do n = n + 1 end
-    v.sub = string.format("%d items with a history - last scan %s - the price of a day is the average of all its scans",
+    v.sub = string.format("%d items with a history  -  last scan %s  -  a day's price is the average of its scans",
         n, at and date("%d.%m. %H:%M", at) or "none yet")
-    sub:SetText(v.sub)
-    if shopBtn then if selected then shopBtn:Show() else shopBtn:Hide() end end
-    if not selected then
-        head:SetText(""); info:SetText("")
-        if headBtn then headBtn:Hide() end
-        v.empty = n == 0 and "No history yet - it starts with the next auction scan." or "Pick an item above."
+    sub:SetText(v.sub); subR:SetText(""); legend:SetText("")
+    for _, c in ipairs(pool.cols) do c:Hide() end
+    local function blank()
+        for _, t in ipairs(tiles) do t:Hide() end
         emptyFs:SetText(v.empty); emptyFs:Show()
+    end
+    if not selected then
+        head:SetText(""); headSub:SetText(""); headIcon:Hide()
+        if headBtn then headBtn:Hide() end
+        if shopBtn then shopBtn:Hide() end
+        v.empty = n == 0 and "No history yet - it starts with the next auction scan." or "Pick an item above."
+        blank()
         return
     end
+    if shopBtn then shopBtn:Show(); H.ShopLabel() end
     local name = itemName(selected) or ("item " .. selected)
     local series = H.Series(selected)
     local vendor = P and P.SellPrice and P.SellPrice(selected)
@@ -762,12 +1174,14 @@ function H.Render()
     local qr, qg, qb, q = H.QualityRGB(selected)
     head:SetTextColor(qr, qg, qb)
     v.quality, v.nameColor = q, { qr, qg, qb }
-    if headBtn then
-        local w = head.GetStringWidth and head:GetStringWidth() or 0
-        if type(w) ~= "number" or w <= 0 then w = W - 220 end
-        headBtn:SetSize(math.min(w, W - 220) + 4, 18)
-        headBtn:Show()
-    end
+    local icon = (GetItemIcon and GetItemIcon(selected)) or (C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(selected))
+    headIcon.tex:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+    edgeColor(headEdges, { qr, qg, qb })
+    headIcon:Show()
+    v.itemLine = itemLine(selected, q)
+    headSub:SetText(v.itemLine)
+    if headBtn then headBtn:Show() end
+    -- the old one-line summary stays for the tests and the tile texts
     local parts = {}
     if g then
         parts[#parts + 1] = string.format("Last week: |cff%s%s%d%%|r", g > 0 and "40ff40" or (g < 0 and "ff4040" or "9d9d9d"), g > 0 and "+" or "", g)
@@ -777,89 +1191,120 @@ function H.Render()
     if lo then parts[#parts + 1] = "Low " .. money(lo) .. "  High " .. money(hi) end
     if vendor then parts[#parts + 1] = "Vendor " .. money(vendor) end
     v.info = table.concat(parts, "   ")
-    info:SetText(v.info)
     if days == 0 then
         v.empty = "No scan price in the last 14 days."
-        emptyFs:SetText(v.empty); emptyFs:Show()
+        blank()
         return
     end
     emptyFs:Hide(); v.empty = nil
+    v.tiles = H.Tiles(series, g)
+    for i, t in ipairs(v.tiles) do setTile(tiles[i], t) end
+    local gaps = H.Gaps(series)
+    v.gaps = #gaps
+    if #gaps == 1 then subR:SetText(dayText(gaps[1]) .. ": no scan")
+    elseif #gaps > 1 then subR:SetText(#gaps .. " days without a scan") end
+
     local rlo, rhi = H.Range(series, vendor)
     v.rlo, v.rhi = rlo, rhi
     local span = math.max(1, rhi - rlo)
     local colW = GW / H.DAYS
     local maxQ = 0
     for _, s in ipairs(series) do if s.qty and s.qty > maxQ then maxQ = s.qty end end
-    local function y(p) return (p - rlo) / span * (GH - 8) + 4 end
-    -- price labels on the left, day labels below
-    for k, p in ipairs({ rhi, math.floor((rlo + rhi) / 2), rlo }) do
-        local L = pool.labels
-        L.n = (L.n or 0) + 1
-        local fs = L[L.n]
-        if not fs then fs = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); L[L.n] = fs end
-        fs:ClearAllPoints()
-        fs:SetPoint("RIGHT", graph, "BOTTOMLEFT", -4, y(p))
-        fs:SetTextColor(0.62, 0.62, 0.62)
-        fs:SetText(money(p)); fs:Show()
+    local function y(p) return (p - rlo) / span * (GH - 12) + 6 end
+    -- grid lines with their prices on the left
+    for k = 1, 3 do
+        local p = rlo + span * (k * 2 - 1) / 6
+        local gl = get("grid", graph, "BACKGROUND", 1)
+        gl:SetColorTexture(C.grid[1], C.grid[2], C.grid[3], 1)
+        gl:ClearAllPoints(); gl:SetSize(GW, 1)
+        gl:SetPoint("LEFT", graph, "BOTTOMLEFT", 0, y(p))
+        label(graph, -8, y(p), "RIGHT", money(p), C.dim)
     end
+    -- every other day a faint stripe
+    for i = 2, H.DAYS, 2 do
+        local st = get("grid", graph, "BACKGROUND", 0)
+        st:SetColorTexture(1, 1, 1, 0.018)
+        st:ClearAllPoints(); st:SetSize(colW, GH)
+        st:SetPoint("BOTTOMLEFT", graph, "BOTTOMLEFT", (i - 1) * colW, 0)
+    end
+    -- the 14-day middle (median of the day prices)
+    local prices = {}
+    for _, s in ipairs(series) do if s.price then prices[#prices + 1] = s.price end end
+    local med = median(prices)
+    local leg = {}
+    if med and days >= 3 then
+        dotted(3, y(med), GW - 3, y(med), C.faint, 0.9, 5, 10, 1)
+        v.median = med
+        leg[#leg + 1] = "- - 14-day middle " .. money(med)
+    end
+    if vendor and vendor >= rlo and vendor <= rhi then
+        dotted(3, y(vendor), GW - 3, y(vendor), { 1, 1, 1 }, 0.45, 2, 6, 1)
+        v.vendorLine = true
+        leg[#leg + 1] = ".... Vendor " .. money(vendor)
+    end
+    legend:SetText(table.concat(leg, "     "))
+
     local pts = {}
+    local today = series[#series].day
     for i, s in ipairs(series) do
         local cx = (i - 0.5) * colW
+        local bar
         if s.qty and maxQ > 0 then
-            local b = get("bars", "BORDER")
-            b:SetColorTexture(0.55, 0.55, 0.55, 0.35)
-            b:ClearAllPoints()
-            b:SetSize(colW * 0.6, math.max(1, s.qty / maxQ * GH * 0.7))
-            b:SetPoint("BOTTOM", graph, "BOTTOMLEFT", cx, 0)
+            bar = get("bars", qlane, "ARTWORK")
+            local c = (i == H.DAYS) and C.barToday or C.bar
+            bar:SetColorTexture(c[1], c[2], c[3], 1)
+            bar:ClearAllPoints()
+            bar:SetSize(colW * 0.56, math.max(1, s.qty / maxQ * (QH - 2)))
+            bar:SetPoint("BOTTOM", qlane, "BOTTOMLEFT", cx, 0)
         end
-        if s.price then
-            pts[#pts + 1] = { cx, y(s.price), i }
-            local d = get("dots", "OVERLAY", 2)
-            d:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 1)
-            d:SetSize(6, 6)
-            d:ClearAllPoints()
-            d:SetPoint("CENTER", graph, "BOTTOMLEFT", cx, y(s.price))
-        end
-        if i % 2 == 0 or i == H.DAYS then
-            local L = pool.labels
-            L.n = (L.n or 0) + 1
-            local fs = L[L.n]
-            if not fs then fs = win:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); L[L.n] = fs end
-            fs:ClearAllPoints()
-            fs:SetPoint("TOP", graph, "BOTTOMLEFT", cx, -3)
-            fs:SetTextColor(0.62, 0.62, 0.62)
-            fs:SetText(i == H.DAYS and "today" or dayText(s.day)); fs:Show()
-        end
+        if s.price then pts[#pts + 1] = { cx, y(s.price), i } end
+        local isLabel = (i % 2 == 1) or i == H.DAYS
+        local lc = (s.day == today) and C.gold or C.dim
+        local fs = label(graph, cx, -6, "TOP", s.day == today and "today" or date("%d.", H.DayTime(s.day)), lc)
+        if not isLabel then fs:Hide() end
         local c = pool.cols[i]
         if not c then
             c = CreateFrame("Button", nil, graph)
             c:SetScript("OnEnter", H.ColTip)
-            c:SetScript("OnLeave", untip)
+            c:SetScript("OnLeave", H.ColLeave)
             pool.cols[i] = c
         end
-        c.s = s
+        c.s, c.i, c.cx, c.py = s, i, cx, s.price and y(s.price) or false
+        c.qbar, c.barColor = bar or false, (i == H.DAYS) and C.barToday or C.bar
+        c.label, c.labelShown, c.labelColor = fs, isLabel, lc
         c:ClearAllPoints()
-        c:SetSize(colW, GH)
-        c:SetPoint("BOTTOMLEFT", graph, "BOTTOMLEFT", (i - 1) * colW, 0)
+        c:SetSize(colW, GH + 24 + QH)
+        c:SetPoint("TOPLEFT", graph, "TOPLEFT", (i - 1) * colW, 0)
         c:Show()
     end
-    pool.cols.n = 0       -- the hover columns stay (14, always used)
-    -- the line joins neighbouring days only; a day without a scan leaves a gap
+    -- the area below the line, the glow, the line, a dotted bridge over days without a scan
+    local bridges = 0
     for k = 2, #pts do
-        if pts[k][3] == pts[k - 1][3] + 1 then drawLine(pts[k - 1][1], pts[k - 1][2], pts[k][1], pts[k][2], GOLD[1], GOLD[2], GOLD[3], 2) end
+        local a, b = pts[k - 1], pts[k]
+        if b[3] == a[3] + 1 then
+            fillArea(a[1], a[2], b[1], b[2])
+            drawLine(a[1], a[2], b[1], b[2], C.gold, 7, 0.22, 0)
+            drawLine(a[1], a[2], b[1], b[2], C.gold, 2, 1, 1)
+        else
+            dotted(a[1], a[2], b[1], b[2], C.faint, 1, 2, 6, 2)
+            bridges = bridges + 1
+        end
+    end
+    v.bridges = bridges
+    -- the points; today with a ring
+    for k, p in ipairs(pts) do
+        if p[3] == H.DAYS then
+            disc(p[1], p[2], 21, C.gold, 0.3, 2)
+            disc(p[1], p[2], 17, C.box, 1, 3)
+            disc(p[1], p[2], 11, C.gold, 1, 4)
+            v.todayRing = true
+        else
+            disc(p[1], p[2], 9, C.box, 1, 2)
+            disc(p[1], p[2], 6, C.gold, 1, 3)
+        end
     end
     v.points = #pts
-    if vendor and vendor >= rlo and vendor <= rhi then
-        local vy = y(vendor)
-        for x = 0, GW - 6, 12 do
-            local d = get("dash", "ARTWORK")
-            d:SetColorTexture(1, 1, 1, 0.55)
-            d:SetSize(6, 1)
-            d:ClearAllPoints()
-            d:SetPoint("LEFT", graph, "BOTTOMLEFT", x, vy)
-        end
-        v.vendorLine = true
-    end
+    v.fill = pool.fill.n or 0
 end
 
 function H:Open(id)
@@ -873,8 +1318,8 @@ function H:Close() if win then win:Hide() end end
 -- tests only: forget the built window so the next Open builds it again
 function H._Reset()
     win, box, hitRows, graph, recentBtn, recentMode = nil, nil, nil, nil, nil, false
-    shopBtn, shopNote = nil, nil
-    pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {} }
+    shopBtn, shopNote, tiles, tip, hoverUI = nil, nil, nil, nil, nil
+    pool = { lines = {}, dots = {}, bars = {}, dash = {}, cols = {}, labels = {}, fill = {}, grid = {}, discs = {} }
     H._pool = pool
 end
 function H:IsOpen() return win and win:IsShown() and true or false end
