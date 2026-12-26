@@ -140,7 +140,19 @@ local function value(npc, ah)
     return c / n, n, who
 end
 function MG.Get(npc) return value(npc, false) end
-function MG.GetAH(npc) return value(npc, true) end
+-- fix 1014 (MadDadVibe 2026-12-25: Value per kill (ah) came out like (vendor)): the AH value saved at loot time misses
+-- older kills, dads' values and prices scanned later. When the Mob Drops store knows the mob, the AH value is the
+-- vendor value plus, per item, (counted price - vendor price) x pieces per corpse, with today's prices; each item counts
+-- with one price only (MG.Price: the AH price when at least 10 % over vendor, greys and quest items never).
+function MG.GetAH(npc)
+    local D = OMQ.MobDrops
+    local v, n, who = value(npc, false)
+    if v and D and D.AHExtra then
+        local ok, x = pcall(D.AHExtra, npc)
+        if ok and num(x) then return v + x, n, who end
+    end
+    return value(npc, true)
+end
 -- my own value only
 function MG.Own(npc)
     local o = db().own[npc]

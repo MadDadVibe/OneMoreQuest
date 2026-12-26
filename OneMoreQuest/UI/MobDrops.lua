@@ -462,6 +462,20 @@ function D.CoinRow(npc)
     return row
 end
 
+-- fix 1014: what the AH prices add to the vendor value per kill: per item (counted price - vendor price) x pieces
+-- per opened corpse of all of us (MG.Price picks one price per item); nil = no drops known for the mob
+function D.AHExtra(npc)
+    local e = D.All(npc)
+    local MG = OMQ.MobGold
+    if not (e and e.o > 0 and MG and MG.Price) then return nil end
+    local x = 0
+    for id, it in pairs(e.items) do
+        local v, a = MG.Price(id)
+        if num(v) and num(a) and a > v and it.p > 0 then x = x + (a - v) * it.p / e.o end
+    end
+    return x
+end
+
 function D.Select(npc)
     local u = uiState()
     u.sel = npc
