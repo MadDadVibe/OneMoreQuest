@@ -1202,7 +1202,12 @@ function R:AddStops(stops)
     return n
 end
 
+-- fix 1023: quests the game said were turned in this session (QUEST_TURNED_IN). The completed flag can come a moment
+-- after the quest left the log; a talk quest without objectives (Our Ogre Friend) then looked abandoned and took
+-- A Boar's Delight, A Treat for a Friend and the next Bloodmaster's Ring with it
+R.turned = {}
 local function everDone(id)
+    if R.turned[id] then return true end
     local CQ = C_QuestLog
     if CQ and CQ.IsQuestFlaggedCompleted then
         local ok, v = pcall(CQ.IsQuestFlaggedCompleted, id)
@@ -1210,6 +1215,16 @@ local function everDone(id)
     end
     return false
 end
+-- fix 1023: a quest counts as abandoned only when it stays out of the log and not completed for R.GONE_GRACE seconds
+R.GONE_GRACE = 3
+local function goneLong(q)
+    local now = GetTime and GetTime() or 0
+    if not q.goneAt then q.goneAt = now; return false end
+    return now - q.goneAt >= R.GONE_GRACE
+end
+local turnFrame = CreateFrame("Frame")
+pcall(turnFrame.RegisterEvent, turnFrame, "QUEST_TURNED_IN")
+turnFrame:SetScript("OnEvent", function(_, _, qid) if type(qid) == "number" then R.turned[qid] = true end end)
 
 function closeRun(reason)
     if not run then return end
@@ -1443,11 +1458,15 @@ function R:Tick()
                     changed = true
                     if OMQ.Sound then OMQ.Sound:Play("update") end
                 elseif q.inLog and not inLog and not q.wasComplete and not q.objDone and not ever then
-                    R.DropWithDependents(run, qid)            -- abandoned: it and what waits for it go
-                    changed = true
+                    if goneLong(q) then                       -- fix 1023: not on the first look
+                        R.DropWithDependents(run, qid)        -- abandoned: it and what waits for it go
+                        changed = true
+                    end
                 end
+                if inLog or ever then q.goneAt = nil end
             end
         elseif not q.done and not q.dropped then
+            if log[qid] or everDone(qid) then q.goneAt = nil end
             if q.new and not q.picked and pickedByAll(qid) then
                 q.picked = true
                 for k = #run.stops, 1, -1 do
@@ -1464,7 +1483,7 @@ function R:Tick()
                 end
                 changed = true
                 if OMQ.Sound then OMQ.Sound:Play("update") end
-            elseif q.inLog and not log[qid] and not q.wasComplete then
+            elseif q.inLog and not log[qid] and not q.wasComplete and goneLong(q) then   -- fix 1023: after the grace
                 q.dropped = true                                   -- abandoned: left out, one quest less
                 for k = #run.stops, 1, -1 do if run.stops[k].qid == qid then table.remove(run.stops, k) end end
                 -- its follow-ups (and theirs) cannot come any more
