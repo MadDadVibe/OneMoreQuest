@@ -4,6 +4,13 @@ local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
 local PREFIX = "OMQ"
+-- decision 1024: the game throttles addon messages per prefix (about 1 per second, all channels together). The big
+-- guild syncs send on their own prefix so they no longer eat each other's budget and the group's: scan = AH scan
+-- sharing, sync = gold per kill + mob drops, pvp = PvP kill numbers, bnet = the Battle.net test (/omq bnet).
+-- Messages on the old "OMQ" prefix are still taken (dads with an older version).
+OMQ.PREFIX = PREFIX
+OMQ.PREFIXES = { main = PREFIX, scan = "OMQS", sync = "OMQG", pvp = "OMQP", bnet = "OMQB" }
+local ACCEPT = { [PREFIX] = true, OMQS = true, OMQG = true, OMQP = true }
 local OFFLINE_AFTER = 3600      -- decision 57: offline after 1 hour of silence
 local HEARTBEAT = 60            -- seconds between HELLO messages while grouped
 local MIN_HELLO_GAP = 5         -- never send two HELLOs closer than this
@@ -365,7 +372,7 @@ function OMQ:RegisterMessage(msgType, fn)
 end
 
 local function onAddonMessage(prefix, text, channel, sender)
-    if prefix ~= PREFIX then return end
+    if not ACCEPT[prefix] then return end
     if sender and channel ~= "SIM" then
         local who = tostring(sender):match("^[^-]+") or tostring(sender)
         CS.received[who] = (CS.received[who] or 0) + 1
@@ -409,6 +416,7 @@ end)
 OMQ:On("DB_READY", function()
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
+        for p in pairs(ACCEPT) do if p ~= PREFIX then pcall(C_ChatInfo.RegisterAddonMessagePrefix, p) end end
     end
 end)
 

@@ -46,7 +46,7 @@ MG.TICK = 1.5            -- seconds between two sync messages
 MG.MIN = 20              -- kills before the Grind Run mixes our value in
 MG.LOG_MAX = 100
 
-local PREFIX = "OMQ"
+local PREFIX = "OMQG"         -- decision 1024: own prefix for gold + drops sync (the game throttles per prefix)
 local function isSecret(v) return issecretvalue and issecretvalue(v) or false end
 local function num(v) return type(v) == "number" and not isSecret(v) end
 local function str(v) return type(v) == "string" and not isSecret(v) and v ~= "" end

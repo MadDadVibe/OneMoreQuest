@@ -262,7 +262,7 @@ K.NameOf = nameOf
 ----------------------------------------------------------------------
 -- sending to the dads: the group over OMQ:Send, the guild right here (with its own small pacing)
 ----------------------------------------------------------------------
-local PREFIX = "OMQ"
+local PREFIX = "OMQP"         -- decision 1024: own prefix (the game throttles per prefix), received in Comm.lua
 local guildQueue = {}
 local function inGuild() return IsInGuild and plain(IsInGuild) == true end
 local function toGuild(msgType, ...)

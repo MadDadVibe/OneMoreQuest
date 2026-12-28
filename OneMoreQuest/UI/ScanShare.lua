@@ -52,7 +52,7 @@ S.RESUME_GAP = 5 * 60       -- fix 853: a given-up transfer: the missing parts a
 S.GAP_SENDS = 40            -- fix 853: asks for missing parts answered per scan
 S.RANGE_LEN = 150           -- fix 853: characters of part ranges in one ask
 
-local PREFIX = "OMQ"
+local PREFIX = "OMQS"         -- decision 1024: own prefix (the game throttles per prefix), received in Comm.lua
 local function isSecret(v) return issecretvalue and issecretvalue(v) or false end
 local function plain(f) local ok, v = pcall(f); if ok and not isSecret(v) then return v end end
 local function stamp() return (time and time()) or 0 end
