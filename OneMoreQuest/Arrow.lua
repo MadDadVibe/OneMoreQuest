@@ -311,6 +311,39 @@ function A.StraightTag()
     local P = OMQ.Path
     return (P and P.ArrowStraight and P.Enabled() and P.ArrowStraight()) and " |cffaaaaaa(straight)|r" or ""
 end
+-- the time on the way behind the yards (decision 1025): the way's yards at my speed now (standing: my run speed,
+-- a mount included). A way with a flight or a ride costs its seconds already (Path.lua: yards on foot), so it goes
+-- at the foot speed. Shown when the time is 1 minute or more; once shown for a target it stays, also under 1 minute.
+-- memo: one per arrow { key, show }; a new target (other key) starts again.
+A.ETA_SHOW = 60
+function A.Speed()
+    if GetUnitSpeed then
+        local ok, cur, run = pcall(GetUnitSpeed, "player")
+        if ok then
+            if type(cur) == "number" and cur > 0.5 then return cur end
+            if type(run) == "number" and run > 0.5 then return run end
+        end
+    end
+    return (OMQ.Path and OMQ.Path.SPEED) or 7
+end
+function A.TravelSeconds(yards, fixed)
+    if type(yards) ~= "number" then return nil end
+    local foot = (OMQ.Path and OMQ.Path.SPEED) or 7
+    return yards / (fixed and foot or A.Speed())
+end
+function A.FormatTime(s)
+    if s >= 60 then return string.format("%d min", math.floor(s / 60 + 0.5)) end
+    return string.format("%d s", math.max(1, math.floor(s + 0.5)))
+end
+function A.EtaTag(memo, key, yards, fixed)
+    if memo.key ~= key then memo.key, memo.show = key, false end
+    local s = A.TravelSeconds(yards, fixed)
+    if not s then return "" end
+    if not memo.show and s >= A.ETA_SHOW then memo.show = true end
+    return memo.show and (" (" .. A.FormatTime(s) .. ")") or ""
+end
+A.mainEta = { }
+
 function A.ToggleWays()
     local P = OMQ.Path
     if not (P and P.ToggleArrow) then return end
@@ -380,6 +413,7 @@ local function render()
     local g = OMQ.Guide and OMQ.Guide:Current()
     local alpha = 1
     if g then
+        local key = tostring(g.label) .. "|" .. tostring(g.name)
         nameText:SetText(g.name)
         if g.class then nameText:SetTextColor(classColor(g.class)) else nameText:SetTextColor(0.55, 0.85, 1) end
         if g.there then
@@ -393,12 +427,13 @@ local function render()
             texture:SetVertexColor(0.6, 0.63, 0.68)
         elseif g.near then
             -- close to the target (decision 477): slower turning, the arrow fades, "nearby"
-            distText:SetText(string.format("nearby - %d yd", math.floor(g.distance + 0.5)))
+            distText:SetText(string.format("nearby - %d yd", math.floor(g.distance + 0.5)) .. A.EtaTag(A.mainEta, key, g.distance, g.flight or g.ride))
             texture:SetVertexColor(0.45, 0.8, 1)
             alpha = A.NearAlpha(g.straight or g.distance)
             if g.heading then point(g.heading) end
         else
-            distText:SetText(string.format("%d yd", math.floor(g.distance + 0.5)) .. ((g.flight or g.ride) and (" - " .. OMQ.Path.FlightText(g)) or "")
+            distText:SetText(string.format("%d yd", math.floor(g.distance + 0.5)) .. A.EtaTag(A.mainEta, key, g.distance, g.flight or g.ride)
+                .. ((g.flight or g.ride) and (" - " .. OMQ.Path.FlightText(g)) or "")
                 .. A.StraightTag())
             texture:SetVertexColor(0.45, 0.8, 1)
             if g.heading then point(g.heading) end
@@ -408,6 +443,7 @@ local function render()
         arrowFrame:Show()
         return
     end
+    A.mainEta.key = nil
     arrowFrame:Hide()
 end
 

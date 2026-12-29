@@ -32,6 +32,7 @@ local bar, barText, arrowFrame, arrowTex, arrowDetail, arrowName, arrowDist
 local card, cardTitle, cardText, cardMore
 local mode = "choose"               -- choose | preview | list | dungeon (the Dungeon Run's preview, 476)
 local winBorder, barEdge
+local runEta = {}                   -- the run arrow's time on the way (decision 1025)
 local function isDungeon() local r = OMQ.QuestRun and OMQ.QuestRun:Run(); return r ~= nil and r.kind == "dungeon" end
 local function isArea() local r = OMQ.QuestRun and OMQ.QuestRun:Run(); return r ~= nil and r.kind == "area" end
 -- the Chain Run (595) uses the same bar, small arrow and done card in purple; it is its own module (ChainRun.lua)
@@ -614,6 +615,7 @@ function UI:RenderBar()
     local st = { shown = false }
     UI._bar = st
     if not Q:Active() then
+        runEta.key = nil
         bar:Hide(); arrowFrame:Hide()
         return
     end
@@ -643,7 +645,7 @@ function UI:RenderBar()
     st.shown = true
     bar:Show()
     local t = Q:Target()
-    if not t then arrowFrame:Hide(); return end
+    if not t then runEta.key = nil; arrowFrame:Hide(); return end
     st.title = t.title
     -- Area Run (632): more quests to do at this place -> "+ N" behind the name
     local more = (not chain and area and Q.Together) and #Q:Together(t) or 0
@@ -667,9 +669,12 @@ function UI:RenderBar()
         wantHeading = nil
         arrowTex:SetVertexColor(GREEN[1], GREEN[2], GREEN[3])
     elseif t.distance then
-        st.dist = string.format("%d yd - %s", math.floor(t.distance + 0.5), t.what)
-        if t.flight or t.ride then st.dist = string.format("%d yd - %s - %s", math.floor(t.distance + 0.5), OMQ.Path.FlightText(t), t.what) end
-        if t.near then st.dist = string.format("nearby - %d yd - %s", math.floor(t.distance + 0.5), t.what) end
+        -- the time on the way behind the yards (decision 1025, OMQ.Arrow.EtaTag)
+        local eta = (OMQ.Arrow and OMQ.Arrow.EtaTag) and OMQ.Arrow.EtaTag(runEta, tostring(t.qid or t.title) .. "|" .. tostring(t.kind) .. "|" .. tostring(t.oi),
+            t.distance, t.flight or t.ride) or ""
+        st.dist = string.format("%d yd%s - %s", math.floor(t.distance + 0.5), eta, t.what)
+        if t.flight or t.ride then st.dist = string.format("%d yd%s - %s - %s", math.floor(t.distance + 0.5), eta, OMQ.Path.FlightText(t), t.what) end
+        if t.near then st.dist = string.format("nearby - %d yd%s - %s", math.floor(t.distance + 0.5), eta, t.what) end
         if not t.near and OMQ.Arrow and OMQ.Arrow.StraightTag then st.dist = st.dist .. OMQ.Arrow.StraightTag() end
         arrowDist:SetText(st.dist)
         wantHeading = t.heading
