@@ -56,6 +56,7 @@ FE.SECTIONS = {
         "Missing buffs, auras, shields, armors, imbues and poisons, cast with one click",
         "A player outside the group buffed you: one click gives your class's buff back (Fortitude, Arcane Intellect, Mark of the Wild, a Blessing)",
         "Healer in a dungeon with a warlock: a card whispers him for a Soulstone (one click, then a minute pause; rests while the Soulstone is on)",
+        "Warlocks playing solo: a card puts your Soulstone on yourself as soon as it is ready (or creates one first), one click",
         "Shamans with an instant Ghost Wolf: a card while running (after a few seconds without a fight or far from the next dad), cast with one click; both limits in the options",
         "Repair, also before you leave a city or take a flight",
         "Buy drinks, and a reminder to drink when your mana is low; mages conjure water with one click instead",
