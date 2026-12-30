@@ -66,6 +66,17 @@ function U.Short(s)
 end
 function U.PerHour(v) if type(v) ~= "number" then return "-" end return U.Thousands(v) end
 function U.Avg(v) if type(v) ~= "number" then return "-" end return string.format("%.1f", v) end
+-- "Blacksmith 38 %, Farm 21 %, ..." (the first n subzones)
+function U.ZoneList(t, n)
+    local rows, all = OMQ.Battlegrounds.ZoneRows(t)
+    if #rows == 0 then return nil end
+    local out = {}
+    for i, r in ipairs(rows) do
+        if i > (n or 6) then break end
+        out[#out + 1] = string.format("%s %d %%", r.name, math.floor(r.part * 100 + 0.5))
+    end
+    return table.concat(out, ", ") .. " (" .. U.Minutes(all) .. ")"
+end
 -- "3 Priest, 2 Warrior" (most first)
 function U.ClassList(t)
     if type(t) ~= "table" then return nil end
@@ -391,6 +402,12 @@ local function buildMaps(f)
         { "Dmg / game", 76, true }, { "KB", 44, true }, { "HK", 50, true }, { "Deaths", 56, true } }, 8, 22)
     p.note = text(p, 11, DIM); p.note:SetPoint("TOPLEFT", 0, -230); p.note:SetWidth(W - 32)
     p.note:SetText("KB = killing blows (the last hit was yours), HK = honorable kills (you helped). Alterac Valley gives no rank points at the moment.")
+    heading(p, "Where you spend your time", 0, 262)
+    p.zones = {}
+    for i = 1, 6 do
+        local l = text(p, 11, { 0.85, 0.8, 0.7 }); l:SetPoint("TOPLEFT", 0, -(288 + (i - 1) * 20)); l:SetWidth(W - 32)
+        p.zones[i] = l
+    end
     return p
 end
 local function mapRow(name, r, gold)
@@ -406,6 +423,14 @@ local function paintMaps(p)
     end
     if #data == 0 then data[1] = { "No battleground yet" } else data[#data + 1] = mapRow("Total", D().Totals(), true) end
     fillGrid(p.grid, data)
+    local b = D().Book()
+    local rows = D().MapRows()
+    local i = 0
+    for _, r in ipairs(rows) do
+        local z = U.ZoneList(b and b.zt[r.key], 7)
+        if z and i < #p.zones then i = i + 1; p.zones[i]:SetText(r.name .. ": " .. z) end
+    end
+    for j = i + 1, #p.zones do p.zones[j]:SetText(j == 1 and "Nothing yet - the subzones count from this update on." or "") end
 end
 
 -- Times: queue and game length per battleground, records, when I win, objectives
@@ -599,8 +624,8 @@ local function buildMatches(f)
     d.killers = playerList(d, 26 + lw, 170, lw, "Killed me", LOSS)
     for _, l in ipairs({ d.kills, d.killers }) do for i = 9, #l.rows do l.rows[i].n:Hide(); l.rows[i].c:Hide(); l.rows[i].x:Hide() end end
     d.lines = {}
-    for i = 1, 3 do
-        local l = text(d, 11, { 0.85, 0.8, 0.7 }); l:SetPoint("TOPLEFT", 14, -(370 + (i - 1) * 34)); l:SetWidth(W - 32 - 346 - 28)
+    for i = 1, 4 do
+        local l = text(d, 11, { 0.85, 0.8, 0.7 }); l:SetPoint("TOPLEFT", 14, -(366 + (i - 1) * 30)); l:SetWidth(W - 32 - 346 - 28)
         if l.SetWordWrap then l:SetWordWrap(true) end
         d.lines[i] = l
     end
@@ -661,6 +686,8 @@ local function paintMatches(p)
     for name, v in pairs(m.obj or {}) do obj[#obj + 1] = name .. " " .. v end
     table.sort(obj)
     d.lines[3]:SetText(#obj > 0 and ("Objectives: " .. table.concat(obj, " · ")) or "")
+    local z = U.ZoneList(m.zones, 5)
+    d.lines[4]:SetText(z and ("Where: " .. z) or "")
 end
 function U.Scroll(step)
     if not frame then return end

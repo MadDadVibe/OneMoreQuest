@@ -27,6 +27,8 @@
 --   (b.seen[name] = { c, w = with me, a = against me, ww = wins with me, t }), my objective stats (m.obj, the game's
 --   own stat names); records per map (b.rec: most HK/KB/damage/healing in one game, fastest/slowest game) and the
 --   win streak (b.streak, b.bestStreak).
+-- Subzones (MadDadVibe 2026-12-30): the seconds spent in each subzone of the battleground (GetSubZoneText, the game's
+--   own names, so German and English), counted every second while inside: cur.zones -> m.zones, b.zt[map] = sums.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -43,6 +45,7 @@ BG.REREAD = { 1, 3, 6, 12 }   -- seconds after the match end the scoreboard is r
 BG.STALE = 3 * 3600           -- a running match older than this is not continued after a reload
 BG.SEEN = 3000                -- players met kept per character (met once and oldest go first)
 BG.QWAIT_MAX = 2 * 3600       -- a longer wait is no real queue (a reload, a broken clock)
+BG.ZONE_TICK = 1              -- seconds between two subzone samples
 BG.PEND = 300                 -- an accepted invitation belongs to a match that starts within this many seconds
 -- the known battlegrounds: instance map id -> English name, short name, reputation (Horde, Alliance), mark item
 BG.MAPS = {
@@ -106,7 +109,7 @@ function BG.Book(guid)
     local b = OMQDB.bg[guid]
     if type(b) ~= "table" then b = {}; OMQDB.bg[guid] = b end
     b.m = b.m or {}; b.tot = b.tot or {}; b.kc = b.kc or {}; b.dc = b.dc or {}; b.p = b.p or {}
-    b.qs = b.qs or {}; b.seen = b.seen or {}
+    b.qs = b.qs or {}; b.seen = b.seen or {}; b.zt = b.zt or {}
     if not b.rec then   -- the records from the matches saved before they existed
         b.rec, b.streak, b.bestStreak = {}, 0, 0
         for _, m in ipairs(b.m) do recordOf(b, m) end
@@ -340,6 +343,41 @@ function BG.ReadTeam(cur)
         end
     end
     return cur.team
+end
+
+-- the subzone I am in now: the game's name (localized), nil when there is none
+function BG.SubZone()
+    for _, fn in ipairs({ GetSubZoneText, GetMinimapZoneText }) do
+        local z = call(fn)
+        if str(z) then return z end
+    end
+    return nil
+end
+-- one sample: the seconds since the last one go to the subzone I was in
+function BG.ZoneTick(now)
+    local cur = BG.Current()
+    if not cur then return nil end
+    now = now or GetTime()
+    local z = BG.SubZone()
+    if cur.zAt and cur.zLast and now > cur.zAt then
+        local dt = math.min(now - cur.zAt, 10)
+        cur.zones = cur.zones or {}
+        cur.zones[cur.zLast] = (cur.zones[cur.zLast] or 0) + dt
+    end
+    cur.zAt, cur.zLast = now, z
+    return z
+end
+-- the subzones of a map (or of one match): { name, secs, part } most first
+function BG.ZoneRows(t)
+    local rows, all = {}, 0
+    for name, secs in pairs(t or {}) do rows[#rows + 1] = { name = name, secs = secs }; all = all + secs end
+    table.sort(rows, function(a, c) if a.secs ~= c.secs then return a.secs > c.secs end return a.name < c.name end)
+    for _, r in ipairs(rows) do r.part = all > 0 and r.secs / all or 0 end
+    return rows, all
+end
+function BG.MapZones(key, guid)
+    local b = BG.Book(guid)
+    return BG.ZoneRows(b and b.zt[key])
 end
 
 ----------------------------------------------------------------------
@@ -675,6 +713,16 @@ function BG.Finish()
     m.q, m.wait, m.est, m.grp = cur.q, cur.wait, cur.est, cur.grp
     if str(cur.q) then learn().qmap[cur.q] = m.map end
     m.obj = s.obj
+    if cur.zAt then BG.ZoneTick() end
+    if cur.zones and next(cur.zones) then
+        m.zones = {}
+        local zt = b.zt[m.map] or {}
+        b.zt[m.map] = zt
+        for z, secs in pairs(cur.zones) do
+            local v = math.floor(secs + 0.5)
+            if v > 0 then m.zones[z] = v; zt[z] = (zt[z] or 0) + v end
+        end
+    end
     teamOf(cur, m)
     BG.Remember(b, m, cur)
     recordOf(b, m)
@@ -1012,6 +1060,8 @@ for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PVP_MATC
     "PARTY_KILL", "PLAYER_REGEN_ENABLED", "UPDATE_BATTLEFIELD_STATUS", "GROUP_ROSTER_UPDATE" }) do
     pcall(frame.RegisterEvent, frame, e)
 end
+-- the subzone clock: one sample a second while a match runs
+C_Timer.NewTicker(BG.ZONE_TICK, function() if OMQ.db and BG.Current() and BG.InBattleground() then BG.ZoneTick() end end)
 frame:SetScript("OnEvent", function(_, event, a1, a2)
     if not OMQ.db then return end
     if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
