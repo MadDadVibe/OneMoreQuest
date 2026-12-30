@@ -35,6 +35,7 @@ local LABEL = {
     ghostwolf = "Ghost Wolf while running (instant wolf)",
     shadowform = "Shadowform missing (out of a fight)",
     selfstone = "Solo: Soulstone on yourself when it is ready",
+    healthstone = "Solo: create a Healthstone when none is in your bags",
     disenchant = "Disenchant: items worth more disenchanted (send to your enchanter / disenchant)",
 }
 
@@ -48,6 +49,7 @@ local CLASS_RULES = {
     ghostwolf = { "SHAMAN" },
     shadowform = { "PRIEST" },
     selfstone = { "WARLOCK" },
+    healthstone = { "WARLOCK" },
     soulstone = HEALERS,
     buffback = { "PRIEST", "MAGE", "DRUID", "PALADIN" },
 }
@@ -266,6 +268,7 @@ local function classItems()
     add(ruleItems("ghostwolf"))
     add(ruleItems("shadowform"))
     add(ruleItems("selfstone"))
+    add(ruleItems("healthstone"))
     -- decision 520: the target's nameplate glows when Shadow Word: Death would kill it
     add(mark({ "PRIEST" }, {
         { type = "check", label = "Shadow Word: Death kill glow",

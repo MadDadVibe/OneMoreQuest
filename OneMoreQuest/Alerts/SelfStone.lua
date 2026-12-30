@@ -7,6 +7,7 @@
 --     click casts the best Create Soulstone I know; the card above follows once the stone is in the bags.
 -- The 30 minute cooldown comes from the stone's item cooldown; as a second guard the card rests 30 minutes from
 -- the moment the Soulstone Resurrection was seen on me (also after it was used up by a death).
+-- A second rule (decision 1027) reminds to create a Healthstone when none is in the bags, see below.
 -- Items and spells are compared by ID only, so German and English clients behave the same.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
@@ -197,3 +198,63 @@ pcall(watch.RegisterEvent, watch, "PLAYER_REGEN_ENABLED")
 watch:SetScript("OnEvent", function() SS.combatEnd = now() end)
 
 M:Register({ id = "selfstone", name = "Warlock solo: Soulstone on yourself", check = SS.Check })
+
+-- Healthstone (decision 1027): the same rules (solo, out of a fight, not dead/travelling/eating), but the card only
+-- comes when no Healthstone is in the bags; a left click casts the best Create Healthstone I know (needs a Soul Shard).
+-- best first: { create spell, its stones (normal and the two Improved Healthstone talent ranks) }
+SS.HEALTH = {
+    { spell = 11730, items = { 9421, 19012, 19013 } },   -- Create Healthstone (Major)
+    { spell = 11729, items = { 5510, 19010, 19011 } },   -- Create Healthstone (Greater)
+    { spell = 5699, items = { 5509, 19008, 19009 } },    -- Create Healthstone
+    { spell = 6202, items = { 5511, 19006, 19007 } },    -- Create Healthstone (Lesser)
+    { spell = 6201, items = { 5512, 19004, 19005 } },    -- Create Healthstone (Minor)
+}
+SS.HKEY = "healthstone"
+local HICON = "Interface\\Icons\\INV_Stone_04"
+local HCOLOR = { 0.35, 0.85, 0.35 }
+
+function SS.HasHealthstone()
+    for _, s in ipairs(SS.HEALTH) do
+        for _, id in ipairs(s.items) do if count(id) > 0 then return true end end
+    end
+    return false
+end
+
+function SS.BestHealth()
+    for _, s in ipairs(SS.HEALTH) do
+        if knows(s.spell) then return s end
+    end
+    return nil
+end
+
+-- true when the Create Healthstone card should show, plus the spell entry
+function SS.HealthState()
+    if not SS.IsWarlock() or not SS.Solo() or blocked() then return nil end
+    if SS.combatEnd and now() - SS.combatEnd < SS.AFTER_COMBAT then return nil end
+    local _, eating = readBuffs()
+    if eating == nil or eating then return nil end
+    if SS.HasHealthstone() then return nil end
+    local best = SS.BestHealth()
+    if not best or count(SS.SHARD) <= 0 then return nil end
+    return true, best
+end
+
+function SS.HealthCard()
+    local ok, s = SS.HealthState()
+    if not ok then return nil end
+    local name = spellName(s.spell) or "Create Healthstone"
+    return {
+        key = SS.HKEY, text = "Create a Healthstone", title = "Create a Healthstone",
+        sub = "Left click: " .. name,
+        tag = "WARLOCK", icon = HICON, color = HCOLOR,
+        cast = name, unit = "player",
+        tipLines = { "You play solo and have no Healthstone in your bags.", "Uses one Soul Shard." },
+    }
+end
+
+function SS.HealthCheck()
+    if InCombatLockdown and InCombatLockdown() then return "keep" end
+    return { SS.HealthCard() }
+end
+
+M:Register({ id = "healthstone", name = "Warlock solo: create a Healthstone", check = SS.HealthCheck })
