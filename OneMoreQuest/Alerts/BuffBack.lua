@@ -27,7 +27,9 @@ local MAIN = {
     PRIEST = function() return 1243 end,                                     -- Power Word: Fortitude
     MAGE = function(cls) if not NO_MANA[cls or ""] then return 1459 end end, -- Arcane Intellect
     DRUID = function() return 1126 end,                                      -- Mark of the Wild
+    -- decision 1028: same Blessing per class as the group buff card (Alerts.BlessingFor); a stranger's role is unknown
     PALADIN = function(cls, knows)
+        if M.BlessingFor then return M.BlessingFor(cls, false, knows) end
         if knows(KINGS) then return KINGS end
         if CASTER[cls or ""] and knows(WISDOM) then return WISDOM end
         return MIGHT

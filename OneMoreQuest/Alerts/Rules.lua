@@ -1305,6 +1305,25 @@ function M.IsTank(unit)
     return false
 end
 
+-- decision 1028: the paladin's Blessing for a player of this class. Kings when I know it, else Might for
+-- warriors, rogues and hunters, Wisdom for mages, priests and warlocks, and for druids, shamans and paladins
+-- Wisdom unless they are a tank (then Might). A Blessing I do not know yet falls back to Might.
+-- knowsFn: my own spell check (BuffBack passes its own). Returns a spell id or nil.
+local B_KINGS, B_WISDOM, B_MIGHT = 20217, 19742, 19740
+local B_MIGHT_CLASS = { WARRIOR = true, ROGUE = true, HUNTER = true, DEATHKNIGHT = true, DEMONHUNTER = true }
+local B_HYBRID = { DRUID = true, SHAMAN = true, PALADIN = true }
+function M.BlessingFor(cls, isTank, knowsFn)
+    knowsFn = knowsFn or knows
+    if knowsFn(B_KINGS) then return B_KINGS end
+    local want
+    if B_MIGHT_CLASS[cls or ""] then want = B_MIGHT
+    elseif B_HYBRID[cls or ""] then want = isTank and B_MIGHT or B_WISDOM
+    elseif cls then want = B_WISDOM
+    else want = B_MIGHT end
+    if knowsFn(want) then return want end
+    if knowsFn(B_MIGHT) then return B_MIGHT end
+end
+
 -- a pet counts as in reach when it is alive and seen and its owner is in reach (OMQ knows only the owner's place)
 local function petInReach(pet, owner)
     if UnitIsDeadOrGhost(pet) then return false end
@@ -1613,6 +1632,16 @@ M:Register({
                                         icon = gicon, color = PINK,
                                         cast = castFor(castId, unit), unit = unit,
                                     }
+                                    -- decision 1028: the Blessing that fits his class (and tank role)
+                                    if g.id == "blessing" then
+                                        local _, cls = UnitClass(unit)
+                                        if isSecret(cls) or type(cls) ~= "string" then cls = nil end
+                                        local bid = M.BlessingFor(cls, M.IsTank(unit))
+                                        if bid then
+                                            card.cast = castFor(bid, unit)
+                                            card.icon = spellIcon(bid)
+                                        end
+                                    end
                                     result[#result + 1] = card
                                     missing[#missing + 1] = card
                                 end
