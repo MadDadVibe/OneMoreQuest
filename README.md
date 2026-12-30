@@ -43,6 +43,7 @@ All runs live in the run bar above the check bar; one run at a time, with a smal
 - **Dungeon Run:** one way through every pre-quest that picks up all dungeon quests of a dungeon, woven chains and special steps (e.g. the Mallet of Zul'Farrak) included.
 - **Chain Run:** guided quest chains every dad should do (Cozy Sleeping Bag, Night Watchman's Torch) and the class quest chains of your class and race; in a group the dads see each other's step.
 - **Grind Run:** pick a zone or grind right here; the arrow leads you to a spot full of mobs of your level (or the zone's gold spot). After 30 or 60 minutes: XP per hour, level percent, loot worth and gold, and a leaderboard of the dads per spot.
+- **Set a goal** (`/omq goal`, the flag icon in the check bar): give yourself a goal with a time limit - farm an amount of gold, reach the next level or kill a dungeon's end boss - with a card that shows progress, time left and your pace, and a result card at the end; `/omq goals` lists the goals you reached and missed.
 - **Goldgrind Check:** the mobs with the most gold per hour, globally or for your level; a click leads to the best spot.
 - **Old Quest Check:** all grey quests of your log in one list, abandoned with one click; opens by itself when the log is (nearly) full.
 

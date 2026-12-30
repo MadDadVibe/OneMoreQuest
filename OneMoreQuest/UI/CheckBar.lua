@@ -31,6 +31,8 @@ local ITEMS = {
       icon = MEDIA .. "Icon_Bis" },
     { id = "bet", label = "Bet Check", tip = "Click: start a bet with the dads",          -- decision 170, from level 5
       icon = MEDIA .. "Icon_Bet", show = function() return not OMQ.Unlock or OMQ.Unlock:Has("bets") end },
+    { id = "goal", label = "Set a goal", tip = "Click: set yourself a goal with a time limit - farm gold, reach the next level or kill a dungeon's end boss",   -- decision 1029
+      icon = MEDIA .. "Icon_Goal" },
     { id = "gold", label = "Goldgrind Check", tip = "Click: the mobs with the most gold per hour - globally or for your level",   -- decision 695
       icon = MEDIA .. "Icon_Gold" },
     { id = "prof", label = "Profession Check", tip = "Click: what each crafting profession costs to skill to 75, 150, 225 and 300, with the auction prices",   -- decision 535
@@ -145,6 +147,8 @@ local function click(item)
             local fine, why = OMQ.Match:Challenge()
             if not fine then OMQ:Print("duel: " .. tostring(why)) end
         end
+    elseif item.id == "goal" then
+        if OMQ.GoalsUI then OMQ.GoalsUI.Toggle() end
     elseif item.id == "gold" then
         if OMQ.GoldCheck then OMQ.GoldCheck:Toggle() end
     elseif item.id == "prof" then
