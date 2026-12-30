@@ -19,6 +19,14 @@
 -- A match that ends without PVP_MATCH_COMPLETE (left early) counts as a loss, marked "left".
 -- Data: OMQDB.bg[charGUID] = { m = { matches newest last, BG.KEEP }, tot = { [map] = sums }, kc = { class = n },
 --   dc = { class = n }, p = { [guid] = { n, c, k, d, t } }, cur = running match }, OMQDB.bgLearn = { rep, marks }.
+-- Extension (MadDadVibe 2026-12-30): the queue (GetBattlefieldStatus / GetBattlefieldTimeWaited, not secret): the wait
+--   of every accepted invitation (m.wait, m.est = the game's guess, m.grp = group size when queued), invitations not
+--   taken and queues left per queue name (b.qs); at the match end the whole scoreboard (name, class, faction are never
+--   secret, numbers only after the match): the classes of my team and the enemy (m.team, m.foe, my team from the raid
+--   roster when the board is not readable), healers in my team (more healing than damage, m.heals), every player met
+--   (b.seen[name] = { c, w = with me, a = against me, ww = wins with me, t }), my objective stats (m.obj, the game's
+--   own stat names); records per map (b.rec: most HK/KB/damage/healing in one game, fastest/slowest game) and the
+--   win streak (b.streak, b.bestStreak).
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -33,6 +41,9 @@ BG.PACE_GAMES = 20            -- the last games the own pace comes from
 BG.PACE_MIN = 3               -- own games needed for the own pace
 BG.REREAD = { 1, 3, 6, 12 }   -- seconds after the match end the scoreboard is read again
 BG.STALE = 3 * 3600           -- a running match older than this is not continued after a reload
+BG.SEEN = 3000                -- players met kept per character (met once and oldest go first)
+BG.QWAIT_MAX = 2 * 3600       -- a longer wait is no real queue (a reload, a broken clock)
+BG.PEND = 300                 -- an accepted invitation belongs to a match that starts within this many seconds
 -- the known battlegrounds: instance map id -> English name, short name, reputation (Horde, Alliance), mark item
 BG.MAPS = {
     [489] = { name = "Warsong Gulch", short = "WSG", rep = { 889, 890 }, mark = 20558 },
@@ -68,6 +79,25 @@ BG.Log = function() return log end
 ----------------------------------------------------------------------
 -- the store
 ----------------------------------------------------------------------
+-- the records of a saved match (per map) and the win streak
+local function recordOf(b, m)
+    if type(m) ~= "table" or m.map == nil then return end
+    local r = b.rec[m.map] or {}
+    b.rec[m.map] = r
+    for _, k in ipairs({ "hk", "kb", "dmg", "heal" }) do
+        if num(m[k]) and m[k] > (r[k] or 0) then r[k] = m[k]; r[k .. "T"] = m.t end
+    end
+    if not m.left and num(m.dur) and m.dur > 0 then
+        if not r.fast or m.dur < r.fast then r.fast = m.dur end
+        if not r.slow or m.dur > r.slow then r.slow = m.dur end
+    end
+    if m.res == "W" then
+        b.streak = (b.streak or 0) + 1
+        if b.streak > (b.bestStreak or 0) then b.bestStreak = b.streak end
+    else b.streak = 0 end
+end
+BG._RecordOf = recordOf
+
 function BG.Book(guid)
     guid = guid or myGuid()
     if not guid then return nil end
@@ -76,13 +106,18 @@ function BG.Book(guid)
     local b = OMQDB.bg[guid]
     if type(b) ~= "table" then b = {}; OMQDB.bg[guid] = b end
     b.m = b.m or {}; b.tot = b.tot or {}; b.kc = b.kc or {}; b.dc = b.dc or {}; b.p = b.p or {}
+    b.qs = b.qs or {}; b.seen = b.seen or {}
+    if not b.rec then   -- the records from the matches saved before they existed
+        b.rec, b.streak, b.bestStreak = {}, 0, 0
+        for _, m in ipairs(b.m) do recordOf(b, m) end
+    end
     return b
 end
 local function learn()
     OMQDB = OMQDB or {}
     OMQDB.bgLearn = OMQDB.bgLearn or {}
     local l = OMQDB.bgLearn
-    l.rep = l.rep or {}; l.marks = l.marks or {}
+    l.rep = l.rep or {}; l.marks = l.marks or {}; l.qmap = l.qmap or {}
     return l
 end
 
@@ -244,7 +279,147 @@ function BG.ReadScore()
         deaths = "deaths", honor = "honorGained" }) do
         if num(s[f]) then out[k] = s[f]; n = n + 1 end
     end
+    -- my objective stats (flags, bases): the game's names, the values once readable
+    if type(s.stats) == "table" then
+        for _, st in ipairs(s.stats) do
+            if type(st) == "table" and str(st.name) and num(st.pvpStatValue) then
+                out.obj = out.obj or {}
+                out.obj[st.name] = st.pvpStatValue
+            end
+        end
+    end
     return n > 0 and out or nil, n
+end
+
+-- the whole scoreboard at the end: every player but me by name { n, c = class, f = 1 my team / 0 enemy, h = 1 healer }
+function BG.ReadBoard(cur)
+    cur = cur or BG.Current()
+    if not (cur and C_PvP and C_PvP.GetScoreInfo) then return nil end
+    local n = call(GetNumBattlefieldScores)
+    if not num(n) or n <= 0 then return nil end
+    local mine = call(GetBattlefieldArenaFaction)
+    if not num(mine) then mine = BG.Faction() == "Alliance" and 1 or 0 end
+    local me, myName = myGuid(), call(UnitName, "player")
+    local board, count, nums = {}, 0, 0
+    for i = 1, math.min(n, 100) do
+        local s = call(C_PvP.GetScoreInfo, i)
+        if type(s) == "table" and str(s.name) then
+            local isMe = (str(s.guid) and s.guid == me) or s.name == myName
+            if not isMe then
+                local e = { n = s.name, c = str(s.classToken) and s.classToken or nil, f = (num(s.faction) and s.faction == mine) and 1 or 0 }
+                if num(s.healingDone) and num(s.damageDone) then e.h = s.healingDone > s.damageDone and 1 or 0; nums = nums + 1 end
+                board[s.name] = e
+                count = count + 1
+            end
+        end
+    end
+    if count == 0 then return nil end
+    cur.board = board
+    if not cur.boardNoted then cur.boardNoted = true; note(("board %d players, %d with numbers"):format(count, nums)) end
+    return board
+end
+
+-- my team from the raid roster (while the match runs; the backup when the scoreboard is not readable)
+function BG.ReadTeam(cur)
+    cur = cur or BG.Current()
+    if not cur then return nil end
+    local n = call(GetNumGroupMembers)
+    if not num(n) or n <= 0 then return nil end
+    cur.team = cur.team or {}
+    local me = myGuid()
+    for i = 1, math.min(n, 40) do
+        local u = "raid" .. i
+        local g = call(UnitGUID, u)
+        if isPlayerGuid(g) and g ~= me then
+            local nm, realm = call(UnitName, u)
+            local _, c = call(UnitClass, u)
+            if str(nm) then
+                if str(realm) then nm = nm .. "-" .. realm end
+                cur.team[nm] = { n = nm, c = str(c) and c or nil }
+            end
+        end
+    end
+    return cur.team
+end
+
+----------------------------------------------------------------------
+-- the queue
+----------------------------------------------------------------------
+local queue = {}   -- [index] = { name, s = queued | confirm | active, t0, est, grp, wait }
+BG._Queue = function() return queue end
+function BG.QueueStats(name, guid)
+    local b = BG.Book(guid)
+    if not (b and str(name)) then return nil end
+    local q = b.qs[name]
+    if not q then q = { n = 0, sum = 0, est = 0, estN = 0, no = 0, gone = 0 }; b.qs[name] = q end
+    return q
+end
+local function groupSize()
+    if call(IsInGroup) then
+        local n = call(GetNumGroupMembers)
+        return (num(n) and n > 1) and n or 2
+    end
+    return 1
+end
+function BG.TakeQueue(cur, p)
+    cur.q, cur.wait, cur.est, cur.grp = p.q, p.wait, p.est, p.grp
+    if BG.pending == p then BG.pending = nil end
+    if str(p.q) then learn().qmap[p.q] = cur.map end
+end
+-- an invitation taken: the wait counts for the queue and the match that starts now
+function BG.QueueAccepted(st)
+    local wait = st.wait
+    if not num(wait) or wait < 0 or wait > BG.QWAIT_MAX then wait = nil end
+    local p = { q = st.name, wait = wait, est = st.est, grp = st.grp, at = stamp() }
+    local q = wait and BG.QueueStats(st.name)
+    if q then
+        q.n = q.n + 1; q.sum = q.sum + wait
+        q.min = q.min and math.min(q.min, wait) or wait
+        q.max = q.max and math.max(q.max, wait) or wait
+        if num(st.est) and st.est > 0 then q.est = q.est + st.est; q.estN = q.estN + 1 end
+    end
+    local cur = BG.Current()
+    if cur and cur.q == nil and stamp() - (cur.t or 0) <= BG.PEND then BG.TakeQueue(cur, p) else BG.pending = p end
+    note(("queue %s waited %s s"):format(tostring(st.name), wait and math.floor(wait) or "?"))
+    return p
+end
+function BG.OnQueueStatus()
+    local max = call(GetMaxBattlefieldID)
+    if not num(max) then max = MAX_BATTLEFIELD_QUEUES or 3 end
+    local now = GetTime()
+    for i = 1, math.min(max, 10) do
+        local status, name = call(GetBattlefieldStatus, i)
+        local st = queue[i]
+        if not str(name) then name = st and st.name or nil end
+        if status == "queued" and name then
+            if not st or st.name ~= name or st.s ~= "queued" then
+                local w = call(GetBattlefieldTimeWaited, i)
+                st = { name = name, s = "queued", t0 = now - ((num(w) and w > 0) and w / 1000 or 0), grp = groupSize() }
+                queue[i] = st
+            end
+            if not st.est then
+                local e = call(GetBattlefieldEstimatedWaitTime, i)
+                if num(e) and e > 0 then st.est = e / 1000 end
+            end
+        elseif status == "confirm" and name then
+            if st and st.s == "queued" then st.s = "confirm"; st.wait = now - st.t0
+            elseif not st then queue[i] = { name = name, s = "confirm", grp = groupSize() } end
+        elseif status == "active" then
+            if st and (st.s == "confirm" or st.s == "queued") then
+                if st.s == "queued" then st.wait = now - st.t0 end
+                st.s = "active"
+                BG.QueueAccepted(st)
+            end
+        else
+            if st and st.s == "confirm" then
+                local q = BG.QueueStats(st.name); if q then q.no = q.no + 1 end
+                note("invitation not taken " .. tostring(st.name))
+            elseif st and st.s == "queued" then
+                local q = BG.QueueStats(st.name); if q then q.gone = q.gone + 1 end
+            end
+            queue[i] = nil
+        end
+    end
 end
 
 ----------------------------------------------------------------------
@@ -273,6 +448,9 @@ function BG.Start()
     local cur = { t = stamp(), map = key, name = name, kills = {}, killers = {}, deaths = 0, lvl = call(UnitLevel, "player") }
     snapshot(cur)
     b.cur = cur
+    local p = BG.pending
+    if p and stamp() - (p.at or 0) <= BG.PEND then BG.TakeQueue(cur, p) end
+    BG.ReadTeam(cur)
     note("start " .. tostring(name or key))
     return cur
 end
@@ -294,6 +472,7 @@ function BG.ReadEnd()
     end
     local s = BG.ReadScore()
     if s then cur.score = cur.score or {}; for k, v in pairs(s) do cur.score[k] = v end end
+    BG.ReadBoard(cur)
     local t = BG.MeterMine(7)
     if t then cur.taken1 = t end
     local d = BG.MeterMine(0)
@@ -399,6 +578,48 @@ local function addSums(tot, key, m)
     t.name = m.name or t.name
 end
 
+-- the classes of both teams and the healers of mine (scoreboard, else the raid roster for my team)
+local function teamOf(cur, m)
+    local team, foe, nt, nf, heals, healKnown = {}, {}, 0, 0, 0, false
+    for _, e in pairs(cur.board or {}) do
+        if e.f == 1 then
+            if e.c then team[e.c] = (team[e.c] or 0) + 1; nt = nt + 1 end
+            if e.h ~= nil then healKnown = true; heals = heals + e.h end
+        elseif e.c then foe[e.c] = (foe[e.c] or 0) + 1; nf = nf + 1 end
+    end
+    if nt == 0 then
+        for _, e in pairs(cur.team or {}) do if e.c then team[e.c] = (team[e.c] or 0) + 1; nt = nt + 1 end end
+    end
+    if nt > 0 then m.team = team end
+    if nf > 0 then m.foe = foe end
+    if healKnown then m.heals = heals end
+end
+BG._TeamOf = teamOf
+-- every player of the match into the players met (with me / against me); the oldest seen once go first
+function BG.Remember(b, m, cur)
+    local src = cur.board
+    if not (src and next(src)) then
+        src = {}
+        for nm, e in pairs(cur.team or {}) do src[nm] = { n = nm, c = e.c, f = 1 } end
+    end
+    local now = stamp()
+    for key, e in pairs(src) do
+        local p = b.seen[key]
+        if not p then p = { w = 0, a = 0, ww = 0 }; b.seen[key] = p end
+        p.c = e.c or p.c; p.t = now; p.m = m.map
+        if e.f == 1 then
+            p.w = p.w + 1
+            if m.res == "W" then p.ww = p.ww + 1 end
+        else p.a = p.a + 1 end
+    end
+    local all = {}
+    for k, p in pairs(b.seen) do all[#all + 1] = { k = k, x = (p.w or 0) + (p.a or 0), t = p.t or 0 } end
+    if #all > BG.SEEN then
+        table.sort(all, function(a, c) if a.x ~= c.x then return a.x < c.x end return a.t < c.t end)
+        for i = 1, #all - math.floor(BG.SEEN * 0.9) do b.seen[all[i].k] = nil end
+    end
+end
+
 -- the match ends (left the battleground): the gains and the saved row
 function BG.Finish()
     local b = BG.Book()
@@ -450,6 +671,13 @@ function BG.Finish()
         if num(now1) and num(rep0[fid]) and now1 >= rep0[fid] then m.rep = now1 - rep0[fid] end
         m.repId = fid
     end
+    -- the queue, both teams, the players met, my objectives, the records
+    m.q, m.wait, m.est, m.grp = cur.q, cur.wait, cur.est, cur.grp
+    if str(cur.q) then learn().qmap[cur.q] = m.map end
+    m.obj = s.obj
+    teamOf(cur, m)
+    BG.Remember(b, m, cur)
+    recordOf(b, m)
     b.m[#b.m + 1] = m
     while #b.m > BG.KEEP do table.remove(b.m, 1) end
     addSums(b.tot, m.map, m)
@@ -566,18 +794,229 @@ function BG.Projection(r, guid)
     return p
 end
 
+-- the map key of a queue name: learned at the match start, else the known or seen map names
+function BG.QueueMap(qname, guid)
+    if not str(qname) then return nil end
+    local k = learn().qmap[qname]
+    if k ~= nil then return k end
+    for key, m in pairs(BG.MAPS) do if m.name == qname then return key end end
+    local b = BG.Book(guid)
+    for _, m in ipairs(b and b.m or {}) do if m.name == qname then return m.map end end
+    return nil
+end
+-- per map: queue (wait, shortest, longest, not taken), length (avg, fastest, slowest, won, lost), honor and rank points
+-- per hour with the queue time; the last row is the total
+function BG.TimeRows(guid)
+    local b = BG.Book(guid)
+    local by, order = {}, {}
+    local function row(key, name)
+        local r = by[key]
+        if not r then
+            r = { key = key, name = name, n = 0, dn = 0, dsum = 0, wn = 0, wsum = 0, ln = 0, lsum = 0, qn = 0, qsum = 0,
+                  en = 0, esum = 0, eoff = 0, honor = 0, rp = 0, secs = 0, no = 0, gone = 0 }
+            by[key] = r; order[#order + 1] = r
+        end
+        return r
+    end
+    local tot = row("__total", "Total")
+    for _, m in ipairs(b and b.m or {}) do
+        local r = row(m.map, BG.MapName(m.map, m.name))
+        for _, x in ipairs({ r, tot }) do
+            x.n = x.n + 1
+            if not m.left and num(m.dur) and m.dur > 0 then
+                x.dn = x.dn + 1; x.dsum = x.dsum + m.dur
+                if not x.fast or m.dur < x.fast then x.fast = m.dur end
+                if not x.slow or m.dur > x.slow then x.slow = m.dur end
+                if m.res == "W" then x.wn = x.wn + 1; x.wsum = x.wsum + m.dur else x.ln = x.ln + 1; x.lsum = x.lsum + m.dur end
+            end
+            if num(m.wait) then
+                x.qn = x.qn + 1; x.qsum = x.qsum + m.wait
+                if not x.qmin or m.wait < x.qmin then x.qmin = m.wait end
+                if not x.qmax or m.wait > x.qmax then x.qmax = m.wait end
+                if num(m.est) and m.est > 0 then x.en = x.en + 1; x.esum = x.esum + m.est; x.eoff = x.eoff + math.abs(m.wait - m.est) end
+            end
+        end
+    end
+    -- honor / rank points per hour: game time plus the queue (a game without a known wait takes the map's average)
+    for _, m in ipairs(b and b.m or {}) do
+        local r = by[m.map]
+        local wait = num(m.wait) and m.wait or (r.qn > 0 and r.qsum / r.qn or 0)
+        local secs = (num(m.dur) and m.dur or 0) + wait
+        for _, x in ipairs({ r, tot }) do
+            x.secs = x.secs + secs
+            x.honor = x.honor + (num(m.honor) and m.honor or 0)
+            x.rp = x.rp + (num(m.rp) and m.rp or 0)
+        end
+    end
+    -- the records kept past the saved matches, the invitations not taken / queues left
+    for key, rec in pairs(b and b.rec or {}) do
+        local r = by[key]
+        if r then
+            if rec.fast and (not r.fast or rec.fast < r.fast) then r.fast = rec.fast end
+            if rec.slow and (not r.slow or rec.slow > r.slow) then r.slow = rec.slow end
+            if r.fast and (not tot.fast or r.fast < tot.fast) then tot.fast = r.fast end
+            if r.slow and (not tot.slow or r.slow > tot.slow) then tot.slow = r.slow end
+        end
+    end
+    for qname, q in pairs(b and b.qs or {}) do
+        local key = BG.QueueMap(qname, guid)
+        local r = key ~= nil and by[key]
+        for _, x in ipairs(r and { r, tot } or { tot }) do x.no = x.no + (q.no or 0); x.gone = x.gone + (q.gone or 0) end
+    end
+    for _, x in ipairs(order) do
+        x.qavg = x.qn > 0 and x.qsum / x.qn or nil
+        x.davg = x.dn > 0 and x.dsum / x.dn or nil
+        x.wavg = x.wn > 0 and x.wsum / x.wn or nil
+        x.lavg = x.ln > 0 and x.lsum / x.ln or nil
+        x.hph = x.secs > 0 and x.honor * 3600 / x.secs or nil
+        x.rph = x.secs > 0 and x.rp * 3600 / x.secs or nil
+        x.eavg = x.en > 0 and x.eoff / x.en or nil
+    end
+    table.remove(order, 1)
+    table.sort(order, function(a, c) if a.n ~= c.n then return a.n > c.n end return tostring(a.name) < tostring(c.name) end)
+    return order, tot
+end
+-- the queue tooltip line of a queue name (nil without own numbers)
+function BG.QueueLine(qname, guid)
+    local b = BG.Book(guid)
+    local q = b and b.qs[qname]
+    local key = BG.QueueMap(qname, guid)
+    local r
+    if key ~= nil then for _, x in ipairs((BG.TimeRows(guid))) do if x.key == key then r = x end end end
+    local parts = {}
+    if q and q.n > 0 then parts[#parts + 1] = ("avg %d min queue (%dx)"):format(math.floor(q.sum / q.n / 60 + 0.5), q.n) end
+    if r and r.davg then parts[#parts + 1] = ("avg %d min game"):format(math.floor(r.davg / 60 + 0.5)) end
+    if r and r.n > 0 then
+        local w = 0
+        for _, m in ipairs(b.m) do if m.map == key and m.res == "W" then w = w + 1 end end
+        parts[#parts + 1] = ("%d %% won"):format(math.floor(w * 100 / r.n + 0.5))
+    end
+    if #parts == 0 then return nil end
+    return table.concat(parts, " · ")
+end
+-- the records in one game per map, most games first
+function BG.RecordRows(guid)
+    local b = BG.Book(guid)
+    local rows = {}
+    for key, rec in pairs(b and b.rec or {}) do
+        local t = b.tot[key]
+        rows[#rows + 1] = { key = key, name = BG.MapName(key, t and t.name), n = t and t.n or 0, hk = rec.hk, kb = rec.kb, dmg = rec.dmg, heal = rec.heal }
+    end
+    table.sort(rows, function(a, c) if a.n ~= c.n then return a.n > c.n end return tostring(a.name) < tostring(c.name) end)
+    return rows, b and b.bestStreak or 0, b and b.streak or 0
+end
+-- my objectives per map: { name, stats = { { name, sum, n, best } } }
+function BG.ObjectiveRows(guid)
+    local b = BG.Book(guid)
+    local by, rows = {}, {}
+    for _, m in ipairs(b and b.m or {}) do
+        if type(m.obj) == "table" then
+            local r = by[m.map]
+            if not r then r = { key = m.map, name = BG.MapName(m.map, m.name), stats = {}, idx = {}, n = 0 }; by[m.map] = r; rows[#rows + 1] = r end
+            r.n = r.n + 1
+            for name, v in pairs(m.obj) do
+                local st = r.idx[name]
+                if not st then st = { name = name, sum = 0, n = 0, best = 0 }; r.idx[name] = st; r.stats[#r.stats + 1] = st end
+                st.sum = st.sum + v; st.n = st.n + 1
+                if v > st.best then st.best = v end
+            end
+        end
+    end
+    for _, r in ipairs(rows) do table.sort(r.stats, function(a, c) return tostring(a.name) < tostring(c.name) end) end
+    table.sort(rows, function(a, c) if a.n ~= c.n then return a.n > c.n end return tostring(a.name) < tostring(c.name) end)
+    return rows
+end
+-- the classes per game in my team and the enemy's: { c, t = avg mine, f = avg enemy, tp = share of games with one }
+function BG.TeamClassRows(guid)
+    local b = BG.Book(guid)
+    local tg, fg, ts, fs, th = 0, 0, {}, {}, {}
+    for _, m in ipairs(b and b.m or {}) do
+        if type(m.team) == "table" then
+            tg = tg + 1
+            for c, n in pairs(m.team) do ts[c] = (ts[c] or 0) + n; if n > 0 then th[c] = (th[c] or 0) + 1 end end
+        end
+        if type(m.foe) == "table" then
+            fg = fg + 1
+            for c, n in pairs(m.foe) do fs[c] = (fs[c] or 0) + n end
+        end
+    end
+    local rows, max = {}, 0
+    for _, c in ipairs(BG.CLASSES) do
+        local r = { c = c, t = tg > 0 and (ts[c] or 0) / tg or 0, f = fg > 0 and (fs[c] or 0) / fg or 0, tp = tg > 0 and (th[c] or 0) / tg or nil }
+        rows[#rows + 1] = r
+        max = math.max(max, r.t, r.f)
+    end
+    return rows, max, tg, fg
+end
+BG.HEAL_BUCKETS = { { 0, 1, "0 - 1" }, { 2, 2, "2" }, { 3, 3, "3" }, { 4, 99, "4 +" } }
+-- the win rate by the healers in my team
+function BG.HealerRows(guid)
+    local b = BG.Book(guid)
+    local rows = {}
+    for i, k in ipairs(BG.HEAL_BUCKETS) do rows[i] = { label = k[3], n = 0, w = 0 } end
+    for _, m in ipairs(b and b.m or {}) do
+        if num(m.heals) then
+            for i, k in ipairs(BG.HEAL_BUCKETS) do
+                if m.heals >= k[1] and m.heals <= k[2] then rows[i].n = rows[i].n + 1; if m.res == "W" then rows[i].w = rows[i].w + 1 end end
+            end
+        end
+    end
+    for _, r in ipairs(rows) do r.rate = r.n > 0 and r.w / r.n or nil end
+    return rows
+end
+-- the win rate by the time of day, solo or in a group, and by the weekday
+BG.DAY_PARTS = { { 6, 11, "Morning (6-12)" }, { 12, 17, "Afternoon (12-18)" }, { 18, 22, "Evening (18-23)" }, { 23, 29, "Night (23-6)" } }
+BG.WEEKDAYS = { "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday" }
+function BG.WhenRows(guid)
+    local b = BG.Book(guid)
+    local rows = {}
+    for i, p in ipairs(BG.DAY_PARTS) do rows[i] = { label = p[3], n = 0, w = 0 } end
+    local solo, grp = { label = "Queued alone", n = 0, w = 0 }, { label = "Queued in a group", n = 0, w = 0 }
+    rows[#rows + 1] = solo; rows[#rows + 1] = grp
+    local days = {}
+    for i = 1, 7 do days[i] = { label = BG.WEEKDAYS[i], n = 0, w = 0 } end
+    local win = function(x, m) x.n = x.n + 1; if m.res == "W" then x.w = x.w + 1 end end
+    for _, m in ipairs(b and b.m or {}) do
+        local d = num(m.t) and date and date("*t", m.t)
+        if type(d) == "table" and d.hour then
+            local h = d.hour < 6 and d.hour + 24 or d.hour
+            for i, p in ipairs(BG.DAY_PARTS) do if h >= p[1] and h <= p[2] then win(rows[i], m) end end
+            if days[d.wday] then win(days[d.wday], m) end
+        end
+        if num(m.grp) then win(m.grp > 1 and grp or solo, m) end
+    end
+    for _, r in ipairs(rows) do r.rate = r.n > 0 and r.w / r.n or nil end
+    for _, r in ipairs(days) do r.rate = r.n > 0 and r.w / r.n or nil end
+    return rows, days
+end
+-- players met in more than one battleground, most first: { n, c, w, a, ww }; and how many players were met at all
+function BG.Faces(n, guid)
+    local b = BG.Book(guid)
+    local rows, all = {}, 0
+    for k, p in pairs(b and b.seen or {}) do
+        all = all + 1
+        local x = (p.w or 0) + (p.a or 0)
+        if x >= 2 then rows[#rows + 1] = { n = k, c = p.c, w = p.w or 0, a = p.a or 0, ww = p.ww or 0, x = x, t = p.t or 0 } end
+    end
+    table.sort(rows, function(a, c) if a.x ~= c.x then return a.x > c.x end if a.t ~= c.t then return a.t > c.t end return a.n < c.n end)
+    local faces = #rows
+    while n and #rows > n do table.remove(rows) end
+    return rows, faces, all
+end
+
 ----------------------------------------------------------------------
 -- events
 ----------------------------------------------------------------------
 local frame = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "PVP_MATCH_COMPLETE", "UPDATE_BATTLEFIELD_SCORE",
-    "PARTY_KILL", "PLAYER_REGEN_ENABLED" }) do
+    "PARTY_KILL", "PLAYER_REGEN_ENABLED", "UPDATE_BATTLEFIELD_STATUS", "GROUP_ROSTER_UPDATE" }) do
     pcall(frame.RegisterEvent, frame, e)
 end
 frame:SetScript("OnEvent", function(_, event, a1, a2)
     if not OMQ.db then return end
     if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
         BG.Check()
+        if event == "PLAYER_ENTERING_WORLD" then BG.OnQueueStatus() end
     elseif event == "PVP_MATCH_COMPLETE" then
         BG.OnComplete()
     elseif event == "UPDATE_BATTLEFIELD_SCORE" then
@@ -587,6 +1026,10 @@ frame:SetScript("OnEvent", function(_, event, a1, a2)
         BG.OnPartyKill(a1, a2)
     elseif event == "PLAYER_REGEN_ENABLED" then
         BG.OnCalm()
+    elseif event == "UPDATE_BATTLEFIELD_STATUS" then
+        BG.OnQueueStatus()
+    elseif event == "GROUP_ROSTER_UPDATE" then
+        if BG.Current() then BG.ReadTeam() end
     end
 end)
 -- PvPCount names the newest attacker at my death

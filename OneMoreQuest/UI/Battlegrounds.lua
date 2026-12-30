@@ -4,6 +4,10 @@
 -- Tabs: Overview (8 tiles, a row per battleground, reputation, classes), Battlegrounds (all sums per map), Matches
 -- (the list left, the picked match right), Kills (players I killed / who killed me, the classes), Factions
 -- (battleground reputations and the marks in the bags). Killing blows and honorable kills are always kept apart.
+-- Times (queue and game length per battleground, honor and rank points per hour with the queue, records in one game,
+-- the win rate by the time of day / alone or in a group / weekday, my objectives) and Players (the classes per game in
+-- my team and the enemy's, the win rate by the healers in my team, the players met in more than one battleground) came
+-- with MadDadVibe's request of 2026-12-30, so did the queue tooltip line under the game's queue status (the eye).
 -- The numbers come from OMQ.Battlegrounds (Stats/Battlegrounds.lua); the window only paints them.
 
 local ADDON, OMQ = ...
@@ -22,7 +26,9 @@ local WIN = { 0.42, 0.71, 1 }
 local LOSS = { 0.95, 0.6, 0.32 }
 local REP = { 0.31, 0.68, 0.42 }
 local CLASS_FALLBACK = { 0.8, 0.8, 0.8 }
-U.TABS = { { "overview", "Overview" }, { "maps", "Battlegrounds" }, { "matches", "Matches" }, { "kills", "Kills" }, { "factions", "Factions" } }
+U.TABS = { { "overview", "Overview" }, { "maps", "Battlegrounds" }, { "times", "Times" }, { "players", "Players" },
+    { "matches", "Matches" }, { "kills", "Kills" }, { "factions", "Factions" } }
+U.FACE_ROWS = 18
 U.LIST_ROWS = 13
 U.PLAYER_ROWS = 15
 local frame
@@ -49,6 +55,27 @@ function U.Minutes(s)
     s = tonumber(s)
     if not s or s <= 0 then return "-" end
     return string.format("%d min", math.max(1, math.floor(s / 60 + 0.5)))
+end
+-- a short time: "45 s", "6 min", "1 h 05"
+function U.Short(s)
+    if type(s) ~= "number" then return "-" end
+    if s < 60 then return string.format("%d s", math.floor(s + 0.5)) end
+    if s < 3600 then return string.format("%d min", math.floor(s / 60 + 0.5)) end
+    local m = math.floor(s / 60 + 0.5)
+    return string.format("%d h %02d", math.floor(m / 60), m % 60)
+end
+function U.PerHour(v) if type(v) ~= "number" then return "-" end return U.Thousands(v) end
+function U.Avg(v) if type(v) ~= "number" then return "-" end return string.format("%.1f", v) end
+-- "3 Priest, 2 Warrior" (most first)
+function U.ClassList(t)
+    if type(t) ~= "table" then return nil end
+    local rows = {}
+    for c, n in pairs(t) do rows[#rows + 1] = { c = c, n = n } end
+    if #rows == 0 then return nil end
+    table.sort(rows, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.c < b.c end)
+    local out = {}
+    for _, r in ipairs(rows) do out[#out + 1] = r.n .. " " .. U.ClassName(r.c) end
+    return table.concat(out, ", ")
 end
 function U.Days(s)
     s = tonumber(s)
@@ -381,6 +408,156 @@ local function paintMaps(p)
     fillGrid(p.grid, data)
 end
 
+-- Times: queue and game length per battleground, records, when I win, objectives
+local function buildTimes(f)
+    local p = pageFrame(f)
+    heading(p, "Queue and game time per battleground", 0, 0)
+    p.grid = grid(p, 0, 26, { { "Battleground", 140 }, { "Games", 46, true }, { "Avg queue", 62, true }, { "Shortest", 62, true },
+        { "Longest", 62, true }, { "Not taken", 66, true }, { "Avg game", 62, true }, { "Fastest", 58, true }, { "Slowest", 58, true },
+        { "Avg win", 56, true }, { "Avg loss", 58, true }, { "Honor / h", 66, true }, { "RP / h", 52, true } }, 6, 20)
+    p.qnote = text(p, 10, DIM); p.qnote:SetPoint("TOPLEFT", 0, -172); p.qnote:SetWidth(W - 32)
+    heading(p, "Records in one game", 0, 200)
+    p.rec = grid(p, 0, 226, { { "Battleground", 140 }, { "Most HK", 68, true }, { "Most KB", 68, true }, { "Most damage", 86, true },
+        { "Most healing", 86, true } }, 5, 20)
+    p.streak = text(p, 11, SAND); p.streak:SetPoint("TOPLEFT", 0, -352); p.streak:SetWidth(440)
+    heading(p, "When you win", 480, 200)
+    p.when = grid(p, 480, 226, { { "When", 170 }, { "Games", 60, true }, { "Win %", 60, true } }, 6, 20)
+    p.days = text(p, 11, SAND); p.days:SetPoint("TOPLEFT", 480, -352); p.days:SetWidth(W - 32 - 480)
+    heading(p, "Your objectives (from the scoreboard)", 0, 382)
+    p.obj = {}
+    for i = 1, 4 do
+        local l = text(p, 11, { 0.85, 0.8, 0.7 }); l:SetPoint("TOPLEFT", 0, -(406 + (i - 1) * 18)); l:SetWidth(W - 32)
+        p.obj[i] = l
+    end
+    return p
+end
+local function timeRow(r, gold)
+    return { r.name, r.n, U.Short(r.qavg), U.Short(r.qmin), U.Short(r.qmax), U.Thousands(r.no), U.Minutes(r.davg),
+        U.Minutes(r.fast), U.Minutes(r.slow), U.Minutes(r.wavg), U.Minutes(r.lavg), U.PerHour(r.hph), U.PerHour(r.rph), gold = gold }
+end
+U.TimeRow = timeRow
+local function paintTimes(p)
+    local rows, tot = D().TimeRows()
+    local data = {}
+    for _, r in ipairs(rows) do if #data < 5 then data[#data + 1] = timeRow(r) end end
+    if #data == 0 then data[1] = { "No battleground yet" } else data[#data + 1] = timeRow(tot, true) end
+    fillGrid(p.grid, data)
+    local note = "Queue times count from this update on. Fastest and slowest leave out games you left early. Per hour counts the queue too."
+    if tot.eavg then note = note .. " The game's guess was " .. U.Short(tot.eavg) .. " off on average." end
+    if tot.gone > 0 then note = note .. " Queues you left: " .. tot.gone .. "." end
+    p.qnote:SetText(note)
+    local rec, best, now = D().RecordRows()
+    local rd = {}
+    for _, r in ipairs(rec) do
+        if #rd >= 5 then break end
+        rd[#rd + 1] = { r.name, U.Thousands(r.hk), U.Thousands(r.kb), U.Big(r.dmg), U.Big(r.heal) }
+    end
+    if #rd == 0 then rd[1] = { "No records yet" } end
+    fillGrid(p.rec, rd)
+    p.streak:SetText("Longest win streak: " .. best .. (now > 0 and (" · now " .. now .. " in a row") or ""))
+    local when, days = D().WhenRows()
+    local wd = {}
+    for _, r in ipairs(when) do wd[#wd + 1] = { r.label, r.n, U.Pct(r.rate) } end
+    fillGrid(p.when, wd)
+    local bestD, worstD
+    for _, d in ipairs(days) do
+        if d.n >= 3 then
+            if not bestD or d.rate > bestD.rate then bestD = d end
+            if not worstD or d.rate < worstD.rate then worstD = d end
+        end
+    end
+    if bestD and worstD and bestD ~= worstD then
+        p.days:SetText("Best day: " .. bestD.label .. " " .. U.Pct(bestD.rate) .. " · worst: " .. worstD.label .. " " .. U.Pct(worstD.rate))
+    elseif bestD then p.days:SetText("Days: " .. bestD.label .. " " .. U.Pct(bestD.rate) .. " (3 games a day needed to compare)")
+    else p.days:SetText("Weekdays: 3 games a day needed to compare") end
+    local obj = D().ObjectiveRows()
+    for i, l in ipairs(p.obj) do
+        local r = obj[i]
+        if r then
+            local parts = {}
+            for _, st in ipairs(r.stats) do
+                parts[#parts + 1] = string.format("%s %s (%s per game, best %s)", st.name, U.Thousands(st.sum), U.Avg(st.sum / math.max(1, st.n)), U.Thousands(st.best))
+            end
+            l:SetText(r.name .. ": " .. table.concat(parts, " · "))
+        else l:SetText(i == 1 and "Nothing yet - the scoreboard is read when a game ends." or "") end
+    end
+end
+
+-- Players: classes per game in both teams, healers and the win rate, familiar faces
+local function buildPlayers(f)
+    local p = pageFrame(f)
+    local lw = 420
+    local side = box(p, 0, 0, lw, H - 146)
+    heading(side, "Classes per game", 12, 10)
+    local leg = text(side, 10, DIM); leg:SetPoint("TOPRIGHT", -12, -12); leg:SetJustifyH("RIGHT")
+    leg:SetText("|cff6bb5ffyour team|r · |cfff29952enemy|r")
+    p.classes = {}
+    local bw = lw - 24 - 150
+    for i, c in ipairs(D().CLASSES) do
+        local ry = 34 + (i - 1) * 25
+        local r = { c = c }
+        r.name = text(side, 12, U.ClassColor(c)); r.name:SetPoint("TOPLEFT", 12, -(ry + 5)); r.name:SetText(U.ClassName(c))
+        r.t = bar(side, 98, ry + 3, bw, 7, WIN)
+        r.f = bar(side, 98, ry + 12, bw, 7, LOSS)
+        r.tt = text(side, 10, WIN); r.tt:SetPoint("TOPLEFT", 104 + bw, -(ry + 1)); r.tt:SetWidth(30); r.tt:SetJustifyH("RIGHT")
+        r.ft = text(side, 10, LOSS); r.ft:SetPoint("TOPLEFT", 104 + bw, -(ry + 11)); r.ft:SetWidth(30); r.ft:SetJustifyH("RIGHT")
+        r.pt = text(side, 10, DIM); r.pt:SetPoint("TOPLEFT", 138 + bw, -(ry + 5)); r.pt:SetWidth(40); r.pt:SetJustifyH("RIGHT")
+        p.classes[i] = r
+    end
+    p.cnote = text(side, 10, DIM); p.cnote:SetPoint("TOPLEFT", 12, -262); p.cnote:SetWidth(lw - 24)
+    heading(side, "Win rate by the healers in your team", 12, 290)
+    p.heal = {}
+    for i = 1, #D().HEAL_BUCKETS do
+        local y = 318 + (i - 1) * 24
+        local r = {}
+        r.l = text(side, 12, SAND); r.l:SetPoint("TOPLEFT", 12, -y); r.l:SetWidth(90)
+        r.n = text(side, 11, DIM); r.n:SetPoint("TOPLEFT", 102, -y); r.n:SetWidth(70)
+        r.b = bar(side, 176, y + 3, 170, 8, WIN)
+        r.x = text(side, 12, SAND); r.x:SetPoint("TOPLEFT", 350, -y); r.x:SetWidth(56); r.x:SetJustifyH("RIGHT")
+        p.heal[i] = r
+    end
+    p.hnote = text(side, 10, DIM); p.hnote:SetPoint("TOPLEFT", 12, -420); p.hnote:SetWidth(lw - 24)
+    if p.hnote.SetWordWrap then p.hnote:SetWordWrap(true) end
+    p.hnote:SetText("A healer has more healing than damage on the scoreboard at the end. You are not counted.")
+    local x0 = lw + 16
+    heading(p, "Familiar faces", x0, 0)
+    p.faces = grid(p, x0, 26, { { "Player", 160 }, { "Class", 80 }, { "With you", 62, true }, { "Against", 60, true },
+        { "Won with", 70, true } }, U.FACE_ROWS, 21)
+    p.fnote = text(p, 10, DIM); p.fnote:SetPoint("TOPLEFT", x0, -(26 + 20 + U.FACE_ROWS * 21 + 6)); p.fnote:SetWidth(W - 32 - x0)
+    if p.fnote.SetWordWrap then p.fnote:SetWordWrap(true) end
+    return p
+end
+local function paintPlayers2(p)
+    local rows, max, tg, fg = D().TeamClassRows()
+    for i, r in ipairs(p.classes) do
+        local d = rows[i]
+        setBar(r.t, max > 0 and d.t / max or 0)
+        setBar(r.f, max > 0 and d.f / max or 0)
+        r.tt:SetText(U.Avg(d.t)); r.ft:SetText(U.Avg(d.f))
+        r.pt:SetText(d.tp and U.Pct(d.tp) or "")
+    end
+    p.cnote:SetText(tg > 0 and ("Average per game over " .. tg .. " games (enemy " .. fg .. "). The grey % = games with at least one in your team, you not counted.")
+        or "Nothing yet - your team is read from the raid, both teams from the scoreboard at the end.")
+    for i, r in ipairs(D().HealerRows()) do
+        local w = p.heal[i]
+        w.l:SetText(r.label .. " healers"); w.n:SetText(r.n .. " games")
+        setBar(w.b, r.rate or 0); w.x:SetText(U.Pct(r.rate))
+    end
+    local faces, count, all = D().Faces(U.FACE_ROWS)
+    local data = {}
+    for _, r in ipairs(faces) do
+        data[#data + 1] = { r.n, r.c and U.ClassName(r.c) or "", r.w, r.a, r.w > 0 and U.Pct(r.ww / r.w) or "-" }
+    end
+    if #data == 0 then data[1] = { "Nobody met twice yet" } end
+    fillGrid(p.faces, data)
+    for i, row in ipairs(p.faces.rows) do
+        local d = faces[i]
+        local c = d and U.ClassColor(d.c) or SAND
+        row[1]:SetTextColor(c[1], c[2], c[3])
+    end
+    p.fnote:SetText(count .. " players met in more than one battleground, " .. all .. " players met in all. Won with = your wins while that player was in your team.")
+end
+
 local function buildMatches(f)
     local p = pageFrame(f)
     p.offset, p.picked = 0, 1
@@ -421,6 +598,12 @@ local function buildMatches(f)
     d.kills = playerList(d, 14, 170, lw, "My killing blows", WIN)
     d.killers = playerList(d, 26 + lw, 170, lw, "Killed me", LOSS)
     for _, l in ipairs({ d.kills, d.killers }) do for i = 9, #l.rows do l.rows[i].n:Hide(); l.rows[i].c:Hide(); l.rows[i].x:Hide() end end
+    d.lines = {}
+    for i = 1, 3 do
+        local l = text(d, 11, { 0.85, 0.8, 0.7 }); l:SetPoint("TOPLEFT", 14, -(370 + (i - 1) * 34)); l:SetWidth(W - 32 - 346 - 28)
+        if l.SetWordWrap then l:SetWordWrap(true) end
+        d.lines[i] = l
+    end
     return p
 end
 local function sortedPeople(t)
@@ -456,7 +639,8 @@ local function paintMatches(p)
     if #list == 0 then p.empty:Show(); d:Hide(); return end
     p.empty:Hide(); d:Show()
     d.title:SetText(D().MapName(m.map, m.name))
-    d.sub:SetText(U.When(m.t) .. " · " .. U.Minutes(m.dur) .. (m.lvl and (" · level " .. m.lvl) or "") .. (m.rank and (" · rank " .. m.rank) or ""))
+    d.sub:SetText(U.When(m.t) .. " · " .. U.Minutes(m.dur) .. (m.wait and (" · queue " .. U.Short(m.wait)) or "")
+        .. (m.grp and (m.grp > 1 and " · in a group" or " · alone") or "") .. (m.lvl and (" · level " .. m.lvl) or "") .. (m.rank and (" · rank " .. m.rank) or ""))
     d.res:SetText(U.ResultWord(m))
     local c = (m.res == "W") and WIN or LOSS
     d.res:SetTextColor(c[1], c[2], c[3])
@@ -470,6 +654,13 @@ local function paintMatches(p)
     for i, g in ipairs(d.gains) do g.v:SetText(gains[i]) end
     paintPlayers(d.kills, sortedPeople(m.kills), "none")
     paintPlayers(d.killers, sortedPeople(m.killers), "none")
+    local team, foe = U.ClassList(m.team), U.ClassList(m.foe)
+    d.lines[1]:SetText("Your team: " .. (team or "not read") .. (m.heals and (" · " .. m.heals .. " healers") or ""))
+    d.lines[2]:SetText("Enemy: " .. (foe or "not read"))
+    local obj = {}
+    for name, v in pairs(m.obj or {}) do obj[#obj + 1] = name .. " " .. v end
+    table.sort(obj)
+    d.lines[3]:SetText(#obj > 0 and ("Objectives: " .. table.concat(obj, " · ")) or "")
 end
 function U.Scroll(step)
     if not frame then return end
@@ -559,8 +750,8 @@ end
 ----------------------------------------------------------------------
 -- the window
 ----------------------------------------------------------------------
-local BUILD = { overview = buildOverview, maps = buildMaps, matches = buildMatches, kills = buildKills, factions = buildFactions }
-local PAINT = { overview = paintOverview, maps = paintMaps, matches = paintMatches, kills = paintKills, factions = paintFactions }
+local BUILD = { overview = buildOverview, maps = buildMaps, times = buildTimes, players = buildPlayers, matches = buildMatches, kills = buildKills, factions = buildFactions }
+local PAINT = { overview = paintOverview, maps = paintMaps, times = paintTimes, players = paintPlayers2, matches = paintMatches, kills = paintKills, factions = paintFactions }
 
 local function build()
     local f = CreateFrame("Frame", "OneMoreQuestBattlegrounds", UIParent)
@@ -606,7 +797,7 @@ local function build()
     f.tabs = {}
     for i, t in ipairs(U.TABS) do
         local b = CreateFrame("Button", nil, f)
-        b:SetSize(118, 26); b:SetPoint("TOPLEFT", 16 + (i - 1) * 122, -102)
+        b:SetSize(116, 26); b:SetPoint("TOPLEFT", 16 + (i - 1) * 120, -102)
         b.bg = tex(b, "BACKGROUND", 0.14, 0.12, 0.08, 1); b.bg:SetAllPoints()
         b.hl = b:CreateTexture(nil, "HIGHLIGHT"); b.hl:SetAllPoints(); b.hl:SetColorTexture(1, 1, 1, 0.08)
         b.text = text(b, 12, SAND); b.text:SetPoint("CENTER"); b.text:SetJustifyH("CENTER"); b.text:SetText(t[2])
@@ -666,6 +857,64 @@ function U.Toggle(tab)
 end
 U._frame = function() return frame end
 
+----------------------------------------------------------------------
+-- the queue tooltip: a small box under the game's queue status (the eye) with my numbers per queued battleground
+----------------------------------------------------------------------
+local qtip
+function U.QueueTipLines()
+    local out = {}
+    local max = (GetMaxBattlefieldID and GetMaxBattlefieldID()) or MAX_BATTLEFIELD_QUEUES or 3
+    if type(max) ~= "number" then max = 3 end
+    for i = 1, math.min(max, 10) do
+        local ok, status, name = pcall(GetBattlefieldStatus, i)
+        if ok and (status == "queued" or status == "confirm") and type(name) == "string" then
+            local l = D().QueueLine(name)
+            if l then out[#out + 1] = { name, l } end
+        end
+    end
+    return out
+end
+function U.ShowQueueTip(owner)
+    local lines = U.QueueTipLines()
+    if #lines == 0 then if qtip then qtip:Hide() end return false end
+    if not qtip then
+        qtip = CreateFrame("Frame", "OneMoreQuestQueueTip", UIParent)
+        qtip:SetFrameStrata("TOOLTIP")
+        local bg = tex(qtip, "BACKGROUND", 0.07, 0.06, 0.045, 0.94); bg:SetAllPoints()
+        qtip.head = text(qtip, 10, DIM); qtip.head:SetPoint("TOPLEFT", 10, -8); qtip.head:SetText("ONE MORE QUEST")
+        qtip.rows = {}
+        for i = 1, 4 do
+            local n = text(qtip, 12, GOLD); n:SetPoint("TOPLEFT", 10, -(24 + (i - 1) * 32))
+            local v = text(qtip, 11, SAND); v:SetPoint("TOPLEFT", 10, -(39 + (i - 1) * 32))
+            qtip.rows[i] = { n = n, v = v }
+        end
+    end
+    for i, r in ipairs(qtip.rows) do
+        local l = lines[i]
+        r.n:SetText(l and l[1] or ""); r.v:SetText(l and l[2] or "")
+    end
+    qtip:SetSize(300, 30 + math.min(#lines, 4) * 32)
+    qtip:ClearAllPoints()
+    local qf = _G.QueueStatusFrame
+    if qf and qf.IsShown and qf:IsShown() then qtip:SetPoint("TOPRIGHT", qf, "BOTTOMRIGHT", 0, -2)
+    else qtip:SetPoint("TOPRIGHT", owner or UIParent, "BOTTOMLEFT", 0, 0) end
+    qtip:Show()
+    return true
+end
+function U.HookQueue()
+    local b = _G.QueueStatusButton
+    if U.hooked or not (b and b.HookScript) then return false end
+    U.hooked = true
+    b:HookScript("OnEnter", function(self) U.ShowQueueTip(self) end)
+    b:HookScript("OnLeave", function() if qtip then qtip:Hide() end end)
+    return true
+end
+U._QueueTip = function() return qtip end
+U.HookQueue()
+local hookFrame = CreateFrame("Frame")
+pcall(hookFrame.RegisterEvent, hookFrame, "PLAYER_LOGIN")
+hookFrame:SetScript("OnEvent", function() U.HookQueue() end)
+
 -- a saved match repaints the open window
 OMQ:On("BG_MATCH_SAVED", function() if frame and frame:IsShown() then U.Paint() end end)
 
@@ -683,4 +932,4 @@ OMQ:RegisterCommand("bg", function(arg)
     for _, t in ipairs(U.TABS) do if t[1] == arg then tab = arg end end
     if arg == "matches" or arg == "match" then tab = "matches" end
     U.Toggle(tab)
-end, "battleground statistics (bg matches | kills | factions | log)")
+end, "battleground statistics (bg times | players | matches | kills | factions | log)")

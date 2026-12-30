@@ -94,7 +94,7 @@ FE.SECTIONS = {
         { "Bets between the dads, decided automatically, debts paid by mail", unlock = "bets" },
         "\"One more quest?\" vote, with titles for the session at bed time",
         "WoWkedex: every mob of WoW Forever by zone and dungeon - unknown, seen or killed, with 3D models, filters, search and all your characters together (/omq dex)",
-        "Battleground statistics: every battleground with win or loss, damage done and taken, killing blows and honorable kills, deaths, honor, marks, rank points and reputation, who you killed and who killed you by class, your rank and the games to the next rank (/omq bg)",
+        "Battleground statistics: every battleground with win or loss, damage done and taken, killing blows and honorable kills, deaths, honor, marks, rank points and reputation, who you killed and who killed you by class, your rank and the games to the next rank; queue and game times per battleground (average, fastest, slowest), honor per hour with the queue, records in one game, the win rate by time of day, the classes in both teams, the healers in your team and the players you meet again (/omq bg); your numbers under the game's queue status",
     } },
     { "Healing and click casting", {
         "Shift-click heals for healers on the party frames",
