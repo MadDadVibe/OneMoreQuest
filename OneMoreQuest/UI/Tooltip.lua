@@ -301,6 +301,24 @@ function Tooltip:Render()
         d:SetTextColor(DIM[1], DIM[2], DIM[3])
         y = y - 17
     end
+    -- dads online in the game, by name (decision 1032)
+    local online = st and st.online or {}
+    if #online > 0 then
+        local h = styled(newText(box, "GameFontHighlightSmall"), 11)
+        h:SetPoint("TOPLEFT", box, "TOPLEFT", PAD, y)
+        h:SetText(#online == 1 and "1 dad online" or (#online .. " dads online"))
+        h:SetTextColor(SAND[1], SAND[2], SAND[3])
+        y = y - 15
+        for _, dad in ipairs(online) do
+            local t = styled(newText(box, "GameFontHighlightSmall"), 11)
+            t:SetPoint("TOPLEFT", box, "TOPLEFT", PAD + 10, y)
+            t:SetText(dad.name .. (dad.group and "  (in your group)" or ""))
+            local r, g, b = classColor(dad.class)
+            t:SetTextColor(r, g, b)
+            y = y - 15
+        end
+        y = y - 2
+    end
 
     -- footer
     local sep = newTex(box)

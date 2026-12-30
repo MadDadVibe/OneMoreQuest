@@ -341,6 +341,7 @@ local function inGroup(name)
     end
     return false
 end
+Q.InGroup = inGroup
 function Q.DadsToInvite()
     local list = {}
     local me = OMQ.GetSelf and OMQ:GetSelf()

@@ -15,6 +15,8 @@ local button
 --   differs  group members run another version: small amber dot
 --   share    an auction scan goes out or comes in over the guild: a ring around the icon fills up clockwise,
 --            blue = sending, green = receiving, both at once: blue outside, green inside (decision 851)
+--   online   dads online in the game (group, guild roster, friend list): their number stands on the icon instead of
+--            the "!", with 0 the "!" stays; the tooltip lists them (decision 1032)
 ----------------------------------------------------------------------
 local M = {}
 OMQ.Minimap = M
@@ -54,7 +56,49 @@ function M:State()
     table.sort(names)
     table.sort(st.versions, function(a, b) return a.name < b.name end)
     st.differs = names
+    st.online = M:OnlineDads()
     return st
+end
+
+-- Decision 1032: every dad online in the game. Group members with OMQ count always; every other dad OMQ met
+-- (OMQDB.people) counts when the group, the guild roster or the friend list says he is online - the same check as
+-- the Quick Search "All dads" row (Q.DadOnline). Read again every DADS_EVERY seconds, the guild roster is asked
+-- for fresh data every ROSTER_EVERY seconds. List entries: { guid, name, class, group }, sorted by name.
+M.DADS_EVERY, M.ROSTER_EVERY = 10, 60
+function M:OnlineDads(force)
+    local now = GetTime()
+    if not force and self.dadsList and now - (self.dadsAt or 0) < M.DADS_EVERY then return self.dadsList end
+    self.dadsAt = now
+    if IsInGuild and IsInGuild() and now - (self.rosterAt or -1e9) >= M.ROSTER_EVERY then
+        self.rosterAt = now
+        local G = C_GuildInfo and C_GuildInfo.GuildRoster or _G.GuildRoster
+        if G then pcall(G) end
+    end
+    local list, seen = {}, {}
+    local Q = OMQ.QuickSearch
+    local me = OMQ.GetSelf and OMQ:GetSelf()
+    local function add(guid, full, class, group)
+        if seen[guid] or type(full) ~= "string" or full == "" then return end
+        seen[guid] = true
+        list[#list + 1] = { guid = guid, name = full, class = class, group = group and true or false }
+    end
+    for guid, u in pairs(OMQ.users or {}) do
+        if not (me and guid == me.guid) and OMQ:IsOnline(u) then
+            add(guid, (Q and Q.DadFull and Q.DadFull(guid, OMQDB and OMQDB.people and OMQDB.people[guid])) or u.name, u.class, true)
+        end
+    end
+    if Q and Q.DadOnline then
+        for guid, p in pairs(OMQDB and OMQDB.people or {}) do
+            if type(p) == "table" and type(p.name) == "string" and not seen[guid] and not (me and guid == me.guid) then
+                local full = Q.DadFull(guid, p)
+                local ok, on = pcall(Q.DadOnline, p.name, full)
+                if ok and on == true then add(guid, full, p.class, Q.InGroup and Q.InGroup(full)) end
+            end
+        end
+    end
+    table.sort(list, function(a, b) return a.name < b.name end)
+    self.dadsList = list
+    return list
 end
 
 -- "0.36.0" newer than "0.35.2"? Parts compared as numbers; a suffix like "-sim" is ignored
@@ -117,6 +161,12 @@ local function createButton()
     icon:SetTexture("Interface\\GossipFrame\\AvailableQuestIcon")
     icon:SetPoint("CENTER", 0, 0)
     button.icon = icon
+    -- number of dads online, in place of the "!" (decision 1032)
+    local count = button:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+    count:SetPoint("CENTER", 0, 0)
+    count:SetTextColor(1, 0.82, 0)
+    count:Hide()
+    button.count = count
 
     button:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
 
@@ -271,6 +321,17 @@ function M:Apply()
     local resting = OMQ.LedgerUI and OMQ.LedgerUI:Resting()
     button.icon:SetAlpha(st.paused and 0.8 or (resting and 0.55 or 1))
     if st.paused then button.z:Show() else button.z:Hide() end
+    local n = #(st.online or {})
+    if n > 0 then
+        button.count:SetText(tostring(n))
+        if st.paused then button.count:SetTextColor(0.7, 0.72, 0.78) else button.count:SetTextColor(1, 0.82, 0) end
+        button.count:SetAlpha(st.paused and 0.8 or (resting and 0.55 or 1))
+        button.count:Show()
+        button.icon:Hide()
+    else
+        button.count:Hide()
+        button.icon:Show()
+    end
     if #st.differs > 0 then button.dot:Show() else button.dot:Hide() end
     if not st.voting then button.glow:SetAlpha(0) end
     local ok, err = pcall(M.PaintRings, M, st)
