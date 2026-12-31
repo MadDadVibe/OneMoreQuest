@@ -20,7 +20,9 @@
 --   version), A = accepted (id, price, seconds to the invite), N = no (id, reason), P = place in line, S = how the
 --   ride goes (id, stage), C = the rider cancels. No Wuber code, name, art or texture is in OMQ; only the protocol.
 --   With the Wuber addon loaded as well, its client answers the warlock's accept of an OMQ request with a cancel,
---   so OMQ books nothing then and says so (the dots still show).
+--   so OMQ books nothing then and says so (the dots still show). The same holds for Wuber's fork Wyft
+--   (https://github.com/tidewarden/Wyft, GPL-3.0): same protocol and prefix, its own walk Wyft<word><H|A> beside Wuber's,
+--   so OMQ listens and asks on both walks (P.Channels) and refuses to book while Wyft is loaded too.
 local ADDON, OMQ = ...
 OMQ = _G.OneMoreQuest
 
@@ -37,6 +39,7 @@ P.WORDS = { "Ride", "Lift", "Road", "Trip", "Fare", "Route", "Wheel", "Lane", "M
 P.BASE = 2
 P.EXTRA_MAX = 3
 P.WIDEN_WAIT = 30
+P.WYFT_MAX = 3                -- names of the Wyft fork's walk (WyftRide, WyftLift, WyftRoad) at most
 -- Wuber 2.9.x finds warlocks by whisper: a channel question with a request id (field 8) is answered by a few warlocks with a
 -- whispered beacon and the names of other warlocks (K); those are whispered one by one, and so is every warlock heard before
 P.COLD_AGAIN = 6              -- s: the second try of a channel question that nothing answered
@@ -117,12 +120,15 @@ function P.SetEnabled(on)
 end
 function P.Toggle() P.SetEnabled(not P.Enabled()) end
 
--- the Wuber addon is loaded too: its client would cancel our rides
+-- the Wuber addon or its fork Wyft is loaded too (returns its name): its client would cancel our rides
 function P.WuberLoaded()
     local f = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
     if not f then return false end
-    local ok, a = pcall(f, "Wuber")
-    return ok and a == true
+    for _, name in ipairs({ "Wuber", "Wyft" }) do
+        local ok, a = pcall(f, name)
+        if ok and a == true then return name end
+    end
+    return false
 end
 
 ----------------------------------------------------------------------
@@ -202,9 +208,14 @@ function P.Faction()
     if f == "Alliance" then return "A" end
     return "X"
 end
+-- Wuber's walk first (by place), then the names of the Wyft fork (https://github.com/tidewarden/Wyft): Wyft speaks the
+-- same protocol (prefix WUBER) on its own walk Wyft<word><H|A> and copies its beacons onto Wuber's; a Wyft warlock whose
+-- Wuber join failed is only heard on Wyft's names. Wyft takes at most P.WYFT_MAX names (few users, fewer full names).
 function P.Channels()
     local out = {}
-    for i = 1, math.min(#P.WORDS, P.BASE + extra) do out[i] = "Wuber" .. P.WORDS[i] .. P.Faction() end
+    local n = math.min(#P.WORDS, P.BASE + extra)
+    for i = 1, n do out[i] = "Wuber" .. P.WORDS[i] .. P.Faction() end
+    for i = 1, math.min(n, P.WYFT_MAX) do out[#out + 1] = "Wyft" .. P.WORDS[i] .. P.Faction() end
     return out
 end
 local function channelId(name)
@@ -668,7 +679,7 @@ function P.Tooltip(pin, owner)
         GameTooltip:AddLine(P.DriverLine(d), open and 1 or 0.7, open and 1 or 0.7, open and 1 or 0.7)
     end
     if P.WuberLoaded() then
-        GameTooltip:AddLine("The Wuber addon is on: turn it off to book with OMQ.", 1, 0.3, 0.3, true)
+        GameTooltip:AddLine("The " .. P.WuberLoaded() .. " addon is on: turn it off to book with OMQ.", 1, 0.3, 0.3, true)
     elseif ride then
         GameTooltip:AddLine("A port is under way: " .. P.StatusText(), 0.8, 0.8, 0.8, true)
     else
@@ -771,7 +782,7 @@ local function buttonTip(self)
         local n = #P.Drivers()
         GameTooltip:AddLine(n == 1 and "1 warlock heard" or (n .. " warlocks heard"), 0.8, 0.8, 0.8)
     end
-    if P.WuberLoaded() then GameTooltip:AddLine("The Wuber addon is on: turn it off to book with OMQ.", 1, 0.3, 0.3, true) end
+    if P.WuberLoaded() then GameTooltip:AddLine("The " .. P.WuberLoaded() .. " addon is on: turn it off to book with OMQ.", 1, 0.3, 0.3, true) end
     GameTooltip:AddLine("Left click: on / off" .. (P.Enabled() and ".  Right click: list of all summons" or ""), 0.5, 0.5, 0.5, true)
     GameTooltip:Show()
 end
@@ -983,7 +994,7 @@ end
 function P.Book(m)
     if not (m and m.drivers and #m.drivers > 0) then return false, "none" end
     if P.WuberLoaded() then
-        OMQ:Print("Port: the Wuber addon is on and would cancel the summon. Turn it off to book with OMQ.")
+        OMQ:Print("Port: the " .. P.WuberLoaded() .. " addon is on and would cancel the summon. Turn it off to book with OMQ.")
         return false, "wuber"
     end
     if ride then
@@ -1075,14 +1086,19 @@ function P.Widen()
     local t = now()
     if chanHeardAt and t - chanHeardAt < P.WIDEN_WAIT * 4 then return false end
     if t - widenAt < P.WIDEN_WAIT then return false end
+    local had = {}
+    for _, name in ipairs(P.Channels()) do had[name] = true end
     extra, widenAt = extra + 1, t
-    local name = P.Channels()[P.BASE + extra]
+    local added = {}
+    for _, name in ipairs(P.Channels()) do if not had[name] then added[#added + 1] = name end end
     P.Join()
-    P.Log("widened to " .. tostring(name))
+    P.Log("widened to " .. table.concat(added, ", "))
     if C_Timer and C_Timer.After then
         C_Timer.After(3, function()
-            local id = channelId(name)
-            if P.Enabled() and id > 0 then askOn(name, cold and cold.id or coldId()) end
+            for _, name in ipairs(added) do
+                local id = channelId(name)
+                if P.Enabled() and id > 0 then askOn(name, cold and cold.id or coldId()) end
+            end
         end)
     end
     return true
@@ -1331,7 +1347,7 @@ OMQ:RegisterCommand("port", function(arg)
         return
     end
     local out = { "Warlock summons: " .. (P.Enabled() and "on" or "off") .. ", channels " .. table.concat(P.Channels(), ", ") ..
-                  (P.WuberLoaded() and "  (Wuber addon loaded: no booking)" or "") }
+                  (P.WuberLoaded() and ("  (" .. P.WuberLoaded() .. " addon loaded: no booking)") or "") }
     for _, name in ipairs(P.Channels()) do
         out[#out + 1] = string.format("  %s: %s%s", name, channelId(name) > 0 and ("joined /" .. channelId(name)) or "not joined",
             ours[name] and " (by OMQ)" or "")
