@@ -102,7 +102,11 @@ function S.Learn(guid)
     local u = guid and OMQ.users and OMQ.users[guid]
     if not (u and u.name and u.name ~= "" and u.name ~= "?") then return end
     if guid == myGuid() then return end
-    db().dads[guid] = { n = u.name, t = stamp() }
+    -- fix 1035: the whole two-part name when known, a whole name learned before is not cut back to the first name
+    local n = (type(u.fullName) == "string" and u.fullName:find(" ", 1, true) and u.fullName) or u.name
+    local old = db().dads[guid]
+    if n == u.name and old and type(old.n) == "string" and old.n:match("^(%S+) ") == u.name then n = old.n end
+    db().dads[guid] = { n = n, t = stamp() }
 end
 -- the guid speaks for a dad I know, and the sender is that dad. A guild message from an OMQ user I do not know
 -- yet makes him known under the sender's name (fix 825)
@@ -118,7 +122,17 @@ function S.Known(guid, sender, channel)
         return false
     end
     if sender == nil or sender == "SIM" then return true end
-    return nameOnly(sender) == d.n
+    local n = nameOnly(sender)
+    if n == d.n then return true end
+    -- fix 1035: learned in the group under the first name only ("Hansi"), the guild shows the whole
+    -- name ("Hansi Hinterhof"): the same dad; the whole name is kept from now on
+    if type(d.n) == "string" and not d.n:find(" ", 1, true) and n:match("^(%S+) [^%s]+$") == d.n then
+        d.n = n
+        return true
+    end
+    -- the other way round: a whole name learned, the sender shows the first name only
+    if not n:find(" ", 1, true) and type(d.n) == "string" and d.n:match("^(%S+) ") == n then return true end
+    return false
 end
 
 -- fix 847: why a guid/sender pair is not taken, for the log

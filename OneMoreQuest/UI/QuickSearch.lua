@@ -281,6 +281,9 @@ function Q.DadFull(guid, p)
     local u = OMQ.users and guid and OMQ.users[guid]
     local f = (u and type(u.fullName) == "string" and u.fullName ~= "" and u.fullName) or (type(p) == "table" and p.full) or nil
     if type(f) == "string" and f ~= "" then return f end
+    -- fix 1035: the guild scan share learns the whole name from the guild sender ("Frank Furthbf")
+    local d = guid and OMQDB and OMQDB.scanShare and OMQDB.scanShare.dads and OMQDB.scanShare.dads[guid]
+    if type(d) == "table" and type(d.n) == "string" and d.n:find(" ", 1, true) then return d.n end
     return type(p) == "table" and p.name or nil
 end
 local function key(n)
@@ -306,6 +309,8 @@ local function unitFull(u)
     if type(l) == "string" and l ~= "" and not l:find("%d") then return f .. " " .. l end
     return f
 end
+-- second value (fix 1035): the name the guild roster / friends list shows for him ("Vorname Nachname-Realm"),
+-- the one an invite reaches him under; the dads live on different (connected) realms
 function Q.DadOnline(name, full)
     full = full or name
     if not short(full) then return nil end
@@ -313,23 +318,64 @@ function Q.DadOnline(name, full)
     for i = 1, raid and 40 or 4 do
         local u = (raid and "raid" or "party") .. i
         if UnitExists and UnitExists(u) and sameDad(full, unitFull(u)) then
-            return not (UnitIsConnected and UnitIsConnected(u) == false)
+            return not (UnitIsConnected and UnitIsConnected(u) == false), unitFull(u)
         end
     end
     if GetNumGuildMembers and GetGuildRosterInfo then
         local n = GetNumGuildMembers() or 0
         for i = 1, n do
             local gname, _, _, _, _, _, _, _, online = GetGuildRosterInfo(i)
-            if sameDad(full, gname) then return online and true or false end
+            if sameDad(full, gname) then return online and true or false, gname end
         end
     end
     if C_FriendList and C_FriendList.GetFriendInfo then
         for _, n in ipairs({ full, name }) do
             local ok, f = pcall(C_FriendList.GetFriendInfo, n)
-            if ok and type(f) == "table" then return f.connected and true or false end
+            if ok and type(f) == "table" then
+                return f.connected and true or false, type(f.name) == "string" and f.name ~= "" and f.name or n
+            end
         end
     end
     return nil
+end
+-- fix 1035: a two-part name the game showed is saved, so the dad is found and invited by his whole name later
+local function learnFull(guid, shown)
+    local p = guid and OMQDB and OMQDB.people and OMQDB.people[guid]
+    if type(p) ~= "table" or p.full or type(shown) ~= "string" then return end
+    local two = shown:match("^(%S+ [^%s%-]+)")
+    if two and two:match("^(%S+)") == p.name then p.full = two end
+end
+-- the name an invite goes to: the one the game shows (with realm), else the whole name + realm from the guid
+function Q.InviteName(guid, full, shown)
+    if type(shown) == "string" and shown ~= "" and (shown:find(" ", 1, true) or shown:find("-", 1, true)) then return shown end
+    local n = (type(shown) == "string" and shown ~= "" and shown) or full
+    if type(n) ~= "string" or n == "" or n:find("-", 1, true) then return n end
+    if guid and GetPlayerInfoByGUID then
+        local ok, _, _, _, _, _, _, realm = pcall(GetPlayerInfoByGUID, guid)
+        if ok and type(realm) == "string" and realm ~= "" and not (issecretvalue and issecretvalue(realm)) then
+            return n .. "-" .. realm
+        end
+    end
+    return n
+end
+-- every dad OMQ knows: the people met in a group + the dads the guild scan share heard (fix 1035)
+function Q.DadList()
+    local out, seen = {}, {}
+    local me = OMQ.GetSelf and OMQ:GetSelf()
+    for guid, p in pairs(OMQDB and OMQDB.people or {}) do
+        if type(p) == "table" and type(p.name) == "string" and not (me and me.guid == guid) then
+            seen[guid] = true
+            out[#out + 1] = { guid = guid, p = p }
+        end
+    end
+    local sd = OMQDB and OMQDB.scanShare and OMQDB.scanShare.dads
+    for guid, d in pairs(type(sd) == "table" and sd or {}) do
+        if not seen[guid] and type(d) == "table" and type(d.n) == "string" and d.n ~= "" and not (me and me.guid == guid) then
+            local first = d.n:match("^(%S+)")
+            out[#out + 1] = { guid = guid, p = { name = first, full = d.n:find(" ", 1, true) and d.n or nil } }
+        end
+    end
+    return out
 end
 -- "dads" (decision 996): one row that invites every dad who is online and not in my group yet
 Q.ALL_DADS_WORDS = { "dads", "alle dads", "all dads" }
@@ -344,31 +390,43 @@ end
 Q.InGroup = inGroup
 function Q.DadsToInvite()
     local list = {}
-    local me = OMQ.GetSelf and OMQ:GetSelf()
     local seen = {}
-    for guid, p in pairs(OMQDB and OMQDB.people or {}) do
-        local full = type(p) == "table" and Q.DadFull(guid, p)
+    for _, e in ipairs(Q.DadList()) do
+        local guid, p = e.guid, e.p
+        local full = Q.DadFull(guid, p)
         local k = full and key(full)
-        if k and not seen[k] and not (me and me.guid == guid) and Q.DadOnline(p.name, full) == true and not inGroup(full) then
-            seen[k] = true
-            list[#list + 1] = full
+        if k and not seen[k] then
+            local on, shown = Q.DadOnline(p.name, full)
+            if on == true and not inGroup(full) then
+                seen[k] = true
+                learnFull(guid, shown)
+                list[#list + 1] = Q.InviteName(guid, full, shown)
+            end
         end
     end
     table.sort(list)
     return list
 end
+-- fix 1035: "vorname nachname" typed in full finds a dad whose whole name OMQ does not know yet
+local function typedFull(q, first)
+    local a, b = q:match("^(%S+) (%S+)$")
+    if a and b and a == low(first) then return b end
+end
 function Q.FindDads(q)
     local out = {}
     local all = match(q, Q.ALL_DADS_WORDS) == 1 and #q >= 4
-    local me = OMQ.GetSelf and OMQ:GetSelf()
-    for guid, p in pairs(OMQDB and OMQDB.people or {}) do
-        if type(p) == "table" and type(p.name) == "string" and not (me and me.guid == guid) then
-            local at = match(q, { p.name, Q.DadFull(guid, p) })
-            if at then
-                local full = Q.DadFull(guid, p)
-                local on = Q.DadOnline(p.name, full)
-                out[#out + 1] = { kind = "dad", guid = guid, name = p.name, full = full, class = p.class, online = on, start = at == 1 }
-            end
+    for _, e in ipairs(Q.DadList()) do
+        local guid, p = e.guid, e.p
+        local full = Q.DadFull(guid, p)
+        local at = match(q, { p.name, full })
+        if not at and not (full and full:find(" ", 1, true)) and typedFull(q, p.name) then
+            at, full = 1, p.name .. " " .. (q:match("^%S+ (%S+)$"):gsub("^%l", string.upper))
+        end
+        if at then
+            local on, shown = Q.DadOnline(p.name, full)
+            learnFull(guid, shown)
+            out[#out + 1] = { kind = "dad", guid = guid, name = p.name, full = full, invite = Q.InviteName(guid, full, shown),
+                              class = p.class, online = on, start = at == 1 }
         end
     end
     table.sort(out, function(a, b)
@@ -937,8 +995,9 @@ function Q.Pick(i)
             return true
         end
         Q:Close()
-        local ok, err = pcall(fn, hit.full or hit.name)
-        if ok then OMQ:Print("invited: " .. tostring(hit.full or hit.name))
+        local to = hit.invite or hit.full or hit.name
+        local ok, err = pcall(fn, to)
+        if ok then OMQ:Print("invited: " .. tostring(to))
         else OMQ:Print("invite failed: " .. tostring(err)) end
         return true
     end
