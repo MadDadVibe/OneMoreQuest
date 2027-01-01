@@ -309,8 +309,8 @@ local function unitFull(u)
     if type(l) == "string" and l ~= "" and not l:find("%d") then return f .. " " .. l end
     return f
 end
--- second value (fix 1035): the name the guild roster / friends list shows for him ("Vorname Nachname-Realm"),
--- the one an invite reaches him under; the dads live on different (connected) realms
+-- second value (fix 1035): the name the guild roster / friends list shows for him (may carry the realm),
+-- Q.InviteName makes the invite name from it
 function Q.DadOnline(name, full)
     full = full or name
     if not short(full) then return nil end
@@ -345,18 +345,16 @@ local function learnFull(guid, shown)
     local two = shown:match("^(%S+ [^%s%-]+)")
     if two and two:match("^(%S+)") == p.name then p.full = two end
 end
--- the name an invite goes to: the one the game shows (with realm), else the whole name + realm from the guid
+-- the name an invite goes to (fix 1036, MadDadVibe: "/invite Short Iq"): "Vorname Nachname" with a space and WITHOUT
+-- the realm; the two-part name the game shows wins (its spelling), else the whole name OMQ knows
+local function noRealm(n)
+    if type(n) ~= "string" or n == "" then return nil end
+    return n:match("^(%S+ [^%s%-]+)") or n:match("^([^%-]+)")
+end
 function Q.InviteName(guid, full, shown)
-    if type(shown) == "string" and shown ~= "" and (shown:find(" ", 1, true) or shown:find("-", 1, true)) then return shown end
-    local n = (type(shown) == "string" and shown ~= "" and shown) or full
-    if type(n) ~= "string" or n == "" or n:find("-", 1, true) then return n end
-    if guid and GetPlayerInfoByGUID then
-        local ok, _, _, _, _, _, _, realm = pcall(GetPlayerInfoByGUID, guid)
-        if ok and type(realm) == "string" and realm ~= "" and not (issecretvalue and issecretvalue(realm)) then
-            return n .. "-" .. realm
-        end
-    end
-    return n
+    local s = noRealm(shown)
+    if s and s:find(" ", 1, true) then return s end
+    return noRealm(full) or s
 end
 -- every dad OMQ knows: the people met in a group + the dads the guild scan share heard (fix 1035)
 function Q.DadList()
