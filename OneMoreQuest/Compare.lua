@@ -271,11 +271,11 @@ function C.Plan(link)
         local can, why = true, nil
         if OMQ.Score and OMQ.Score.CanUse then can, why = OMQ.Score.CanUse(link, d.class, d.level) end
         if not can then
-            note = { d.name .. " cannot use it: " .. why, 1, 0.31, 0.31, short = why, red = true }
+            note = { d.name .. " cannot use it: " .. why, 1, 0.31, 0.31, short = why, red = true, cannot = true }
         elseif minLevel and d.level and minLevel > d.level then
             note = { string.format("Needs level %d - %s is %d", minLevel, d.name, d.level), 1, 0.63, 0.25 }
         elseif a and a.status == "N" then
-            note = { d.name .. " cannot use it", 1, 0.31, 0.31 }
+            note = { d.name .. " cannot use it", 1, 0.31, 0.31, cannot = true }
         elseif a and a.status and a.status:sub(1, 1) == "L" then
             note = { "Needs level " .. a.status:sub(2), 1, 0.63, 0.25 }
         end
@@ -289,6 +289,8 @@ function C.Plan(link)
                 if worn and idOf(worn) == id then
                     e.same = true
                     e.lines[#e.lines + 1] = { d.name .. " wears this item", 0.6, 0.63, 0.68 }
+                elseif note and note.cannot then
+                    -- wrong armour or weapon type: no score, a "+5" he can never wear only confuses (decision 1037)
                 else
                     -- the item score for his class and role (decision 200)
                     local sc = OMQ.Score
@@ -532,15 +534,19 @@ function C.MySummary(link)
         if S.OFFHAND and S.OFFHAND[equipLoc or ""] and S.IsTwoHand and S.IsTwoHand(main) then
             right = "|cff9aa0a6two-hander - no off-hand|r"
         else
-            local g = LP.Gain(link, equipLoc, class, role)
-            if not g then return nil end
-            right = S.Format(g)
             local level = UnitLevel and tonumber((UnitLevel("player"))) or 1
             local can, why = true, nil
             if S.CanUse then can, why = S.CanUse(link, class, level) end
-            local minLevel = select(5, itemInfo(link))
-            if not can then right = right .. "  |cffff5050(" .. (why or "cannot use") .. ")|r"
-            elseif minLevel and minLevel > level then right = right .. "  |cffffa040(level " .. minLevel .. ")|r" end
+            if not can then
+                -- wrong armour or weapon type: only the reason, no score (decision 1037)
+                right = "|cffff5050(" .. (why or "cannot use") .. ")|r"
+            else
+                local g = LP.Gain(link, equipLoc, class, role)
+                if not g then return nil end
+                right = S.Format(g)
+                local minLevel = select(5, itemInfo(link))
+                if minLevel and minLevel > level then right = right .. "  |cffffa040(level " .. minLevel .. ")|r" end
+            end
         end
     end
     local icon = (S.RoleIcon and S.RoleIcon(class, role)) and ("|T" .. S.RoleIcon(class, role) .. ":14:14:0:0:64:64:5:59:5:59|t ") or ""
@@ -560,7 +566,12 @@ function C.Summary(link)
                 if e.score and (not best or e.score > best) then best = e.score end
             end
             local right
-            if same and not best then right = "|cff9aa0a6wears it|r"
+            if col.note and col.note.cannot and not same then
+                -- wrong armour or weapon type: only the reason in red, no score (decision 1037)
+                out[#out + 1] = { (col.roleIcon and ("|T" .. col.roleIcon .. ":14:14:0:0:64:64:5:59:5:59|t ") or "")
+                    .. string.format("|cff%s%s|r", classHex(col.class), col.name),
+                    "|cffff5050(" .. (col.note.short or "cannot use") .. ")|r" }
+            elseif same and not best then right = "|cff9aa0a6wears it|r"
             elseif best then right = OMQ.Score.Format(best) end
             if right then
                 if col.note then
