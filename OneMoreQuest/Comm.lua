@@ -6,10 +6,10 @@ OMQ = _G.OneMoreQuest
 local PREFIX = "OMQ"
 -- decision 1024: the game throttles addon messages per prefix (about 1 per second, all channels together). The big
 -- guild syncs send on their own prefix so they no longer eat each other's budget and the group's: scan = AH scan
--- sharing, sync = gold per kill + mob drops, pvp = PvP kill numbers, bnet = the Battle.net test (/omq bnet).
+-- sharing, sync = gold per kill + mob drops, pvp = PvP kill numbers.
 -- Messages on the old "OMQ" prefix are still taken (dads with an older version).
 OMQ.PREFIX = PREFIX
-OMQ.PREFIXES = { main = PREFIX, scan = "OMQS", sync = "OMQG", pvp = "OMQP", bnet = "OMQB" }
+OMQ.PREFIXES = { main = PREFIX, scan = "OMQS", sync = "OMQG", pvp = "OMQP" }
 local ACCEPT = { [PREFIX] = true, OMQS = true, OMQG = true, OMQP = true }
 local OFFLINE_AFTER = 3600      -- decision 57: offline after 1 hour of silence
 local HEARTBEAT = 60            -- seconds between HELLO messages while grouped
@@ -414,6 +414,8 @@ frame:SetScript("OnEvent", function(_, event, ...)
 end)
 
 OMQ:On("DB_READY", function()
+    -- decision 1034: the Battle.net test (decision 1024) is gone again (it disconnected dads), so is its log
+    if OMQDB then OMQDB.bnet = nil end
     if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
         C_ChatInfo.RegisterAddonMessagePrefix(PREFIX)
         for p in pairs(ACCEPT) do if p ~= PREFIX then pcall(C_ChatInfo.RegisterAddonMessagePrefix, p) end end
