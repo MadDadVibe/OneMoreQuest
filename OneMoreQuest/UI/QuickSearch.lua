@@ -284,6 +284,8 @@ function Q.DadFull(guid, p)
     -- fix 1035: the guild scan share learns the whole name from the guild sender ("Frank Furthbf")
     local d = guid and OMQDB and OMQDB.scanShare and OMQDB.scanShare.dads and OMQDB.scanShare.dads[guid]
     if type(d) == "table" and type(d.n) == "string" and d.n:find(" ", 1, true) then return d.n end
+    -- fix 1039: the whole name MadDadVibe typed once and invited with ("lot lizzard"), until the game shows the real one
+    if type(p) == "table" and type(p.typed) == "string" and p.typed:find(" ", 1, true) then return p.typed end
     return type(p) == "table" and p.name or nil
 end
 local function key(n)
@@ -417,14 +419,19 @@ function Q.FindDads(q)
         local guid, p = e.guid, e.p
         local full = Q.DadFull(guid, p)
         local at = match(q, { p.name, full })
-        if not at and not (full and full:find(" ", 1, true)) and typedFull(q, p.name) then
+        -- fix 1039: a whole name typed before (p.typed) may be wrong, so typing another whole name replaces it
+        local guess = not (full and full:find(" ", 1, true)) or (type(p.typed) == "string" and full == p.typed)
+        if not at and guess and typedFull(q, p.name) then
             at, full = 1, p.name .. " " .. (q:match("^%S+ (%S+)$"):gsub("^%l", string.upper))
         end
         if at then
             local on, shown = Q.DadOnline(p.name, full)
             learnFull(guid, shown)
-            out[#out + 1] = { kind = "dad", guid = guid, name = p.name, full = full, invite = Q.InviteName(guid, full, shown),
-                              class = p.class, online = on, start = at == 1 }
+            local to = Q.InviteName(guid, full, shown)
+            out[#out + 1] = { kind = "dad", guid = guid, name = p.name, full = full, invite = to,
+                              class = p.class, online = on, start = at == 1,
+                              -- fix 1039: no whole name and neither group, guild nor friends show him: the game finds nobody
+                              noLast = shown == nil and not (type(to) == "string" and to:find(" ", 1, true)) }
         end
     end
     table.sort(out, function(a, b)
@@ -739,6 +746,8 @@ function Q.RightText(hit)
         return "|cff40ff40" .. n .. " online|r"
     end
     if k == "dad" then
+        -- fix 1039: only the first name known: the game finds nobody by it, so no silent invite
+        if hit.noLast then return german() and "|cffff9040Nachname fehlt|r" or "|cffff9040last name missing|r" end
         if hit.online == true then return "|cff40ff40online|r" end
         if hit.online == false then return "|cff9d9d9doffline|r" end
         return "|cff9d9d9d?|r"
@@ -774,7 +783,10 @@ local function labelOf(hit)
     if hit.kind == "item" or hit.kind == nil then return h and h.HitLabel and h.HitLabel(hit) or hit.name end
     if hit.kind == "dad" then
         local c = hit.class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[hit.class]
-        if c and c.r then return string.format("|cff%02x%02x%02x%s|r", c.r * 255, c.g * 255, c.b * 255, hit.name) end
+        local n = hit.name
+        if c and c.r then n = string.format("|cff%02x%02x%02x%s|r", c.r * 255, c.g * 255, c.b * 255, hit.name) end
+        if hit.noLast then n = n .. (german() and "  |cff9d9d9dganzen Namen tippen|r" or "  |cff9d9d9dtype the whole name|r") end
+        return n
     end
     return hit.name or ("npc " .. tostring(hit.npc))
 end
@@ -992,9 +1004,20 @@ function Q.Pick(i)
             if bad then OMQ:Print("invite failed: " .. tostring(bad)) end
             return true
         end
+        if hit.noLast then
+            -- fix 1039 (MadDadVibe: "invited lot" but nothing came): the first name alone invites nobody
+            OMQ:Print(german() and (tostring(hit.name) .. ": Nachname unbekannt - tippe den ganzen Namen, z. B. \"" .. low(hit.name or "") .. " nachname\"")
+                or (tostring(hit.name) .. ": last name unknown - type the whole name, e.g. \"" .. low(hit.name or "") .. " lastname\""))
+            return true
+        end
         Q:Close()
         local to = hit.invite or hit.full or hit.name
         local ok, err = pcall(fn, to)
+        -- fix 1039: the whole name typed for an old first-name entry is kept, so the first name finds it next time
+        local p = ok and hit.guid and OMQDB and OMQDB.people and OMQDB.people[hit.guid]
+        if type(p) == "table" and not p.full and type(hit.full) == "string" and hit.full:find(" ", 1, true) and hit.full ~= Q.DadFull(hit.guid, nil) then
+            p.typed = hit.full
+        end
         if ok then OMQ:Print("invited: " .. tostring(to))
         else OMQ:Print("invite failed: " .. tostring(err)) end
         return true
