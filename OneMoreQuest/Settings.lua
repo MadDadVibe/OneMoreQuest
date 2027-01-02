@@ -539,6 +539,11 @@ local function allSections()
                   OMQ.db.options.dungeonMap = v and true or false
                   if OMQ.DungeonMap and OMQ.DungeonMap.Refresh then OMQ.DungeonMap.Refresh() end
               end },
+            -- decision 1038: icons of what a dungeon mob can do
+            { type = "check", label = "Mob ability icons in dungeons",
+              tip = "In a dungeon small icons sit left of the health bar of an enemy nameplate: Cleave (hits others next to the tank), Fear, Stun, Disarm - what that mob can do. Classic dungeons come from a database, the new Forever dungeons are learned while you play and shared with the dads. Enemy nameplates must be switched on. /omq mobab test shows all four on your target.",
+              get = function() return OMQ.db.options.mobAbilities ~= false end,
+              set = function(v) if OMQ.MobAbilityIcons then OMQ.MobAbilityIcons.SetEnabled(v) else OMQ.db.options.mobAbilities = v and true or false end end },
             -- decision 828: the end-of-dungeon report
             { type = "check", label = "End-of-dungeon report",
               tip = "When the last boss of a dungeon is dead: after about 10 seconds the whole screen shows every member of the group (also players without OMQ) as a 3D model on his class colour, with a title and the number that earned it. Click or Escape closes it; /omq report shows it again.",
